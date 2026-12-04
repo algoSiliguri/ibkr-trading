@@ -4,6 +4,15 @@ Usage (IB Gateway logged in, API enabled, Read-Only API ticked):
     uv run python discovery/probe_ibkr.py --symbol AAPL --port 4002
 
 Prints a markdown report. Makes no orders and changes no settings.
+
+Two different "read-only" layers:
+- `readonly=True` on the Python client only stops ib_async syncing orders at
+  connect. It does NOT stop an order being sent.
+- The Gateway's "Read-Only API" setting is the server-side control that
+  rejects orders. The API cannot query it, so it is checked separately.
+
+Fails closed: refuses live-default ports, and stops before any data request
+unless every reported account is positively identified as paper (DU...).
 """
 
 import argparse
@@ -17,6 +26,21 @@ from ib_async import IB, StartupFetch, Stock
 ET = ZoneInfo("America/New_York")
 EXPECTED = {"5 mins": 78, "1 min": 390}  # full regular session; half-days are fewer
 AGES_DAYS = [1, 7, 30, 90, 180, 365, 730, 1095, 1825]
+LIVE_PORTS = {4001, 7496}  # IB Gateway / TWS live defaults
+PAPER_PREFIX = "DU"
+
+
+def require_paper_port(port: int) -> None:
+    if port in LIVE_PORTS:
+        raise SystemExit(f"REFUSED: port {port} is a live-trading default; use the paper port")
+
+
+def require_paper_accounts(accounts: list[str]) -> None:
+    if not accounts:
+        raise SystemExit("REFUSED: no accounts reported; cannot confirm paper trading")
+    unknown = [a for a in accounts if not a.startswith(PAPER_PREFIX)]
+    if unknown:
+        raise SystemExit(f"REFUSED: {len(unknown)} account(s) not identifiable as paper")
 
 
 def session_counts(bars) -> Counter:
@@ -30,6 +54,7 @@ def session_counts(bars) -> Counter:
 
 
 def probe(symbol: str, port: int, client_id: int) -> None:
+    require_paper_port(port)
     ib = IB()
     errors: list[tuple] = []
     ib.errorEvent += lambda *a: errors.append(a[:3])
@@ -37,9 +62,10 @@ def probe(symbol: str, port: int, client_id: int) -> None:
                fetchFields=StartupFetch(0))
     try:
         accounts = ib.managedAccounts()
-        kinds = sorted({"paper" if a.startswith("DU") else "live" for a in accounts})
+        require_paper_accounts(accounts)  # before any data request
         print(f"# IBKR probe {symbol} ({datetime.now(ET):%Y-%m-%d %H:%M} ET)\n")
-        print(f"- server version: {ib.client.serverVersion()}; accounts: {len(accounts)} ({', '.join(kinds)})")
+        print(f"- server version: {ib.client.serverVersion()}; accounts: {len(accounts)}, all paper ({PAPER_PREFIX}...)")
+        print("- client readonly=True (stops order sync only); Gateway Read-Only API: not visible via API, checked separately")
 
         [contract] = ib.qualifyContracts(Stock(symbol, "SMART", "USD"))
         if contract is None:

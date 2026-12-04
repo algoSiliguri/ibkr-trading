@@ -35,6 +35,10 @@ Continue from the issue and PR comments. At the end of a session, leave a short 
 uv run pytest
 ```
 
+## Do it yourself
+
+Do setup, installs, configuration and diagnostics yourself. Don't hand the owner instructions you could carry out. Involve the owner only at a genuine human boundary: logins, 2FA, macOS permission prompts, or confirming a brokerage safety setting. Ask for that one specific action, after you have done everything else.
+
 ## Escalate to the owner
 
 Escalate product decisions, spending, consequential architecture changes, safety boundaries, permissions and unresolved ambiguity. Use the `needs-owner` label and a one-line question. Decide everything else yourself.
