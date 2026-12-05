@@ -1,0 +1,112 @@
+"""Report: metrics worked by hand, bootstrap, insufficient sample, sensitivity run, JSON shape.
+
+Hand-worked trades (net R): 2, -1, -1, 1, 0.5 in that order.
+  expectancy = 1.5 / 5 = 0.3; win rate = 3 / 5 = 0.6
+  average win = 3.5 / 3, average loss = 1, so realised reward-to-risk = 3.5 / 3
+  cumulative R: 2, 1, 0, 1, 1.5; peak 2, lowest after it 0, so max drawdown = 2
+"""
+
+import json
+from decimal import Decimal as D
+
+import pytest
+
+from research.report import _direction as _direction_metrics
+from research.report import MIN_TRADES, bootstrap, build_report, metrics, render_markdown, simulate_both
+from research.signals import find_signals
+from tests.test_trades import COSTS, DAY, LONG, session
+
+R = [2, -1, -1, 1, 0.5]
+
+
+def test_metrics_by_hand():
+    m = metrics(R)
+    assert m["trades"] == 5
+    assert m["expectancy_r"] == pytest.approx(0.3)
+    assert m["win_rate"] == pytest.approx(0.6)
+    assert m["reward_to_risk"] == pytest.approx(3.5 / 3)
+    assert m["max_drawdown_r"] == pytest.approx(2)
+
+
+def test_metrics_no_losses_has_no_reward_to_risk():
+    assert metrics([1, 2])["reward_to_risk"] is None
+    assert metrics([-1, -2])["reward_to_risk"] is None
+
+
+def test_bootstrap_same_seed_same_interval_and_brackets_point():
+    a, b = bootstrap(R, resamples=500), bootstrap(R, resamples=500)
+    assert a == b
+    lo, hi = a["expectancy_r"]
+    assert -1 <= lo <= 0.3 <= hi <= 2
+    assert bootstrap(R, resamples=500, seed=2) != a
+
+
+def test_bootstrap_constant_sample_is_a_point():
+    assert bootstrap([1.0] * 4, resamples=50)["expectancy_r"] == (1.0, 1.0)
+
+
+class _T:
+    def __init__(self, i): self.net_r = D(1 if i % 2 else -1)
+
+
+def _direction(n):
+    return _direction_metrics([_T(i) for i in range(n)], 50)
+
+
+def test_99_trades_are_an_insufficient_sample_100_are_not():
+    assert MIN_TRADES == 100
+    s99, s100 = _direction(99), _direction(100)
+    assert s99["sample"] == "Insufficient sample" and s99["verdict"] is None
+    assert s100["sample"] == "Sufficient" and s100["verdict"] is not None
+    assert s99["trades"] == 99  # numbers and intervals still shown
+    assert s99["expectancy_ci"] is not None
+
+
+def _report(bars):
+    scan = find_signals(bars)
+    base, sens = simulate_both(bars, scan, COSTS)
+    return build_report("AAPL", scan, base, sens, 78, resamples=50)
+
+
+def test_sensitivity_run_in_json_and_markdown():
+    rep = _report(session(LONG))
+    assert rep["baseline"]["slippage_per_share"] == "0.01"
+    assert rep["sensitivity"]["slippage_per_share"] == "0.02"
+    # Quiet bar at 102 to the end: time exit at close 102; 66 shares. Slippage .01 each side:
+    # (102-.01 - 101.51) * 66 - 0.70 = 31.68 - 0.70 = 30.98 over risk 99 -> 0.3129...
+    # at .02: (102-.02 - 101.52) * 66 - 0.70 = 0.46*66 - 0.70 = 29.66 over 99 -> 0.2996...
+    assert rep["baseline"]["trade_rows"][0]["net_r"] == pytest.approx(30.98 / 99)
+    assert rep["sensitivity"]["trade_rows"][0]["net_r"] == pytest.approx(29.66 / 99)
+    md = render_markdown(rep)
+    assert "$0.01" in md and "$0.02" in md and "Insufficient sample" in md
+
+
+def test_json_shape_and_counts():
+    rep = _report(session(LONG))
+    rep = json.loads(json.dumps(rep))  # JSON-serialisable
+    assert {"symbol", "variant", "sessions", "min_trades", "bootstrap", "baseline", "sensitivity"} <= rep.keys()
+    for run in (rep["baseline"], rep["sensitivity"]):
+        assert {"long", "short", "trade_rows", "skipped_days", "skipped_signals", "ambiguous_bars", "gaps",
+                "counts"} <= run.keys()
+        for d in ("long", "short"):
+            assert {"trades", "expectancy_r", "expectancy_ci", "win_rate", "win_rate_ci", "reward_to_risk",
+                    "reward_to_risk_ci", "max_drawdown_r", "max_drawdown_r_ci", "sample", "verdict"} <= run[d].keys()
+        assert set(run["counts"]) == {"skipped_days", "skipped_signals", "ambiguous_bars", "gaps"}
+    row = rep["baseline"]["trade_rows"][0]
+    assert {"session", "direction", "entry_time", "entry_price", "stop", "target", "shares", "exit_time",
+            "exit_price", "exit_reason", "ambiguous", "net_r"} <= row.keys()
+    assert row["session"] == str(DAY) and row["direction"] == "long"
+    assert rep["baseline"]["long"]["trades"] == 1 and rep["baseline"]["short"]["trades"] == 0
+    assert rep["baseline"]["short"]["expectancy_r"] is None  # no trades, no number
+
+
+def test_ambiguous_and_gap_lists():
+    # entry bar 09:55 then a bar reaching stop (100) and target (104.5) at 10:00
+    bars = session({**LONG, "10:00": ("102", "105", "99", "102")})
+    rep = _report(bars)["baseline"]
+    assert rep["counts"]["ambiguous_bars"] == 1
+    assert rep["ambiguous_bars"][0]["session"] == str(DAY)
+    gapped = session(LONG, omit=("10:00",))
+    rep = _report(gapped)["baseline"]
+    assert rep["counts"]["gaps"] == 1 and rep["gaps"][0]["missing"] == "10:00"
+    assert rep["long"]["trades"] == 0
