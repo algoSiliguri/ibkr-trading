@@ -52,7 +52,7 @@ TOKEN_SERVICE = "ibkr-dispatcher-claude"  # Keychain item holding the `claude se
 HALT = LOGS / "HALTED"
 AUTH_ERROR = re.compile(r"Failed to authenticate|Not logged in|OAuth .*(expired|revoked)|Invalid (API key|bearer token)"
                         r"|authentication_error|token.{0,20}expired", re.I)
-OWN_JOBS = {"gate"}
+OWN_JOBS = {"gate", "gate-targets"}
 
 
 @dataclass
@@ -349,10 +349,10 @@ def worktrees_by_branch() -> Dict[str, Path]:
 def worktree_for(issue: int, branch: Optional[str], title: str) -> Path:
     """The worktree checked out on the PR branch (fix) or on the issue's earlier <issue>-... branch (build), local or
     pushed; else a new branch from origin/main. An existing local branch is reused as it is, never reset."""
+    git("fetch", "-q", "origin")  # always, so a fix merges the main GitHub compared against
     have = worktrees_by_branch()
     if branch and branch in have:
         return have[branch]
-    git("fetch", "-q", "origin")
     if not branch:
         mine = [b for b in have if b.startswith(f"{issue}-")]
         if mine:

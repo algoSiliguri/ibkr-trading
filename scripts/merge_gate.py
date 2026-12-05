@@ -16,7 +16,7 @@ from scripts.review_currency import latest_state, verdict
 
 OWNER = "algoSiliguri"
 PING = "<!-- merge-ready-ping {sha} -->"
-OWN_JOBS = {"gate"}
+OWN_JOBS = {"gate", "gate-targets"}
 
 
 def gate(checks, codex, mergeable=True):
