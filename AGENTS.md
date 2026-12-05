@@ -61,8 +61,8 @@ Fix it in code first: structure, types, a test or a check. Add a line here only 
 Any tool runs the same loop. GitHub is the only hand-off; nothing is relayed through the owner.
 
 1. **Pick.** If you already have an open PR, finish it first: fix red CI, answer every unresolved review thread, push. Otherwise take the oldest open issue labelled `ready-for-agent` with no open blockers, no `needs-owner` label and no open PR. One ticket at a time. If none, stop.
-2. **Build.** Branch `<issue>-<slug>` from `main`. Work test-first (`tdd` skill) against the ticket's acceptance criteria. Run `uv run pytest`. A ticket that needs live IBKR data and finds IB Gateway down on 4002: comment on the issue, add `needs-owner` ("Gateway login needed"), stop.
-3. **Hand off.** Open the PR with `Closes #<issue>` and fill every template section; the owner reads "What changed", "Not verified" and "Decision you're accepting" there. After every push, comment `@codex review` on the PR (Codex ignores requests from bots and doesn't review this owner's pushes on its own). The verdict is Codex's; you only ask.
+2. **Build.** Branch `<issue>-<slug>` from `main`. Work test-first (`tdd` skill) against the ticket's acceptance criteria. Run `uv run pytest`. Before the first push, review the whole diff once with `codex review --base main` and fix what it finds, so review findings arrive as one batch, not one per round. A ticket that needs live IBKR data and finds IB Gateway down on 4002: comment on the issue, add `needs-owner` ("Gateway login needed"), stop.
+3. **Hand off.** Open the PR with `Closes #<issue>` and fill every template section; the owner reads "What changed", "Not verified" and "Decision you're accepting" there. After every push, comment `@codex review` on the PR (Codex ignores requests from bots and doesn't review this owner's pushes on its own). The verdict is Codex's; you only ask. Fix every P0 and P1. Fix a P2 only when the fix is small; otherwise open an issue for it, reply on the thread with the link, and resolve the thread. Don't let a PR loop on P2s.
 4. **Done** when the merge gate labels the PR `merge-ready` and pings the owner. The gate does this only when CI passed and Codex reviewed the head commit with nothing unresolved. Don't request reviews or write your own status summary. The owner merges.
 
 Changes to checks, workflows, review rules, skills or the Safety section go in their own PR labelled `verification-change`, never mixed with product code.
@@ -84,6 +84,10 @@ Skills live in `.agents/skills/` (pinned copy of mattpocock/skills, see `.agents
 ### Safety
 - Flag any order API, any IBKR connection without `readonly=True`, or any change that could reach a live account. P0.
 - Flag timezone-naive timestamps, and bars that are filled, interpolated, deduplicated or dropped without being reported. P0.
+
+### Severity
+- P0 and P1 block a merge: safety, wrong results, data loss, or an acceptance criterion not met. Everything else is P2.
+- Don't raise again a finding whose thread was resolved with a link to a follow-up issue.
 
 ### Evidence
 - Flag an acceptance criterion with no test that would fail without the change, and tests whose expected values are computed the same way as the code.
