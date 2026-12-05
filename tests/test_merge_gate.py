@@ -39,4 +39,9 @@ def test_gate_runs_when_ci_finishes_or_codex_comments():
 
 
 def test_gate_runs_serialize_per_pr():
-    assert "group: gate-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number" in WORKFLOW
+    assert "group: gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number" in WORKFLOW
+
+
+def test_a_new_push_reruns_the_gate():
+    assert "pull_request:" in WORKFLOW and "synchronize" in WORKFLOW
+    assert "github.event_name == 'pull_request'" in WORKFLOW
