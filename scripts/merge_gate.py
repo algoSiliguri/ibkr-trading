@@ -38,7 +38,7 @@ def gate(checks, codex, mergeable=True):
     return reasons
 
 
-GUARDRAILS = [".github/*", "scripts/merge_gate.py", "scripts/dispatch*", "scripts/install_dispatcher.sh",
+GUARDRAILS = [".github/*", "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/dispatch*", "scripts/install_dispatcher.sh",
               "tests/test_safety.py", "AGENTS.md", "PRODUCT.md", ".agents/skills/*"]
 RESULTS = ["research/*", "barstore/*"]  # fnmatch's * crosses "/", so these cover whole trees
 RISKS = {

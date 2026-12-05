@@ -184,6 +184,7 @@ def test_closing_issue_is_read_from_the_pr_body():
 
 def test_each_risk_class_and_highest_wins():
     assert risk(["scripts/merge_gate.py"]) == "changes guardrails"
+    assert risk(["scripts/review_currency.py"]) == "changes guardrails"
     assert risk([".github/workflows/x.yml"]) == "changes guardrails"
     assert risk(["research/report.py"]) == "changes results"
     assert risk(["barstore/store.py"]) == "changes results"
