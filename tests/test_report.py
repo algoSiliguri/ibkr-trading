@@ -108,5 +108,32 @@ def test_ambiguous_and_gap_lists():
     assert rep["ambiguous_bars"][0]["session"] == str(DAY)
     gapped = session(LONG, omit=("10:00",))
     rep = _report(gapped)["baseline"]
-    assert rep["counts"]["gaps"] == 1 and rep["gaps"][0]["missing"] == "10:00"
+    assert rep["counts"]["gaps"] == 1 and rep["gaps"][0]["missing"] == "2025-11-24T10:00:00-05:00"
     assert rep["long"]["trades"] == 0
+
+
+def test_command_writes_both_runs_to_markdown_and_json(tmp_path, capsys):
+    from barstore.download import save_bars
+    from research.backtest import main
+    from tests.test_trades import at
+
+    store = tmp_path / "AAPL_5min.parquet"
+    save_bars(store, session(LONG), fetched_at=at(DAY, "17:00"))
+    main(["--store", str(store), "--out-dir", str(tmp_path / "out")])
+    rep = json.loads((tmp_path / "out" / "AAPL_report.json").read_text())
+    md = (tmp_path / "out" / "AAPL_report.md").read_text()
+    # hand-worked in test_sensitivity_run_in_json_and_markdown: 30.98 / 99 = 0.31 and 29.66 / 99 = 0.30
+    assert rep["baseline"]["long"]["expectancy_r"] == pytest.approx(30.98 / 99)
+    assert rep["sensitivity"]["long"]["expectancy_r"] == pytest.approx(29.66 / 99)
+    assert rep["baseline"]["trade_rows"][0]["entry_time"] == "2025-11-24T09:55:00-05:00"
+    assert "| long | 1 | 0.31 [0.31, 0.31]" in md.split("## Sensitivity")[0]
+    assert "| long | 1 | 0.30 [0.30, 0.30]" in md.split("## Sensitivity")[1]
+    assert "Sensitivity: slippage" not in capsys.readouterr().out.split("## Sensitivity")[0]
+
+
+def test_drawdown_interval_keeps_loss_streaks_and_undefined_ratio_has_no_interval():
+    streak = [1.0] * 50 + [-1.0] * 50  # chronological drawdown 50; iid mixing would give ~5-24
+    lo, hi = bootstrap(streak, resamples=300)["max_drawdown_r"]
+    assert hi >= 40
+    rare = [2.0] * 99 + [-1.0]  # ~37% of resamples draw no loss: reward-to-risk undefined
+    assert bootstrap(rare, resamples=300)["reward_to_risk"] is None

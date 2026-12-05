@@ -208,7 +208,7 @@ def test_command_prints_trades_from_the_store(tmp_path, capsys):
     day2 = date(2025, 11, 25)
     save_bars(store, session({**LONG, "10:00": ("102", "104.6", "101.9", "104.2")})
               + session(LONG, day=day2, omit=("09:55",)), fetched_at=at(day2, "17:00"))
-    main(["--store", str(store)])
+    main(["--store", str(store), "--out-dir", str(tmp_path / "out")])
     out = capsys.readouterr().out
     assert "1 trades, 1 skipped signals, 0 trade gaps, 0 ambiguous bars" in out
     assert "| 2025-11-24 | long | 09:55 | 101.51 | 100 | 104.5 | 66 | 10:00 | 104.49 | target | 1.98 |" in out

@@ -5,6 +5,7 @@ lost to a gap is not a trade and is listed, not counted. The sensitivity run rep
 at $0.02/share slippage (PRODUCT.md "Strategy rules").
 """
 
+import math
 import random
 from dataclasses import replace
 from decimal import Decimal
@@ -37,15 +38,22 @@ def metrics(r: list[float]) -> dict:
 
 
 def bootstrap(r: list[float], resamples: int = RESAMPLES, seed: int = SEED) -> dict:
-    """95% percentile interval per metric over resamples (with replacement, order as drawn)."""
+    """95% percentile interval per metric. Expectancy, win rate and reward-to-risk resample trades
+    individually; maximum drawdown resamples circular blocks of sqrt(n) trades."""
     rng = random.Random(seed)
+    n = len(r)
+    block = max(1, math.isqrt(n))  # drawdown depends on order: resample contiguous blocks to keep loss streaks
     draws = {k: [] for k in METRICS}
     for _ in range(resamples):
-        m = metrics(rng.choices(r, k=len(r)))
+        iid = metrics(rng.choices(r, k=n))
+        starts = [rng.randrange(n) for _ in range(-(-n // block))]
+        blocked = [r[(s + j) % n] for s in starts for j in range(block)][:n]
+        m = {**iid, "max_drawdown_r": metrics(blocked)["max_drawdown_r"]}
         for k in METRICS:
-            if m[k] is not None:
-                draws[k].append(m[k])
-    return {k: _interval(v) for k, v in draws.items()}
+            draws[k].append(m[k])
+    # A metric undefined in more than 2.5% of resamples (e.g. no losing trade drawn) has no honest interval.
+    return {k: _interval([x for x in v if x is not None]) if sum(x is None for x in v) <= 0.025 * resamples
+            else None for k, v in draws.items()}
 
 
 def _interval(v: list[float]):
@@ -75,18 +83,18 @@ def _direction(trades: list, resamples: int) -> dict:
 
 def _row(t: Trade) -> dict:
     p = lambda d: f"{d.normalize():f}"
-    return {"session": str(t.signal.session), "direction": t.direction, "entry_time": f"{t.entry_time:%H:%M}",
+    return {"session": str(t.signal.session), "direction": t.direction, "entry_time": t.entry_time.isoformat(),
             "entry_price": p(t.entry_price), "stop": p(t.stop), "target": p(t.target), "shares": t.shares,
-            "exit_time": f"{t.exit_time:%H:%M}", "exit_price": p(t.exit_price), "exit_reason": t.exit_reason,
+            "exit_time": t.exit_time.isoformat(), "exit_price": p(t.exit_price), "exit_reason": t.exit_reason,
             "ambiguous": t.ambiguous, "net_r": float(t.net_r)}
 
 
 def _section(scan, run: TradeRun, slippage: Decimal, resamples: int) -> dict:
     ordered = sorted(run.trades, key=lambda t: t.entry_time)
-    gaps = [{"session": str(g.session), "direction": g.direction, "breakout": f"{g.breakout:%H:%M}",
-             "missing": f"{g.missing:%H:%M}", "reason": g.reason, "stage": "setup"} for g in scan.gaps]
+    gaps = [{"session": str(g.session), "direction": g.direction, "breakout": g.breakout.isoformat(),
+             "missing": g.missing.isoformat(), "reason": g.reason, "stage": "setup"} for g in scan.gaps]
     gaps += [{"session": str(g.signal.session), "direction": g.signal.direction,
-              "breakout": f"{g.signal.breakout:%H:%M}", "missing": f"{g.missing:%H:%M}", "reason": g.reason,
+              "breakout": g.signal.breakout.isoformat(), "missing": g.missing.isoformat(), "reason": g.reason,
               "stage": "open trade"} for g in run.gaps]
     skipped_days = [{"session": str(d.session), "reason": d.reason} for d in scan.skipped_days]
     skipped = [{"session": str(s.signal.session), "direction": s.signal.direction, "reason": s.reason}

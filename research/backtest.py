@@ -12,7 +12,7 @@ from pathlib import Path
 from barstore.download import default_store, load_store
 from barstore.report import BAR
 from research.signals import SignalScan, find_signals
-from research.report import build_report, render_markdown, simulate_both
+from research.report import SENSITIVITY_SLIPPAGE, build_report, render_markdown, simulate_both
 from research.trades import TradeRun, load_costs
 
 
@@ -73,9 +73,11 @@ def main(argv: list[str] | None = None) -> None:
                          "re-run `uv run python -m barstore.fetch`")
     scan = find_signals(bars, as_of=as_of)
     print_scan(a.symbol, scan.sessions, scan)
-    base, sens = simulate_both(bars, scan, load_costs(), as_of=as_of)
+    costs = load_costs()
+    base, sens = simulate_both(bars, scan, costs, as_of=as_of)
     print_trades(base)
-    report = build_report(a.symbol, scan, base, sens, scan.sessions)
+    report = build_report(a.symbol, scan, base, sens, scan.sessions,
+                          slippage=(costs.slippage_per_share, SENSITIVITY_SLIPPAGE))
     md = render_markdown(report)
     print("\n" + md)
     a.out_dir.mkdir(parents=True, exist_ok=True)
