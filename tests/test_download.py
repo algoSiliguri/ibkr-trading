@@ -68,3 +68,19 @@ def test_empty_response_fails_and_keeps_existing_store(tmp_path):
     with pytest.raises(SystemExit, match="no bars"):
         download(FixtureSource(empty), "AAPL", store)
     assert store.read_bytes() == before
+
+
+REAL = Path(__file__).parent / "fixtures" / "aapl_5min_real.json"
+
+
+def test_real_ibkr_response_stores_unchanged_and_counts_78_per_session(tmp_path):
+    # Recorded from paper IB Gateway on 2026-12-05: last 5 sessions, 30 Nov - 4 Dec 2026.
+    from datetime import date
+    from barstore.report import session_report
+    store = tmp_path / "AAPL_5min.parquet"
+    returned = download(FixtureSource(REAL), "AAPL", store)
+    stored = load_bars(store)
+    assert stored == returned and len(stored) == 390
+    assert all(b.date.utcoffset() is not None for b in stored)
+    rows = session_report(stored, date(2026, 11, 30), date(2026, 12, 4))
+    assert [(r.session.day, r.expected, r.actual) for r in rows] == [(d, 78, 78) for d in (30, 1, 2, 3, 4)]
