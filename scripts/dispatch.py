@@ -99,6 +99,16 @@ def fix_markers(comments, head) -> Tuple[int, bool]:
     return len(marks), any(MARKER.format(sha=head) in c["body"] for c in marks)
 
 
+def review_requested(comments, reviews, head_committed: str) -> bool:
+    """An owner `@codex review` posted after the head commit and after Codex's last answer belongs to this head.
+    (The builder requests right after pushing, often before CI starts, so CI timing can't be the boundary.)"""
+    answers = [c["created_at"] for c in comments if c["user"]["login"] == CODEX and "codex-review-receipt" in (c["body"] or "")]
+    answers += [r["submitted_at"] for r in reviews if r["user"]["login"] == CODEX]
+    since = max([head_committed, *answers])
+    return any(c["user"]["login"] == OWNER and (c["body"] or "").strip().startswith("@codex review")
+               and c["created_at"] > since for c in comments)
+
+
 def depths(blocking: Dict[int, List[int]]) -> Dict[int, int]:
     """Longest chain of open issues behind each issue (edges: issue -> issues it blocks)."""
     memo: Dict[int, int] = {}
@@ -277,9 +287,8 @@ def read_github(live: Dict[int, dict]):
         checks = [r for r in pages(f"repos/{REPO}/commits/{head}/check-runs", "check_runs")
                   if r["name"] not in OWN_JOBS]
         comments = pages(f"repos/{REPO}/issues/{n}/comments?per_page=100")
-        pushed = min((c["started_at"] for c in checks), default="9999")  # CI starts when GitHub receives the push
-        requested = any(c["user"]["login"] == OWNER and (c["body"] or "").strip().startswith("@codex review")
-                        and c["created_at"] >= pushed for c in comments)
+        committed = gh_json("api", f"repos/{REPO}/commits/{head}")["commit"]["committer"]["date"]
+        requested = review_requested(comments, pages(f"repos/{REPO}/pulls/{n}/reviews?per_page=100"), committed)
         rounds, tried = fix_markers(comments, head)
         prs.append(PR(n, issue, p["headRefName"], {l["name"] for l in p["labels"]}, ci_state(checks),
                       verdict(head, latest_codex_state(comments)), requested, rounds, tried, issue in live))

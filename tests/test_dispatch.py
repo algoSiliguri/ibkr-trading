@@ -392,3 +392,28 @@ def test_auth_halt_records_the_failed_runs_token_not_a_newer_one(tmp_path, monke
     monkeypatch.setattr(dispatch, "read_token", lambda: TOKEN + "new")  # owner re-authed before the sweep
     sweep_locks([])
     assert dispatch.halt_reason(TOKEN + "new", []) is None
+
+
+# --- Which review request belongs to the head ------------------------------------------------
+
+ME, BOT = {"login": "algoSiliguri"}, {"login": "chatgpt-codex-connector[bot]"}
+
+
+def test_request_posted_right_after_the_push_counts_even_before_ci_starts():
+    comments = [{"user": ME, "body": "@codex review", "created_at": "2026-12-05T12:00:05Z"}]
+    assert dispatch.review_requested(comments, [], head_committed="2026-12-05T12:00:00Z")
+
+
+def test_request_already_answered_by_codex_does_not_count_for_a_newer_head():
+    """Commit made before the old request but pushed after Codex answered it: the head still needs a request."""
+    comments = [{"user": ME, "body": "@codex review", "created_at": "2026-12-05T12:10:00Z"},
+                {"user": BOT, "body": "<!-- codex-review-receipt:v1 -->\nDidn't find any major issues",
+                 "created_at": "2026-12-05T12:12:00Z"}]
+    assert not dispatch.review_requested(comments, [], head_committed="2026-12-05T12:05:00Z")
+    reviews = [{"user": BOT, "body": "<!-- codex-review-receipt:v1 -->", "submitted_at": "2026-12-05T12:12:00Z"}]
+    assert not dispatch.review_requested(comments[:1], reviews, head_committed="2026-12-05T12:05:00Z")
+
+
+def test_only_the_owners_requests_count():
+    comments = [{"user": {"login": "github-actions[bot]"}, "body": "@codex review", "created_at": "2026-12-05T12:01Z"}]
+    assert not dispatch.review_requested(comments, [], head_committed="2026-12-05T12:00:00Z")
