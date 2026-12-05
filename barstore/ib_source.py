@@ -26,6 +26,8 @@ class IBSource:
         self._contracts: dict[str, Stock] = {}
         self.ib = IB()
         self.ib.errorEvent += self._on_error
+        # A timed-out request returns no bars and no errorEvent; record it so it isn't read as "no data".
+        self.ib.requestTimeoutEvent += lambda r: self.errors.append(f"timeout: {r.name} got no answer within {r.timeout}s")
         self.ib.connect("127.0.0.1", port, clientId=client_id, readonly=True, timeout=10, fetchFields=StartupFetch(0))
         try:
             require_paper_accounts(self.ib.managedAccounts())
@@ -42,12 +44,15 @@ class IBSource:
     def accounts(self) -> list[str]:
         return self.ib.managedAccounts()
 
-    def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]:
-        if symbol not in self._contracts:  # once, so callers pace the historical request itself
+    def qualify(self, symbol: str) -> None:
+        if symbol not in self._contracts:
             [contract] = self.ib.qualifyContracts(Stock(symbol, "SMART", "USD"))
             if contract is None:
                 raise SystemExit(f"contract {symbol} did not qualify")
             self._contracts[symbol] = contract
+
+    def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]:
+        self.qualify(symbol)  # no-op after the first call
         contract = self._contracts[symbol]
         raw = self.ib.reqHistoricalData(
             contract, endDateTime=end or "", durationStr=duration, barSizeSetting=bar_size,

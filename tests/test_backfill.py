@@ -32,6 +32,10 @@ class Recorder(FixtureSource):
         super().__init__(REAL)
         self.clock, self.request_takes, self.calls = clock, request_takes, []
 
+    def qualify(self, symbol):
+        self.qualified = getattr(self, "qualified", 0) + 1
+        self.clock.t += 0.5  # contract lookup takes time before the first historical request
+
     def fetch_bars(self, symbol, duration, bar_size, end=None):
         self.calls.append((self.clock.now(), duration, end))
         self.clock.t += self.request_takes
@@ -44,7 +48,7 @@ def test_requests_start_at_least_10_seconds_apart(tmp_path, request_takes):
     src = Recorder(clock, request_takes)
     backfill(src, "AAPL", tmp_path / "s.parquet", START, END, chunk=1, clock=clock.now, sleep=clock.sleep)
     starts = [t for t, _, _ in src.calls]
-    assert len(starts) == 5
+    assert len(starts) == 5 and src.qualified == 1  # contract looked up once, before the paced requests
     assert all(b - a >= 10 for a, b in zip(starts, starts[1:]))
     # Waits only as long as needed: no gap beyond 10 s or the request's own duration.
     assert all(b - a == max(10, request_takes) for a, b in zip(starts, starts[1:]))
@@ -149,3 +153,36 @@ def test_ibkr_warnings_are_counted_apart_from_errors(tmp_path, capsys):
     print_backfill_report("AAPL", bars, START, END, datetime(2026, 12, 5, 12, tzinfo=timezone.utc), result)
     out = capsys.readouterr().out
     assert "0 IBKR errors, 1 IBKR warnings" in out and "IBKR warning: 2188: delayed" in out
+
+
+def test_five_day_store_is_not_resumed_so_an_intraday_snapshot_is_never_taken_as_complete(tmp_path):
+    from barstore.download import download
+    store = tmp_path / "AAPL_5min.parquet"
+    download(FixtureSource(REAL), "AAPL", store)
+    clock = FakeClock()
+    src = Recorder(clock)
+    with pytest.raises(SystemExit, match="REFUSED"):
+        backfill(src, "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)
+    assert src.calls == []
+
+
+def test_second_backfill_on_the_same_store_is_refused_while_one_runs(tmp_path):
+    from barstore.backfill import store_lock
+    store = tmp_path / "s.parquet"
+    clock = FakeClock()
+    src = Recorder(clock)
+    with store_lock(store):
+        with pytest.raises(SystemExit, match="REFUSED"):
+            backfill(src, "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)
+    assert src.calls == []
+    backfill(src, "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)  # lock released
+    assert len(load_bars(store)) == 390
+
+
+def test_write_never_touches_an_unrelated_sibling_file(tmp_path):
+    store = tmp_path / "s.parquet"
+    sibling = tmp_path / "s.parquet.tmp"
+    sibling.write_bytes(b"someone else's file")
+    save_bars(store, FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")[:78], "AAPL")
+    assert sibling.read_bytes() == b"someone else's file"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["s.parquet", "s.parquet.tmp"]

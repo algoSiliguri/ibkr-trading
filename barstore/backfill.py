@@ -6,7 +6,9 @@ stored exactly as IBKR sent them; bars for sessions already stored or outside th
 requested sessions are not stored and are counted in the result.
 """
 
+import fcntl
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -38,8 +40,27 @@ def backfill(source: BarSource, symbol: str, store: Path, start: date, end: date
              clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> BackfillResult:
     require_paper_port(source.port)
     require_paper_accounts(source.accounts())  # before any data request
+    with store_lock(store):
+        return _backfill(source, symbol, store, start, end, chunk, clock, sleep)
+
+
+@contextmanager
+def store_lock(store: Path):
+    """One writer per store: a second run would rewrite the file from a stale snapshot."""
+    store.parent.mkdir(parents=True, exist_ok=True)
+    with open(store.with_name(store.name + ".lock"), "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"REFUSED: another backfill is writing {store}") from None
+        yield
+
+
+def _backfill(source, symbol, store, start, end, chunk, clock, sleep) -> BackfillResult:
     if store.exists() and store_symbol(store) != symbol:
-        raise SystemExit(f"REFUSED: {store} is labelled {store_symbol(store)!r}, not {symbol!r}; use another --store")
+        raise SystemExit(f"REFUSED: {store} is labelled {store_symbol(store)!r}, not {symbol!r} "
+                         "(unlabelled = a 5-day fetch, which may hold an unfinished session); use another --store")
+    source.qualify(symbol)  # before pacing starts, so pacing is measured at the historical requests
     stored = load_bars(store) if store.exists() else []
     have = {_session(b) for b in stored}
     sched = _schedule(start, end)

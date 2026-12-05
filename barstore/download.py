@@ -5,6 +5,7 @@ Stored bars are exactly what the source returned; nothing is filled or dropped.
 
 import json
 import os
+import tempfile
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -36,6 +37,8 @@ class BarSource(Protocol):
 
     def accounts(self) -> list[str]: ...
 
+    def qualify(self, symbol: str) -> None: ...
+
     def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]: ...
 
 
@@ -50,6 +53,9 @@ class FixtureSource:
 
     def accounts(self) -> list[str]:
         return self._accounts
+
+    def qualify(self, symbol: str) -> None:
+        pass
 
     def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]:
         """With `end`, mimics IBKR: the last N ("N D") sessions on or before end's session."""
@@ -70,7 +76,7 @@ def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D")
     bars = source.fetch_bars(symbol, duration, "5 mins")
     if not bars:
         raise SystemExit(f"FAILED: no bars returned for {symbol}; existing store left untouched")
-    save_bars(store, bars, symbol)
+    save_bars(store, bars)  # unlabelled: a 5-day snapshot may hold an unfinished session, so backfill won't resume it
     return bars
 
 
@@ -79,7 +85,9 @@ def save_bars(store: Path, bars: list[Bar], symbol: str | None = None) -> None:
     store.parent.mkdir(parents=True, exist_ok=True)
     cols = {f: [getattr(b, f) for b in bars] for f in FIELDS}
     schema = SCHEMA.with_metadata({"symbol": symbol}) if symbol else SCHEMA
-    tmp = store.with_name(store.name + ".tmp")
+    fd, name = tempfile.mkstemp(dir=store.parent, prefix=f".{store.name}.", suffix=".tmp")
+    os.close(fd)
+    tmp = Path(name)
     try:
         pq.write_table(pa.table(cols, schema=schema), tmp)
         os.replace(tmp, store)
