@@ -11,6 +11,7 @@ Rules (AGENTS.md "Agent loop"):
   labelled merge-ready or needs-owner. A head with no review request gets `@codex review` from this script.
 - Otherwise, with fewer than 2 open agent PRs and running builds, build the unblocked ready ticket with the longest
   chain of open tickets behind it (then the oldest); needs-gateway tickets only while 127.0.0.1:4002 listens.
+- A ticket whose 2 build runs ended without a PR is labelled needs-owner.
 - At most 2 Claude runs at once, one per worktree. A lock holds the run's PID and process start time: a finished
   run frees it at the next tick; a run alive after 90 minutes gets SIGTERM, then SIGKILL, and keeps its lock until
   it has exited.
@@ -40,7 +41,8 @@ LOGS = Path(os.environ.get("IBKR_DISPATCH_LOGS", Path.home() / "Library" / "Logs
 PROMPT = Path(__file__).resolve().parent / "dispatch_prompt.md"
 OWNER = "algoSiliguri"
 MARKER = "<!-- dispatch-fix {sha} -->"
-MAX_RUNS, MAX_ACTIVE, MAX_ROUNDS = 2, 2, 3
+BUILD_MARKER = "<!-- dispatch-build -->"
+MAX_RUNS, MAX_ACTIVE, MAX_ROUNDS, MAX_BUILDS = 2, 2, 3, 2
 RUN_LIMIT_S, KILL_AFTER_S = 90 * 60, 5 * 60
 OWN_JOBS = {"gate"}
 
@@ -67,6 +69,7 @@ class Issue:
     has_pr: bool
     locked: bool
     depth: int = 0             # longest chain of open issues it blocks
+    builds: int = 0            # build runs started on it (marker comments)
     title: str = field(default="", compare=False)
 
 
@@ -133,7 +136,10 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int)
                      and (gateway_up or "needs-gateway" not in i.labels)]
             if ready:
                 best = min(ready, key=lambda i: (-i.depth, i.number))
-                actions.append(("build", best.number, f"longest chain behind it: {best.depth}"))
+                if best.builds >= MAX_BUILDS:
+                    actions.append(("issue_needs_owner", best.number, f"{best.builds} build runs ended without a PR"))
+                else:
+                    actions.append(("build", best.number, f"longest chain behind it: {best.depth}"))
     return actions or [("idle", None, "")]
 
 
@@ -235,6 +241,8 @@ def add_depths(issues: List[Issue]):
     d = depths(blocking)
     for i in candidates:
         i.depth = d.get(i.number, 0)
+        i.builds = sum(c["user"]["login"] == OWNER and BUILD_MARKER in (c["body"] or "")
+                       for c in pages(f"repos/{REPO}/issues/{i.number}/comments?per_page=100"))
 
 
 def gateway_up() -> bool:
@@ -311,6 +319,14 @@ def act(action, prs: List[PR], issues: List[Issue]) -> str:
         gh_write("pr", "comment", str(n), "-R", REPO, "--body", body)
         gh_write("pr", "edit", str(n), "-R", REPO, "--add-label", "needs-owner", "--add-assignee", OWNER)
         return f"PR #{n} labelled needs-owner ({reason})"
+    if kind == "issue_needs_owner":
+        body = (f"Dispatcher stopped: {reason}.\n\nDecision: how to continue #{n}.\n"
+                "Options: build it in an interactive session; split or clarify the ticket.\n"
+                "Recommendation: read the run logs in ~/Library/Logs/ibkr-dispatcher/runs/ for this issue.\n"
+                f"Blocked until answered: #{n}")
+        gh_write("issue", "comment", str(n), "-R", REPO, "--body", body)
+        gh_write("issue", "edit", str(n), "-R", REPO, "--add-label", "needs-owner", "--add-assignee", OWNER)
+        return f"#{n} labelled needs-owner ({reason})"
     if kind == "fix":
         p = next(p for p in prs if p.number == n)
         head = gh_json("pr", "view", str(n), "-R", REPO, "--json", "headRefOid")["headRefOid"]
@@ -321,7 +337,10 @@ def act(action, prs: List[PR], issues: List[Issue]) -> str:
         return f"started fix run for PR #{n} (pid {pid}; {reason})"
     if kind == "build":
         i = next(i for i in issues if i.number == n)
-        pid = start_claude(n, f"Build issue #{n}: {i.title}.", worktree_for(n, None, i.title))
+        cwd = worktree_for(n, None, i.title)
+        gh_write("issue", "comment", str(n), "-R", REPO, "--body",
+                 f"{BUILD_MARKER}\nDispatcher: started build run {i.builds + 1} of {MAX_BUILDS} ({reason}).")
+        pid = start_claude(n, f"Build issue #{n}: {i.title}.", cwd)
         return f"started build run for #{n} (pid {pid}; {reason})"
     return "idle"
 

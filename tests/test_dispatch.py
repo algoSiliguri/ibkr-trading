@@ -136,6 +136,11 @@ def test_depths_follow_blocking_edges_among_open_issues():
     assert (d[20], d[8], d[19]) == (5, 1, 0)
 
 
+def test_ticket_whose_builds_never_opened_a_pr_stops_with_needs_owner():
+    assert kinds(decide([], [issue(builds=1)], True, 0)) == [("build", 20)]
+    assert kinds(decide([], [issue(builds=2)], True, 0)) == [("issue_needs_owner", 20)]
+
+
 def test_branch_slug():
     assert slug(8, "Backfill two years with pacing and resume") == "8-backfill-two-years-with"
 
