@@ -7,7 +7,7 @@ Reads the bar store only; no broker connection.
 
 import argparse
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from barstore.download import default_store, load_store
@@ -68,12 +68,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out-dir", type=Path, default=Path("reports"), help="writes <symbol>_report.json and .md here")
     p.add_argument("--variant", type=int, default=1, help="a variant declared in research/variants.toml")
     p.add_argument("--held-out", action="store_true",
-                   help="run the held-out period instead of the development period; once per variant and symbol")
+                   help="run the held-out period instead of the development period; once per variant")
     p.add_argument("--store", type=Path, default=None, help="default $IBKR_DATA_DIR/<symbol>_5min.parquet")
     a = p.parse_args(argv)
     variant = get_variant(a.variant)  # refuses an undeclared variant or one without a hypothesis
     if a.held_out:
-        refuse_if_run(variant.id, a.symbol)
+        refuse_if_run(variant.id)
     store = a.store or default_store(a.symbol)
     # Taken before the fetch's request: a bar not ended by then was still forming when stored.
     bars, as_of = load_store(store)  # one read: bars and fetch time from the same snapshot
@@ -81,9 +81,13 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"REFUSED: {store} has no fetch time, so forming bars can't be told apart; "
                          "re-run `uv run python -m barstore.fetch`")
     start = heldout_start(bars)
+    first = min((b.date for b in bars), default=None)
     bars = split_bars(bars, a.held_out)  # development runs never see the held-out period
     if not bars:
         raise SystemExit("REFUSED: no bars in the " + ("held-out" if a.held_out else "development") + " period")
+    if a.held_out and first.astimezone(ET).date() > start + timedelta(days=7):
+        raise SystemExit(f"REFUSED: the store starts {first:%Y-%m-%d}, after the held-out period "
+                         f"begins ({start}); a truncated run would use up the variant's one held-out run")
     if a.held_out:  # recorded before anything is shown: seeing the period counts as the run
         record_heldout_run(variant.id, a.symbol, start, datetime.now(ET))
     scan = find_signals(bars, as_of=as_of, tolerance=variant.tolerance)

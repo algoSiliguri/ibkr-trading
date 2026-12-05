@@ -33,11 +33,17 @@ def test_undeclared_variant_is_refused(tmp_path):
 
 def test_variant_without_hypothesis_is_refused(tmp_path):
     for h in ("", "   "):
-        with pytest.raises(SystemExit, match="no hypothesis"):
+        with pytest.raises(SystemExit, match="no one-line hypothesis"):
             get_variant(1, registry(tmp_path, (1, h)))
     p = tmp_path / "v.toml"
     p.write_text(ENTRY.format(id=1, h="x").replace('hypothesis = "x"\n', ""))
-    with pytest.raises(SystemExit, match="no hypothesis"):
+    with pytest.raises(SystemExit, match="no one-line hypothesis"):
+        get_variant(1, p)
+    p.write_text(ENTRY.format(id=1, h="x").replace('hypothesis = "x"', "hypothesis = 23"))
+    with pytest.raises(SystemExit, match="no one-line hypothesis"):
+        get_variant(1, p)
+    p.write_text(ENTRY.format(id=1, h="x").replace('hypothesis = "x"', 'hypothesis = """a\nb"""'))
+    with pytest.raises(SystemExit, match="no one-line hypothesis"):
         get_variant(1, p)
 
 
@@ -66,6 +72,8 @@ def test_heldout_starts_six_calendar_months_before_the_latest_session():
     assert heldout_start(bars) == date(2025, 5, 24)
     assert heldout_start(session(LONG, day=date(2025, 8, 29))) == date(2025, 2, 28)  # clamped to month end
     assert heldout_start([]) is None
+    stray_saturday = session(LONG, day=date(2025, 11, 28)) + session(LONG, day=date(2025, 11, 29), n=1)
+    assert heldout_start(stray_saturday) == date(2025, 5, 28)  # anchored on the Friday session
 
 
 def _store(tmp_path):
@@ -96,7 +104,7 @@ def test_second_heldout_run_of_a_variant_is_refused(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(V, "HELDOUT_FILE", ledger)
     monkeypatch.setattr("research.backtest.record_heldout_run",
                         lambda *a: record_heldout_run(*a, path=ledger))
-    monkeypatch.setattr("research.backtest.refuse_if_run", lambda v, s: V.refuse_if_run(v, s, ledger))
+    monkeypatch.setattr("research.backtest.refuse_if_run", lambda v: V.refuse_if_run(v, ledger))
     store, _ = _store(tmp_path)
     args = ["--store", str(store), "--out-dir", str(tmp_path / "out"), "--held-out"]
     main(args)
@@ -108,6 +116,20 @@ def test_second_heldout_run_of_a_variant_is_refused(tmp_path, monkeypatch, capsy
     with pytest.raises(SystemExit, match="already had its held-out run"):
         main(args)
     assert capsys.readouterr().out == ""  # refused before anything was shown
+    other = ["--symbol", "MSFT", "--store", str(store), "--out-dir", str(tmp_path / "out")]
+    with pytest.raises(SystemExit, match="already had its held-out run"):
+        main(other + ["--held-out"])  # once per variant, whatever the symbol
+
+
+def test_heldout_run_on_a_truncated_store_is_refused_and_not_recorded(tmp_path, monkeypatch):
+    ledger = tmp_path / "heldout_runs.toml"
+    ledger.write_text("")
+    monkeypatch.setattr("research.backtest.record_heldout_run", lambda *a: record_heldout_run(*a, path=ledger))
+    store = tmp_path / "AAPL_5min.parquet"
+    save_bars(store, session(LONG), fetched_at=at(DAY, "17:00"))  # one session: starts at the latest, not 6 months back
+    with pytest.raises(SystemExit, match="truncated"):
+        main(["--store", str(store), "--out-dir", str(tmp_path), "--held-out"])
+    assert ledger.read_text() == ""
 
 
 def test_undeclared_variant_flag_is_refused_by_the_command(tmp_path):

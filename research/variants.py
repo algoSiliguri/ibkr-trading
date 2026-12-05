@@ -2,7 +2,7 @@
 
 The registry (variants.toml) is append-only and committed; a variant must be declared there, with a
 hypothesis, before it runs. The held-out period is the last 6 calendar months before the latest stored
-session; a held-out run needs an explicit flag and is allowed once per variant and symbol, recorded in
+session; a held-out run needs an explicit flag and is allowed once per variant, recorded in
 heldout_runs.toml.
 """
 
@@ -14,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from barstore.bars import Bar
-from barstore.report import ET
+from barstore.report import ET, _schedule
 
 REGISTRY_FILE = Path(__file__).with_name("variants.toml")
 HELDOUT_FILE = Path(__file__).with_name("heldout_runs.toml")
@@ -40,8 +40,9 @@ def _entries(text: str) -> list[dict]:
 def load_registry(path: Path = REGISTRY_FILE) -> dict[int, Variant]:
     out = {}
     for e in _entries(path.read_text()):
-        if not str(e.get("hypothesis", "")).strip():
-            raise SystemExit(f"REFUSED: variant {e.get('id')} in {path.name} has no hypothesis")
+        h = e.get("hypothesis")
+        if not isinstance(h, str) or not h.strip() or "\n" in h.strip():
+            raise SystemExit(f"REFUSED: variant {e.get('id')} in {path.name} has no one-line hypothesis")
         if e["id"] in out:
             raise SystemExit(f"REFUSED: variant {e['id']} is declared twice in {path.name}")
         out[e["id"]] = Variant(**{**e, **{k: Decimal(e[k]) for k in _DECIMALS}})
@@ -77,7 +78,11 @@ def heldout_start(bars: list[Bar]) -> date | None:
     """First day of the held-out period: 6 calendar months before the latest stored session."""
     if not bars:
         return None
-    last = max(b.date.astimezone(ET) for b in bars).date()
+    days = {b.date.astimezone(ET).date() for b in bars}
+    sessions = [d for d in sorted(days) if d in _schedule(d, d)]  # a stray weekend or holiday bar is no anchor
+    if not sessions:
+        return None
+    last = sessions[-1]
     y, m = divmod(last.year * 12 + last.month - 1 - HELDOUT_MONTHS, 12)
     first, nxt = date(y, m + 1, 1), date(y + (m == 11), (m + 1) % 12 + 1, 1)
     return first.replace(day=min(last.day, (nxt - first).days))
@@ -91,22 +96,20 @@ def split_bars(bars: list[Bar], held_out: bool) -> list[Bar]:
     return [b for b in bars if (b.date.astimezone(ET).date() >= start) == held_out]
 
 
-def _key(variant_id: int, symbol: str) -> tuple[int, str]:
-    return variant_id, symbol
+def heldout_runs(path: Path = HELDOUT_FILE) -> dict[int, str]:
+    """Variant id -> the symbol it was run on."""
+    return {e["variant"]: e["symbol"] for e in tomllib.loads(path.read_text()).get("run", [])}
 
 
-def heldout_runs(path: Path = HELDOUT_FILE) -> set[tuple[int, str]]:
-    return {_key(e["variant"], e["symbol"]) for e in tomllib.loads(path.read_text()).get("run", [])}
-
-
-def refuse_if_run(variant_id: int, symbol: str, path: Path = HELDOUT_FILE) -> None:
-    if _key(variant_id, symbol) in heldout_runs(path):
-        raise SystemExit(f"REFUSED: variant {variant_id} already had its held-out run on {symbol} "
-                         f"(recorded in {path.name}); the period is no longer held out")
+def refuse_if_run(variant_id: int, path: Path = HELDOUT_FILE) -> None:
+    done = heldout_runs(path)
+    if variant_id in done:
+        raise SystemExit(f"REFUSED: variant {variant_id} already had its held-out run (on {done[variant_id]}, "
+                         f"recorded in {path.name}); the period is no longer held out")
 
 
 def record_heldout_run(variant_id: int, symbol: str, start: date, now: datetime, path: Path = HELDOUT_FILE) -> None:
-    refuse_if_run(variant_id, symbol, path)
+    refuse_if_run(variant_id, path)
     with path.open("a") as f:
         f.write(f'\n[[run]]\nvariant = {variant_id}\nsymbol = "{symbol}"\nheld_out_from = {start}\n'
                 f'run_at = "{now.isoformat()}"\n')
