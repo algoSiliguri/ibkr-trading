@@ -15,10 +15,10 @@ from typing import Callable
 import exchange_calendars as xc
 
 from barstore.bars import Bar
-from barstore.download import (ET, BarSource, is_snapshot, load_bars, load_fetched_at, save_bars, store_lock,
-                               store_symbol)
+from barstore.download import (ET, BarSource, is_snapshot, load_bars, load_fetched_at, load_store, save_bars,
+                               store_lock, store_symbol)
 from barstore.guards import require_paper_accounts, require_paper_port
-from barstore.report import _schedule, session_report
+from barstore.report import BAR, _schedule, session_report
 
 PACE = 10.0  # seconds between request starts; IBKR allows 60 per 10 minutes
 
@@ -54,10 +54,8 @@ def _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at
         label = store_symbol(store)
         if label != symbol:
             raise SystemExit(f"REFUSED: {store} is labelled {label!r}, not {symbol!r}; use another --store")
-        unfinished = _unfinished_sessions(load_bars(store)) if is_snapshot(store) else []
-        if unfinished:
-            raise SystemExit(f"REFUSED: {store} is a 5-day fetch and {unfinished[0]} is incomplete "
-                             "(maybe fetched mid-session); use another --store")
+        if is_snapshot(store):
+            _require_finished_snapshot(store)
     first = xc.get_calendar("XNYS").first_session.date()
     if start < first:
         raise SystemExit(f"REFUSED: {start} is before the NYSE calendar's first session {first}")
@@ -92,6 +90,23 @@ def _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at
         # A store written before fetch times existed: every session in it had closed by now, so now is a valid stamp.
         save_bars(store, stored, symbol, fetched_at=fetched_at)
     return result
+
+
+def _require_finished_snapshot(store: Path) -> None:
+    """A 5-day fetch may have run mid-session: resume it only if every session is whole and every bar had ended
+    by its fetch time. Backfill replaces the fetch time, so a still-forming bar would later pass as final."""
+    bars, snapshot_fetched_at = load_store(store)
+    if snapshot_fetched_at is None:
+        raise SystemExit(f"REFUSED: {store} is a 5-day fetch without a fetch time, so its last bar may have "
+                         "been forming; use another --store")
+    unfinished = _unfinished_sessions(bars)
+    if unfinished:
+        raise SystemExit(f"REFUSED: {store} is a 5-day fetch and {unfinished[0]} is incomplete "
+                         "(maybe fetched mid-session); use another --store")
+    forming = [b for b in bars if b.date + BAR > snapshot_fetched_at]
+    if forming:
+        raise SystemExit(f"REFUSED: {store} is a 5-day fetch from {snapshot_fetched_at.isoformat()} and its "
+                         f"{forming[0].date.astimezone(ET):%Y-%m-%d %H:%M} ET bar had not ended; use another --store")
 
 
 def _unfinished_sessions(bars: list[Bar]) -> list[date]:

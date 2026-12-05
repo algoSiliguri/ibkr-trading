@@ -258,3 +258,38 @@ def test_existing_fetch_time_is_kept_when_nothing_new_is_stored(tmp_path):
     backfill(Recorder(clock), "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep,
              fetched_at=datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc))
     assert load_store(store)[1] == first
+
+
+@pytest.mark.parametrize("fetched_at", [
+    "2026-12-04T20:57:00+00:00",  # 15:57 ET: all 78 bars present, the 15:55 bar still forming
+    None,  # snapshot written before fetch times existed: whether its last bar had ended is unknown
+])
+def test_snapshot_whose_last_bar_had_not_ended_at_its_fetch_time_is_refused(tmp_path, fetched_at):
+    from datetime import datetime
+
+    from barstore.download import download, load_store
+
+    store = tmp_path / "s.parquet"
+    all_bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
+    if fetched_at is None:
+        save_bars(store, all_bars, "AAPL", snapshot=True)
+    else:
+        download(FixtureSource(REAL), "AAPL", store, fetched_at=datetime.fromisoformat(fetched_at))
+    before = load_store(store)
+    clock = FakeClock()
+    src = Recorder(clock)
+    with pytest.raises(SystemExit, match="REFUSED"):
+        backfill(src, "AAPL", store, date(2026, 11, 23), END, clock=clock.now, sleep=clock.sleep)
+    assert src.calls == [] and load_store(store) == before
+
+
+def test_snapshot_fetched_after_its_last_bar_ended_is_resumed(tmp_path):
+    from datetime import datetime
+
+    from barstore.download import download
+
+    store = tmp_path / "s.parquet"
+    download(FixtureSource(REAL), "AAPL", store, fetched_at=datetime.fromisoformat("2026-12-04T21:00:00+00:00"))
+    clock = FakeClock()
+    backfill(Recorder(clock), "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)
+    assert len(load_bars(store)) == 390
