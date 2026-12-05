@@ -139,13 +139,10 @@ def _trade(s: Signal, slots, costs: Costs) -> Trade | SkippedSignal | TradeGap:
             return TradeGap(s, t, why)
         b = slot[0]
         adverse, favourable = (b.low, b.high) if long else (b.high, b.low)
-        if past(b.open, stop):
-            return done(t, b.open, "stop")
-        if beyond(b.open, target):
-            return done(t, target, "target")
-        if past(adverse, stop):
-            return done(t, stop, "stop", ambiguous=beyond(favourable, target))
-        if beyond(favourable, target):
+        hits_stop, hits_target = past(adverse, stop), beyond(favourable, target)
+        if hits_stop:  # also when the bar reaches the target: ambiguous, resolved as a stop (ADR 0001)
+            return done(t, b.open if past(b.open, stop) else stop, "stop", ambiguous=hits_target)
+        if hits_target:  # a bar opening beyond the target still fills only at the target
             return done(t, target, "target")
     t, slot, _ = slots[-1]
     return done(t, slot[0].close, "time")

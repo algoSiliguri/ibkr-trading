@@ -121,6 +121,18 @@ def test_ambiguous_bar_is_a_stop_and_counted():
     assert r.ambiguous == 1
 
 
+def test_bar_opening_past_the_target_that_also_reaches_the_stop_is_an_ambiguous_stop():
+    r = run(session({**LONG, "10:00": ("105", "105.5", "99.8", "100.5")}))
+    assert summary(only_trade(r))[6:] == ("10:00", D("99.99"), "stop")
+    assert r.ambiguous == 1
+
+
+def test_bar_opening_past_the_stop_that_also_reaches_the_target_is_an_ambiguous_stop_at_its_open():
+    r = run(session({**LONG, "10:00": ("99.5", "104.6", "99", "104")}))
+    assert summary(only_trade(r))[6:] == ("10:00", D("99.49"), "stop")
+    assert r.ambiguous == 1
+
+
 def test_unambiguous_trade_is_not_counted():
     r = run(session({**LONG, "10:00": ("102", "104.6", "101.9", "104.2")}))
     assert r.ambiguous == 0 and only_trade(r).ambiguous is False

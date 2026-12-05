@@ -41,8 +41,8 @@ def _p(d) -> str:
 def print_trades(run: TradeRun) -> None:
     print(f"\n# Trades\n\n{len(run.trades)} trades, {len(run.skipped_signals)} skipped signals, "
           f"{len(run.gaps)} trade gaps, {run.ambiguous} ambiguous bars\n")
-    print("Prices are fills after slippage; stop and target are levels. Net R is after commission and slippage.\n")
-    print("| session | direction | entry | entry price | stop | target | shares | exit | exit price | exit reason "
+    print("Entry and exit bar are bar start times (a time exit fills at the close of that bar). Prices are fills after slippage; stop and target are levels. Net R is after commission and slippage.\n")
+    print("| session | direction | entry | entry price | stop | target | shares | exit bar | exit price | exit reason "
           "| net R |\n|---|---|---|---|---|---|---|---|---|---|---|")
     for t in run.trades:
         reason = t.exit_reason + (" (ambiguous bar)" if t.ambiguous else "")
