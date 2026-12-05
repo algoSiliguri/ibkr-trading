@@ -8,16 +8,17 @@ A failure on one stock is reported and the others still run; rerunning resumes f
 
 import argparse
 import json
+import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
 
 from barstore import ib_source
-from barstore.backfill import backfill
+from barstore.backfill import PACE, backfill
 from barstore.download import BarSource, default_store, load_bars
 from barstore.fetch import ET, print_backfill_report
-from barstore.report import session_report
+from barstore.report import last_closed_session, session_report
 
 HERE = Path(__file__).parent
 GAP_LIMIT = 0.05  # call out a stock when more than this share of its sessions has problems
@@ -38,7 +39,7 @@ class StockSummary:
 
     def line(self) -> str:
         if self.error:
-            return f"{self.symbol}: FAILED ({self.error})"
+            return f"{self.symbol}: FAILED ({self.error}); stored {self.sessions} sessions, {self.bars} bars, {self.problem_sessions} with problems"
         flag = f"  <-- {self.problem_sessions / self.sessions:.1%} of sessions affected, over {GAP_LIMIT:.0%}" if self.flagged else ""
         return (f"{self.symbol}: {self.sessions} sessions, {self.bars} bars, {self.problem_sessions} sessions with gaps "
                 f"or bad bars, {self.requests} requests{flag}")
@@ -51,20 +52,38 @@ def load_pool(path: Path = HERE / "top10.json") -> tuple[list[str], date, date]:
 
 
 def backfill_pool(source: BarSource, symbols: list[str], start: date, end: date, now: datetime,
-                  store_for: Callable[[str], Path] = default_store, **kwargs) -> list[StockSummary]:
+                  store_for: Callable[[str], Path] = default_store,
+                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+                  **kwargs) -> list[StockSummary]:
+    end = min(end, last_closed_session(now))  # never request a session still open at `now`
     out = []
+    last_request = None  # when the previous stock last asked IBKR for history, so pacing holds across stocks
     for symbol in symbols:
         store = store_for(symbol)
         s = StockSummary(symbol)
+        result = None
+        if last_request is not None:
+            sleep(max(0.0, last_request + PACE - clock()))
         try:
-            result = backfill(source, symbol, store, start, end, fetched_at=now, **kwargs)
-            bars = [b for b in (load_bars(store) if store.exists() else []) if start <= b.date.astimezone(ET).date() <= end]
-            rows = session_report(bars, start, end, now=now)
-            s.sessions, s.bars, s.requests = len(rows), len(bars), result.requests
-            s.problem_sessions = sum(1 for r in rows if r.problems)
-            print_backfill_report(symbol, bars, start, end, now, result)
+            result = backfill(source, symbol, store, start, end, fetched_at=now, clock=clock, sleep=sleep, **kwargs)
+            s.requests = result.requests
+            if result.requests:
+                last_request = clock()
+            if result.errors:  # a timeout or rejected request returns no bars; never read it as "no data"
+                s.error = f"{len(result.errors)} IBKR errors, first: {result.errors[0]}"
         except (Exception, SystemExit) as e:  # one stock's failure must not stop the others
             s.error = f"{type(e).__name__}: {e}"
+            last_request = clock()
+        try:  # coverage as stored, even after a failure
+            bars = [b for b in (load_bars(store) if store.exists() else []) if start <= b.date.astimezone(ET).date() <= end]
+            rows = session_report(bars, start, end, now=now)
+            s.sessions, s.bars = len(rows), len(bars)
+            s.problem_sessions = sum(1 for r in rows if r.problems)
+            if result:
+                print_backfill_report(symbol, bars, start, end, now, result)
+        except Exception as e:
+            print(f"# {symbol}: could not read store: {e}")
+        if s.error:
             print(f"# {symbol} FAILED: {s.error}")
         print()
         out.append(s)
@@ -89,7 +108,7 @@ def main(argv: list[str] | None = None) -> None:
     symbols, start, end = load_pool(a.pool)
     src = ib_source.IBSource(a.port, a.client_id)
     try:
-        summaries = backfill_pool(src, symbols, start, end, datetime.now(ET))
+        summaries = backfill_pool(src, symbols, start, end, datetime.now(ET), sleep=lambda s: time.sleep(s))
     finally:
         src.close()
     print_summary(summaries)

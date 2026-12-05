@@ -59,11 +59,12 @@ def _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at
     first = xc.get_calendar("XNYS").first_session.date()
     if start < first:
         raise SystemExit(f"REFUSED: {start} is before the NYSE calendar's first session {first}")
-    source.qualify(symbol)  # before pacing starts, so pacing is measured at the historical requests
     stored = load_bars(store) if store.exists() else []
     have = {_session(b) for b in stored}
     sched = _schedule(start, end)
     missing = [d for d in sorted(sched) if d not in have]
+    if missing:
+        source.qualify(symbol)  # before pacing starts, so pacing is measured at the historical requests
     result = BackfillResult()
     last_start = None
     for i in range(0, len(missing), chunk):
