@@ -215,3 +215,17 @@ def test_session_not_yet_open_is_not_in_progress():
     now = datetime(2025, 11, 24, 9, 0, tzinfo=ET)
     rows = session_report([], MON, date(2025, 11, 25), now=now)
     assert [(r.session.day, r.expected, r.in_progress) for r in rows] == [(24, 0, False), (25, 0, False)]
+
+
+def test_bar_outside_the_schedule_is_flagged_not_treated_as_forming():
+    # 28 Nov 2025 closes 13:00; a 13:00 bar has no NYSE slot.
+    fri = date(2025, 11, 28)
+    now = datetime(2025, 11, 28, 13, 1, tzinfo=ET)
+    [row] = session_report(bars_for(fri, 43), fri, fri, now=now)
+    assert (row.unexpected, row.forming, row.problems) == ((datetime(2025, 11, 28, 13, 0, tzinfo=ET),), (), True)
+
+
+def test_off_grid_bar_is_flagged():
+    bars = bars_for(MON, 78) + [Bar(datetime(2025, 11, 24, 10, 2, tzinfo=ET), 1, 1, 1, 1, 100, 1, 1)]
+    [row] = session_report(bars, MON, MON)
+    assert row.unexpected == (datetime(2025, 11, 24, 10, 2, tzinfo=ET),)

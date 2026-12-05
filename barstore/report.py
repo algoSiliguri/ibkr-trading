@@ -26,11 +26,13 @@ class SessionCount:
     bad_ohlc: tuple[datetime, ...] = ()  # high/low not bounding the bar, or a price missing
     zero_volume: tuple[datetime, ...] = ()  # volume 0 or missing
     in_progress: bool = False  # session open at the report's as-of time
-    forming: tuple[datetime, ...] = ()  # returned bars not yet ended at the as-of time; not counted
+    forming: tuple[datetime, ...] = ()  # returned bars in a scheduled slot not yet ended at the as-of time; not counted
+    unexpected: tuple[datetime, ...] = ()  # bars with no NYSE slot (off the 5-minute grid or outside hours)
 
     @property
     def problems(self) -> bool:
-        return self.expected != self.actual or any((self.missing, self.duplicates, self.bad_ohlc, self.zero_volume))
+        return self.expected != self.actual or any(
+            (self.missing, self.duplicates, self.bad_ohlc, self.zero_volume, self.unexpected))
 
 
 def _schedule(start: date, end: date) -> dict[date, tuple[datetime, datetime]]:
@@ -66,18 +68,21 @@ def session_report(bars: list[Bar], start: date, end: date, now: datetime | None
     rows = []
     for d in sorted(sched.keys() | by_day.keys()):
         day = by_day.get(d, [])
-        expected = _bar_starts(*sched[d]) if d in sched else []
+        slots = set(_bar_starts(*sched[d])) if d in sched else set()
+        expected = sorted(slots)
         in_progress = now is not None and d in sched and sched[d][0] <= now < sched[d][1]
         if now is not None:
             expected = [t for t in expected if t + BAR <= now]
-        forming = tuple(sorted(b.date.astimezone(ET) for b in day if now is not None and b.date + BAR > now))
+        forming = tuple(sorted(b.date.astimezone(ET) for b in day
+                               if b.date in slots and now is not None and b.date + BAR > now))
+        unexpected = tuple(sorted({b.date.astimezone(ET) for b in day if b.date not in slots}))
         times = Counter(b.date.astimezone(ET) for b in day)
         missing = tuple(t for t in expected if t not in times)
         duplicates = tuple(sorted(t for t, n in times.items() if n > 1))
         bad_ohlc = tuple(sorted({b.date.astimezone(ET) for b in day if _bad_ohlc(b)}))
         zero_volume = tuple(sorted({b.date.astimezone(ET) for b in day if not b.volume}))
         rows.append(SessionCount(d, len(expected), len(day) - len(forming), missing, duplicates, bad_ohlc,
-                                 zero_volume, in_progress, forming))
+                                 zero_volume, in_progress, forming, unexpected))
     return rows
 
 
