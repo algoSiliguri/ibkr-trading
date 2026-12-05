@@ -4,6 +4,7 @@ Stored bars are exactly what the source returned; nothing is filled or dropped.
 """
 
 import json
+import os
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -47,6 +48,12 @@ class FixtureSource:
         rows = json.loads(self.path.read_text())
         return [Bar(**{**r, "date": datetime.fromisoformat(r["date"]),
                         **{f: None if r[f] is None else Decimal(r[f]) for f in DECIMALS}}) for r in rows]
+
+
+def default_store(symbol: str) -> Path:
+    """One fixed folder outside the repo, so worktree cleanup can never delete bars: $IBKR_DATA_DIR, else ~/Documents/ibkr-data."""
+    folder = os.environ.get("IBKR_DATA_DIR") or Path.home() / "Documents" / "ibkr-data"
+    return Path(folder).expanduser() / f"{symbol}_5min.parquet"
 
 
 def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D") -> list[Bar]:
