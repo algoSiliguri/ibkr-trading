@@ -8,12 +8,15 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from barstore.bars import Bar
 from barstore.guards import require_paper_accounts, require_paper_port
+
+ET = ZoneInfo("America/New_York")
 
 SCHEMA = pa.schema([
     ("date", pa.timestamp("us", tz="UTC")),
@@ -27,10 +30,11 @@ DECIMALS = FIELDS[1:7]
 
 class BarSource(Protocol):
     port: int
+    errors: list[str]  # IBKR errors tied to a request, appended as they arrive
 
     def accounts(self) -> list[str]: ...
 
-    def fetch_bars(self, symbol: str, duration: str, bar_size: str) -> list[Bar]: ...
+    def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]: ...
 
 
 class FixtureSource:
@@ -39,14 +43,22 @@ class FixtureSource:
     def __init__(self, path: Path, port: int = 4002, accounts: list[str] | None = None):
         self.path, self.port = Path(path), port
         self._accounts = ["DU0000000"] if accounts is None else accounts
+        self.errors: list[str] = []
 
     def accounts(self) -> list[str]:
         return self._accounts
 
-    def fetch_bars(self, symbol: str, duration: str, bar_size: str) -> list[Bar]:
+    def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]:
+        """With `end`, mimics IBKR: the last N ("N D") sessions on or before end's session."""
         rows = json.loads(self.path.read_text())
-        return [Bar(**{**r, "date": datetime.fromisoformat(r["date"]),
-                        **{f: None if r[f] is None else Decimal(r[f]) for f in DECIMALS}}) for r in rows]
+        bars = [Bar(**{**r, "date": datetime.fromisoformat(r["date"]),
+                       **{f: None if r[f] is None else Decimal(r[f]) for f in DECIMALS}}) for r in rows]
+        if end is None:
+            return bars
+        n = int(duration.split()[0])
+        day = lambda b: b.date.astimezone(ET).date()  # noqa: E731
+        days = sorted({day(b) for b in bars if day(b) <= end.astimezone(ET).date()})[-n:]
+        return [b for b in bars if day(b) in days]
 
 
 def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D") -> list[Bar]:

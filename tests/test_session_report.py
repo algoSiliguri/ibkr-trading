@@ -229,3 +229,10 @@ def test_off_grid_bar_is_flagged():
     bars = bars_for(MON, 78) + [Bar(datetime(2025, 11, 24, 10, 2, tzinfo=ET), 1, 1, 1, 1, 100, 1, 1)]
     [row] = session_report(bars, MON, MON)
     assert row.unexpected == (datetime(2025, 11, 24, 10, 2, tzinfo=ET),)
+
+
+def test_last_closed_session_skips_an_open_session_and_the_weekend():
+    from barstore.report import last_closed_session
+    # Fri 4 Dec 2026 15:59 ET: still open, so Thursday; Saturday: Friday.
+    assert last_closed_session(datetime(2026, 12, 4, 15, 59, tzinfo=ET)) == date(2026, 12, 3)
+    assert last_closed_session(datetime(2026, 12, 5, 12, 0, tzinfo=ET)) == date(2026, 12, 4)

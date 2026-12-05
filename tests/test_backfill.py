@@ -1,0 +1,110 @@
+"""Backfill seam: paced requests, resume from the store, driven by the fixture adapter."""
+
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from barstore.backfill import backfill
+from barstore.download import FixtureSource, load_bars, save_bars
+
+# Recorded from paper IB Gateway on 2026-12-05: 30 Nov - 4 Dec 2026, 78 bars each.
+REAL = Path(__file__).parent / "fixtures" / "aapl_5min_real.json"
+START, END = date(2026, 11, 30), date(2026, 12, 4)
+
+
+class FakeClock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def now(self):
+        return self.t
+
+    def sleep(self, s):
+        assert s >= 0
+        self.t += s
+
+
+class Recorder(FixtureSource):
+    """Records when each request is made and what it asked for."""
+
+    def __init__(self, clock, request_takes=0.0):
+        super().__init__(REAL)
+        self.clock, self.request_takes, self.calls = clock, request_takes, []
+
+    def fetch_bars(self, symbol, duration, bar_size, end=None):
+        self.calls.append((self.clock.now(), duration, end))
+        self.clock.t += self.request_takes
+        return super().fetch_bars(symbol, duration, bar_size, end)
+
+
+@pytest.mark.parametrize("request_takes", [0.0, 3.0, 12.0])
+def test_requests_start_at_least_10_seconds_apart(tmp_path, request_takes):
+    clock = FakeClock()
+    src = Recorder(clock, request_takes)
+    backfill(src, "AAPL", tmp_path / "s.parquet", START, END, chunk=1, clock=clock.now, sleep=clock.sleep)
+    starts = [t for t, _, _ in src.calls]
+    assert len(starts) == 5
+    assert all(b - a >= 10 for a, b in zip(starts, starts[1:]))
+    # Waits only as long as needed: no gap beyond 10 s or the request's own duration.
+    assert all(b - a == max(10, request_takes) for a, b in zip(starts, starts[1:]))
+
+
+def test_rerun_fetches_only_sessions_not_yet_stored(tmp_path):
+    store = tmp_path / "s.parquet"
+    all_bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
+    save_bars(store, all_bars[:156])  # 30 Nov and 1 Dec already stored
+    clock = FakeClock()
+    src = Recorder(clock)
+    result = backfill(src, "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)
+    # One request for the three missing sessions, ending at the 4 Dec close (16:00 ET = 21:00 UTC).
+    assert [(d, e.isoformat()) for _, d, e in src.calls] == [("3 D", "2026-12-04T21:00:00+00:00")]
+    assert result.fetched == [date(2026, 12, 2), date(2026, 12, 3), date(2026, 12, 4)]
+    assert load_bars(store) == all_bars
+
+    again = Recorder(clock)
+    result = backfill(again, "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)
+    assert again.calls == [] and result.fetched == []
+    assert load_bars(store) == all_bars
+
+
+def test_empty_chunk_is_reported_and_other_chunks_still_stored(tmp_path):
+    clock = FakeClock()
+
+    class Flaky(Recorder):
+        def fetch_bars(self, symbol, duration, bar_size, end=None):
+            bars = super().fetch_bars(symbol, duration, bar_size, end)
+            if end.day == 1:
+                self.errors.append("162: Historical Market Data Service error message: HMDS query returned no data")
+                return []
+            return bars
+
+    store = tmp_path / "s.parquet"
+    result = backfill(Flaky(clock), "AAPL", store, START, END, chunk=1, clock=clock.now, sleep=clock.sleep)
+    assert result.empty == [date(2026, 12, 1)]
+    assert result.errors == ["162: Historical Market Data Service error message: HMDS query returned no data"]
+    stored_days = sorted({b.date.date() for b in load_bars(store)})
+    assert date(2026, 12, 1) not in stored_days and len(load_bars(store)) == 4 * 78
+
+
+def test_non_paper_account_refused_before_any_request(tmp_path):
+    clock = FakeClock()
+    src = Recorder(clock)
+    src._accounts = ["U1234567"]
+    with pytest.raises(SystemExit, match="REFUSED"):
+        backfill(src, "AAPL", tmp_path / "s.parquet", START, END, clock=clock.now, sleep=clock.sleep)
+    assert src.calls == []
+
+
+def test_backfill_summary_counts_sessions_problems_and_errors(tmp_path, capsys):
+    from datetime import datetime, timezone
+    from barstore.backfill import BackfillResult
+    from barstore.fetch import print_backfill_report
+    bars = [b for b in FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins") if b.date.day != 2]  # 2 Dec lost
+    result = BackfillResult(fetched=[date(2026, 12, 2)], empty=[date(2026, 12, 2)], errors=["162: no data"], requests=1)
+    print_backfill_report("AAPL", bars, START, END, datetime(2026, 12, 5, 12, tzinfo=timezone.utc), result)
+    out = capsys.readouterr().out
+    assert "5 sessions, 1 with problems, 1 requests, 1 IBKR errors" in out
+    assert "| 2026-12-02 | 78 | 0 | count mismatch; missing 09:30" in out
+    assert "2026-12-03" not in out  # clean sessions are counted, not listed
+    assert "162: no data" in out
