@@ -4,6 +4,8 @@ Refuses non-paper ports and client id 0 before connecting, and non-paper
 accounts right after the handshake, before any data method is reachable.
 """
 
+from datetime import datetime
+
 from ib_async import IB, BarData, StartupFetch, Stock
 
 from barstore.bars import Bar
@@ -19,7 +21,14 @@ class IBSource:
         require_paper_port(port)
         require_nonzero_client_id(client_id)
         self.port = port
+        self.errors: list[str] = []
+        self.warnings: list[str] = []
+        self._contracts: dict[str, Stock] = {}
         self.ib = IB()
+        self.ib.errorEvent += self._on_error
+        # A timed-out request returns no bars and no errorEvent; record it so it isn't read as "no data".
+        self.ib.requestTimeoutEvent += lambda r: self.errors.append(
+            f"timeout: {r.name} got no answer within {r.timeout}s")
         self.ib.connect("127.0.0.1", port, clientId=client_id, readonly=True, timeout=10, fetchFields=StartupFetch(0))
         try:
             require_paper_accounts(self.ib.managedAccounts())
@@ -27,15 +36,27 @@ class IBSource:
             self.ib.disconnect()
             raise
 
+    def _on_error(self, req_id: int, code: int, msg: str, *_) -> None:
+        if req_id <= 0:
+            return  # connection and data-farm status, not about a request
+        # 2100-2199 are IBKR warnings (e.g. 2188 seen on every free-data request); the request still ran.
+        (self.warnings if 2100 <= code <= 2199 else self.errors).append(f"{code}: {msg}")
+
     def accounts(self) -> list[str]:
         return self.ib.managedAccounts()
 
-    def fetch_bars(self, symbol: str, duration: str, bar_size: str) -> list[Bar]:
-        [contract] = self.ib.qualifyContracts(Stock(symbol, "SMART", "USD"))
-        if contract is None:
-            raise SystemExit(f"contract {symbol} did not qualify")
+    def qualify(self, symbol: str) -> None:
+        if symbol not in self._contracts:
+            [contract] = self.ib.qualifyContracts(Stock(symbol, "SMART", "USD"))
+            if contract is None:
+                raise SystemExit(f"contract {symbol} did not qualify")
+            self._contracts[symbol] = contract
+
+    def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]:
+        self.qualify(symbol)  # no-op after the first call
+        contract = self._contracts[symbol]
         raw = self.ib.reqHistoricalData(
-            contract, endDateTime="", durationStr=duration, barSizeSetting=bar_size,
+            contract, endDateTime=end or "", durationStr=duration, barSizeSetting=bar_size,
             whatToShow="TRADES", useRTH=True, formatDate=2, timeout=60)
         return [to_bar(b) for b in raw]
 

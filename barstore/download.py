@@ -4,18 +4,23 @@ Stored bars are exactly what the source returned; nothing is filled or dropped.
 """
 
 import json
+import fcntl
 import os
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from barstore.bars import Bar
 from barstore.guards import require_paper_accounts, require_paper_port
+
+ET = ZoneInfo("America/New_York")
 
 SCHEMA = pa.schema([
     ("date", pa.timestamp("us", tz="UTC")),
@@ -29,10 +34,14 @@ DECIMALS = FIELDS[1:7]
 
 class BarSource(Protocol):
     port: int
+    errors: list[str]  # IBKR errors tied to a request, appended as they arrive
+    warnings: list[str]  # IBKR warnings (2100-2199) tied to a request
 
     def accounts(self) -> list[str]: ...
 
-    def fetch_bars(self, symbol: str, duration: str, bar_size: str) -> list[Bar]: ...
+    def qualify(self, symbol: str) -> None: ...
+
+    def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]: ...
 
 
 class FixtureSource:
@@ -41,14 +50,26 @@ class FixtureSource:
     def __init__(self, path: Path, port: int = 4002, accounts: list[str] | None = None):
         self.path, self.port = Path(path), port
         self._accounts = ["DU0000000"] if accounts is None else accounts
+        self.errors: list[str] = []
+        self.warnings: list[str] = []
 
     def accounts(self) -> list[str]:
         return self._accounts
 
-    def fetch_bars(self, symbol: str, duration: str, bar_size: str) -> list[Bar]:
+    def qualify(self, symbol: str) -> None:
+        pass
+
+    def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]:
+        """With `end`, mimics IBKR: the last N ("N D") sessions on or before end's session."""
         rows = json.loads(self.path.read_text())
-        return [Bar(**{**r, "date": datetime.fromisoformat(r["date"]),
-                        **{f: None if r[f] is None else Decimal(r[f]) for f in DECIMALS}}) for r in rows]
+        bars = [Bar(**{**r, "date": datetime.fromisoformat(r["date"]),
+                       **{f: None if r[f] is None else Decimal(r[f]) for f in DECIMALS}}) for r in rows]
+        if end is None:
+            return bars
+        n = int(duration.split()[0])
+        day = lambda b: b.date.astimezone(ET).date()  # noqa: E731
+        days = sorted({day(b) for b in bars if day(b) <= end.astimezone(ET).date()})[-n:]
+        return [b for b in bars if day(b) in days]
 
 
 def default_store(symbol: str) -> Path:
@@ -71,17 +92,22 @@ def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D",
     bars = source.fetch_bars(symbol, duration, "5 mins")
     if not bars:
         raise SystemExit(f"FAILED: no bars returned for {symbol}; existing store left untouched")
-    save_bars(store, bars, fetched_at)
+    # Backfill resumes a snapshot only if every session in it is complete.
+    save_bars(store, bars, symbol, snapshot=True, fetched_at=fetched_at)
     return bars
 
 
-def save_bars(store: Path, bars: list[Bar], fetched_at: datetime | None = None) -> None:
-    """`fetched_at`: when the bars were requested; a bar not ended by then was still forming."""
+def save_bars(store: Path, bars: list[Bar], symbol: str | None = None, snapshot: bool = False,
+              fetched_at: datetime | None = None) -> None:
+    """Write via a temporary file and an atomic rename, so a failed write never damages the store.
+    `fetched_at`: when the bars were requested; a bar not ended by then was still forming."""
     if fetched_at is not None and fetched_at.tzinfo is None:
         raise ValueError("fetched_at must be timezone-aware")
     store.parent.mkdir(parents=True, exist_ok=True)
     cols = {f: [getattr(b, f) for b in bars] for f in FIELDS}
-    schema = SCHEMA if fetched_at is None else SCHEMA.with_metadata({FETCHED_AT: fetched_at.isoformat().encode()})
+    meta = ({"symbol": symbol} if symbol else {}) | ({"snapshot": "5 D"} if snapshot else {}) \
+        | ({FETCHED_AT.decode(): fetched_at.isoformat()} if fetched_at else {})
+    schema = SCHEMA.with_metadata(meta) if meta else SCHEMA
     # Write a temporary file beside the store, then rename: readers and other worktrees never see a half-written file.
     fd, tmp = tempfile.mkstemp(dir=store.parent, prefix=f".{store.name}.", suffix=".tmp")
     os.close(fd)
@@ -91,6 +117,28 @@ def save_bars(store: Path, bars: list[Bar], fetched_at: datetime | None = None) 
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def store_symbol(store: Path) -> str | None:
+    meta = pq.read_schema(store).metadata or {}
+    return meta.get(b"symbol", b"").decode() or None
+
+
+def is_snapshot(store: Path) -> bool:
+    """Written by a 5-day fetch, which may have run mid-session."""
+    return b"snapshot" in (pq.read_schema(store).metadata or {})
+
+
+@contextmanager
+def store_lock(store: Path):
+    """One writer per store: a second run would rewrite the file from a stale snapshot."""
+    store.parent.mkdir(parents=True, exist_ok=True)
+    with open(store.with_name(store.name + ".lock"), "a") as f:  # "a": never truncates whatever is at that path
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"REFUSED: another run is writing {store}") from None
+        yield
 
 
 def load_store(store: Path) -> tuple[list[Bar], datetime | None]:

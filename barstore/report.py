@@ -91,3 +91,9 @@ def recent_sessions(now: datetime, n: int) -> list[date]:
     sched = xc.get_calendar("XNYS").schedule
     opened = sched[sched.open <= now]
     return [ts.date() for ts in opened.index[-n:]]
+
+
+def last_closed_session(now: datetime) -> date:
+    """The last NYSE session that had closed by `now`."""
+    sched = xc.get_calendar("XNYS").schedule
+    return sched[sched.close <= now].index[-1].date()
