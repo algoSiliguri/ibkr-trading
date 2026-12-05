@@ -4,12 +4,15 @@ Refuses non-paper ports and client id 0 before connecting, and non-paper
 accounts right after the handshake, before any data method is reachable.
 """
 
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from ib_async import IB, BarData, StartupFetch, Stock
 
 from barstore.bars import Bar
 from barstore.guards import require_nonzero_client_id, require_paper_accounts, require_paper_port
+
+ET = ZoneInfo("America/New_York")
 
 
 def to_bar(b: BarData) -> Bar:
@@ -47,7 +50,8 @@ class IBSource:
 
     def qualify(self, symbol: str) -> None:
         if symbol not in self._contracts:
-            [contract] = self.ib.qualifyContracts(Stock(symbol, "SMART", "USD"))
+            # IBKR writes BRK.B as "BRK B"
+            [contract] = self.ib.qualifyContracts(Stock(symbol.replace(".", " "), "SMART", "USD"))
             if contract is None:
                 raise SystemExit(f"contract {symbol} did not qualify")
             self._contracts[symbol] = contract
@@ -59,6 +63,16 @@ class IBSource:
             contract, endDateTime=end or "", durationStr=duration, barSizeSetting=bar_size,
             whatToShow="TRADES", useRTH=True, formatDate=2, timeout=60)
         return [to_bar(b) for b in raw]
+
+    def fetch_daily(self, symbol: str, start: date, end: date):
+        """Daily RTH TRADES bars with start <= session <= end, as IBKR returned them (nothing filled)."""
+        from pool.select import Daily
+        self.qualify(symbol)
+        raw = self.ib.reqHistoricalData(
+            self._contracts[symbol], endDateTime=datetime.combine(end + timedelta(days=1), time(0), ET), durationStr="3 Y",
+            barSizeSetting="1 day", whatToShow="TRADES", useRTH=True, formatDate=1, timeout=60)
+        days = [(b.date if type(b.date) is date else b.date.date(), b) for b in raw]
+        return [Daily(d, b.close, b.volume) for d, b in days if start <= d <= end]
 
     def close(self) -> None:
         self.ib.disconnect()
