@@ -7,7 +7,7 @@ The product finds mechanical opening range breakout and retest signals. It track
 ## Settled decisions
 
 - **Strategy:** a 15-minute opening range, with breakout and retest confirmed on 5-minute bars. Long and short are researched separately.
-- **Universe:** start with one liquid US stock. Later, about 10–20 highly liquid US stocks.
+- **Universe:** start with one liquid US stock to build the pipeline. The verdict uses a 10-stock pool (see Decision rules).
 - **Data:** 5-minute bars are required. 1-minute bars are optional and only improve fill simulation. Use free data first. Pay for IBKR market data only after showing it is needed.
 - **Broker access:** read-only. No order code exists, and nothing executes orders, during research.
 - **UI:** shows signals, the journal and research results. No embedded price charts; the owner checks charts in IBKR. Research results are viewed as a self-contained HTML report rendered from a JSON report the headless engine writes; result charts (cumulative R, R distribution) are fine. A signal shows its supporting evidence, entry, stop, target, how long it stays valid, and risk, and it can be accepted or rejected in one interaction.
@@ -53,6 +53,18 @@ Settled with the owner on 2026-12-05. Terms are defined in `GLOSSARY.md`. Times 
 - **Variant registry:** every rule variant is declared in a committed, append-only file with a one-line hypothesis before it runs. The report shows the count of variants tried.
 - **Evidence:** 95% bootstrap confidence intervals on net R (10,000 resamples, fixed seed). A direction with fewer than 100 trades is reported as an insufficient sample, with no verdict; that triggers expanding the universe, not loosening rules.
 - **Current scope:** readiness step 1 only. The journal and live shadow get their own spec.
+
+## Decision rules (step 1 verdict)
+
+Settled with the owner on 2026-12-05, before any backtest result existed. Each direction (long, short) gets its own verdict.
+
+- **AAPL alone gives no verdict.** About 100–150 trades per direction cannot separate a modest edge from noise. The AAPL baseline only checks that the pipeline works.
+- **Verdict pool:** 10 US common stocks, AAPL included: the S&P 100 constituents as published on a fixed date (list committed), ranked by average daily dollar volume (close × volume, IBKR daily bars) over the stored period, ETFs excluded. The script, its input list and the top 10 are committed before any 5-minute bars are fetched. The report notes survivorship bias (today's index list).
+- **Edge:** on the pool, at $0.01/share slippage, the 95% CI lower bound of average net R is above 0, **and** average net R stays above 0 at $0.02/share. Anything else, including a positive average with a lower bound at or below 0, is **no edge**.
+- **Ambiguous bars:** rerun the verdict with every ambiguous bar counted as a target. If the verdict changes, fetch 1-minute bars for those trades before deciding.
+- **Gaps:** if more than 5% of direction-days are excluded for missing bars, no verdict until the gaps are explained.
+- **Pass:** run the held-out period once. Average net R above 0 there sends that direction alone to step 2 (live shadow); otherwise no edge.
+- **No edge:** at most 3 more variants, ever, for this strategy, each declared with a hypothesis before it runs and judged by the same rules on the same pool. If none pass, the strategy stops and this file records it as closed. A fourth variant needs a new spec.
 
 ## Open questions for the owner
 
