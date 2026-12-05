@@ -15,7 +15,8 @@ from typing import Callable
 import exchange_calendars as xc
 
 from barstore.bars import Bar
-from barstore.download import ET, BarSource, is_snapshot, load_bars, save_bars, store_lock, store_symbol
+from barstore.download import (ET, BarSource, is_snapshot, load_bars, load_fetched_at, save_bars, store_lock,
+                               store_symbol)
 from barstore.guards import require_paper_accounts, require_paper_port
 from barstore.report import _schedule, session_report
 
@@ -87,6 +88,9 @@ def _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at
             if keep:
                 stored = sorted(stored + keep, key=lambda b: b.date)
                 save_bars(store, stored, symbol, fetched_at=fetched_at)  # after every request, so an interrupted run resumes
+    if stored and load_fetched_at(store) is None:
+        # A store written before fetch times existed: every session in it had closed by now, so now is a valid stamp.
+        save_bars(store, stored, symbol, fetched_at=fetched_at)
     return result
 
 

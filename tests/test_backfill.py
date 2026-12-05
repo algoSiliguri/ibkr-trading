@@ -227,3 +227,34 @@ def test_backfilled_store_records_its_fetch_time_so_the_backtest_can_read_it(tmp
     bars, fetched_at = load_store(store)
     assert fetched_at == started
     assert all(b.date < fetched_at for b in bars)
+
+
+def test_complete_store_from_older_code_gets_a_fetch_time_without_any_request(tmp_path):
+    from datetime import datetime, timezone
+
+    from barstore.download import load_store
+
+    store = tmp_path / "s.parquet"
+    all_bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
+    save_bars(store, all_bars, "AAPL")  # every session present, written before fetch times existed
+    clock = FakeClock()
+    src = Recorder(clock)
+    started = datetime(2026, 12, 5, 15, 0, tzinfo=timezone.utc)
+    backfill(src, "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep, fetched_at=started)
+    assert src.calls == []
+    assert load_store(store) == (all_bars, started)
+
+
+def test_existing_fetch_time_is_kept_when_nothing_new_is_stored(tmp_path):
+    from datetime import datetime, timezone
+
+    from barstore.download import load_store
+
+    store = tmp_path / "s.parquet"
+    all_bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
+    first = datetime(2026, 12, 5, 15, 0, tzinfo=timezone.utc)
+    save_bars(store, all_bars, "AAPL", fetched_at=first)
+    clock = FakeClock()
+    backfill(Recorder(clock), "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep,
+             fetched_at=datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc))
+    assert load_store(store)[1] == first
