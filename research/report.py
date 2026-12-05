@@ -147,6 +147,9 @@ def render_markdown(rep: dict) -> str:
         c = run["counts"]
         out.append(f"\nSkipped days {c['skipped_days']}, skipped signals {c['skipped_signals']}, "
                    f"ambiguous bars {c['ambiguous_bars']}, gaps {c['gaps']}.\n")
+    if "pool" in rep:
+        from research.pool_verdict import render_pool_markdown
+        out.append(render_pool_markdown({**rep, "pool": rep["pool"]}))
     return "\n".join(out)
 
 

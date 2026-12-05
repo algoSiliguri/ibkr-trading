@@ -148,6 +148,41 @@ def _run(rep: dict, key: str, title: str) -> str:
         "</section>"])
 
 
+def _f(v) -> str:
+    return "n/a" if v is None else f"{v:.3f}"
+
+
+def pool_section(pool: dict) -> str:
+    """Pooled verdict per direction with per-stock rows beside it; values come from the JSON."""
+    parts = ['<section id="pool"><h2>Pool verdict</h2>',
+             f'<p class="note">Pool: {_e(", ".join(pool["symbols"]))}. {_e(pool["survivorship_note"])}</p>']
+    if pool["single_symbol"]:
+        parts.append(f'<p><span class="warn">Single symbol: {_e(pool["single_note"])}</span></p>')
+    for d in DIRS:
+        v = pool[d]
+        c = v["ambiguous_check"]
+        cls = "ok" if v["verdict"] == "Edge" else "warn" if v["verdict"] == "No verdict" else ""
+        parts.append(f'<div class="card" data-direction="{d}"><h3 class="{d}">{d.capitalize()}: '
+                     f'<span class="{cls}">{_e(v["verdict"])}</span></h3><p>{_e(v["reason"])}. Trades {v["trades"]}, '
+                     f'average net R {_f(v["average_r"])} (CI lower bound {_f(v["ci_low"])}), at $0.02/share '
+                     f'{_f(v["sensitivity_average_r"])}. Gap days {v["gap_days"]} of {v["direction_days"]}.</p>'
+                     f'<p>Ambiguous-bar check: {_e(c["note"])}.</p></div>')
+        parts.append(_table(f"{d.capitalize()} per stock", ["stock", "trades", "average net R", "average net R at $0.02",
+                                                             "gap days"],
+                            [[s["symbol"], s["trades"], _f(s["average_r"]), _f(s["sensitivity_average_r"]),
+                              f'{s["gap_days"]} of {s["direction_days"]}'] for s in v["per_stock"]]))
+    parts.append("</section>")
+    return "".join(parts)
+
+
+def render_pool_html(rep: dict) -> str:
+    n = rep["variants_tried"]
+    body = (f'<h1>Pool verdict, variant #{rep["variant"]}, {_e(rep["period"])} period</h1>'
+            f'<p><strong>{n} variant{"s" if n != 1 else ""} tried.</strong></p>' + pool_section(rep["pool"]))
+    return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Pool verdict</title>'
+            f'<style>{CSS}</style></head><body>{body}<script>{JS}</script></body></html>\n')
+
+
 def render_html(rep: dict) -> str:
     b = rep["bootstrap"]
     n = rep["variants_tried"]
@@ -156,6 +191,6 @@ def render_html(rep: dict) -> str:
             f'Net R after commission and slippage. Intervals: {int(b["confidence"] * 100)}% bootstrap, '
             f'{b["resamples"]:,} resamples, seed {b["seed"]}. A direction with fewer than {rep["min_trades"]} '
             f'trades is an Insufficient sample: no verdict.</p>')
-    body = head + _run(rep, "baseline", "Baseline") + _run(rep, "sensitivity", "Sensitivity")
+    body = head + (pool_section(rep["pool"]) if "pool" in rep else "") + _run(rep, "baseline", "Baseline") + _run(rep, "sensitivity", "Sensitivity")
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{_e(rep["symbol"])} report</title>'
             f'<style>{CSS}</style></head><body>{body}<script>{JS}</script></body></html>\n')
