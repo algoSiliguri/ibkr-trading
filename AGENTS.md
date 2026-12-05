@@ -41,8 +41,49 @@ Do setup, installs, configuration and diagnostics yourself. Don't hand the owner
 
 ## Escalate to the owner
 
-Escalate product decisions, spending, consequential architecture changes, safety boundaries, permissions and unresolved ambiguity. Use the `needs-owner` label and a one-line question. Decide everything else yourself.
+Escalate product decisions, spending, consequential architecture changes, safety boundaries, permissions and unresolved ambiguity. Decide everything else yourself, including how to split work into tickets and which seams to test (skills that say "confirm with the user" mean: record it in the ticket and proceed).
+
+A work item needs the owner when it would answer a question in `PRODUCT.md` "Open questions", change `PRODUCT.md`, spend money, or touch the Safety section, broker settings or permissions. Then open (or label) an issue `needs-owner`, assign `algoSiliguri`, and write:
+
+```
+Decision: <one line>
+Options: <2–3, with the evidence for each>
+Recommendation: <one, and why>
+Blocked until answered: <issues>
+```
 
 ## When a correction repeats
 
 Fix it in code first: structure, types, a test or a check. Add a line here only when nothing executable can enforce it.
+
+## Agent loop
+
+Any tool runs the same loop. GitHub is the only hand-off; nothing is relayed through the owner.
+
+1. **Pick.** If you already have an open PR, finish it first: fix red CI, answer every unresolved review thread, push. Otherwise take the oldest open issue labelled `ready-for-agent` with no open blockers, no `needs-owner` label and no open PR. One ticket at a time. If none, stop.
+2. **Build.** Branch `<issue>-<slug>` from `main`. Work test-first (`tdd` skill) against the ticket's acceptance criteria. Run `uv run pytest`. A ticket that needs live IBKR data and finds IB Gateway down on 4002: comment on the issue, add `needs-owner` ("Gateway login needed"), stop.
+3. **Hand off.** Open the PR with `Closes #<issue>` using the PR template. The independent review (Codex) and CI start on their own. If Codex has not reviewed the current head commit 15 minutes after a push, comment `@codex review`.
+4. **Merge-ready** when the `check` and `review-currency` checks are green on the head commit and no review thread is open. Then request review from `algoSiliguri` and comment on the issue. The owner merges.
+
+Changes to checks, workflows, review rules, skills or the Safety section go in their own PR labelled `verification-change`, never mixed with product code.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues via `gh`. See `docs/agents/issue-tracker.md`. Installed `gh` is 2.91: use the `gh api` fallbacks for blocking links.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the root, created when first needed. See `docs/agents/domain.md`.
+
+Skills live in `.agents/skills/` (pinned copy of mattpocock/skills, see `.agents/skills/SOURCE.md`); `.claude/skills` links to it. Use `to-spec` and `to-tickets` to turn an outcome into tickets, `tdd` to build, `grill-with-docs` only when an outcome is ambiguous, and `retro` for the weekly improvement pass.
+
+## Code Review Rules
+
+### Safety
+- Flag any order API, any IBKR connection without `readonly=True`, or any change that could reach a live account. P0.
+- Flag timezone-naive timestamps, and bars that are filled, interpolated, deduplicated or dropped without being reported. P0.
+
+### Evidence
+- Flag an acceptance criterion with no test that would fail without the change, and tests whose expected values are computed the same way as the code.

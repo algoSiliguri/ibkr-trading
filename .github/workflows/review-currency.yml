@@ -1,0 +1,26 @@
+name: review-currency
+# Green only when the latest Codex review is on the PR's current head commit.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
+permissions:
+  pull-requests: read
+jobs:
+  review-currency:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare latest Codex review with head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          reviewed=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
+            --jq '[.[] | select(.user.login | test("codex"; "i"))] | last | .commit_id // ""')
+          echo "head=$head codex_reviewed=${reviewed:-none}"
+          if [ -z "$reviewed" ]; then echo "::error::No Codex review yet"; exit 1; fi
+          if [ "$reviewed" != "$head" ]; then echo "::error::Codex review is stale (reviewed ${reviewed:0:7}, head ${head:0:7})"; exit 1; fi
+          echo "Codex review is current"
