@@ -73,3 +73,9 @@ def test_other_ready_prs_are_listed():
 def test_sections_reads_pr_template_headings():
     s = sections(BODY)
     assert s["What changed"] == "Stores AAPL bars." and s["Decision you're accepting"] == "None."
+
+
+def test_threads_query_is_well_formed():
+    from scripts.merge_gate import threads_query
+    q = threads_query("o", "r", 4)
+    assert q.count("{") == q.count("}") and "pullRequest(number:4)" in q

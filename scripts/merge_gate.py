@@ -66,6 +66,11 @@ def gh(*args, data=None):
     return json.loads(out) if out.strip() else None
 
 
+def threads_query(owner, name, pr):
+    return (f'{{repository(owner:"{owner}",name:"{name}"){{pullRequest(number:{pr})'
+            "{reviewThreads(first:100){nodes{isResolved}}}}}")
+
+
 def collect(repo, pr):
     p = gh("api", f"repos/{repo}/pulls/{pr}")
     head = p["head"]["sha"]
@@ -73,8 +78,7 @@ def collect(repo, pr):
             for r in page["check_runs"] if r["name"] not in OWN_JOBS]
     comments = gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments")
     owner, name = repo.split("/")
-    threads = gh("api", "graphql", "-f", f'query={{repository(owner:"{owner}",name:"{name}"){{pullRequest(number:{pr})'
-                 "{reviewThreads(first:100){nodes{isResolved}}}}}}")
+    threads = gh("api", "graphql", "-f", f"query={threads_query(owner, name, pr)}")
     open_threads = sum(not t["isResolved"] for t in threads["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"])
     blockers = []
     for issue in re.findall(r"(?i)\bcloses #(\d+)", p["body"] or ""):
