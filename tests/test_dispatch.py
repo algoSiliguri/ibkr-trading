@@ -1,6 +1,7 @@
 """The 5-minute dispatcher wakes Claude only for actionable work, from GitHub state alone."""
 
 import json
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -226,3 +227,98 @@ def test_live_locks_reach_the_scheduler_as_occupied_worktrees(tmp_path, monkeypa
     finally:
         p.kill()
         p.wait()
+
+
+# --- Token, halt and launch path ---------------------------------------------------------------
+
+TOKEN = "sk-ant-oat01-TESTTOKEN"
+
+
+def fake_claude(tmp_path, monkeypatch, exit_message=""):
+    """A `claude` on PATH that records its arguments and whether it got the token from its environment."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "claude").write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$@" > "{tmp_path}/argv"\n'
+        f'[ "$CLAUDE_CODE_OAUTH_TOKEN" = "{TOKEN}" ] && echo yes > "{tmp_path}/env_ok"\n'
+        f'echo "{exit_message}"\n')
+    (bin_dir / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path / "wt")
+    monkeypatch.setattr(dispatch, "LOGS", tmp_path / "logs")
+    monkeypatch.setattr(dispatch, "HALT", tmp_path / "logs" / "HALTED")
+    (tmp_path / "wt").mkdir()
+    (tmp_path / "logs").mkdir()
+
+
+def wait_for_exit(tmp_path):
+    lock = json.loads((tmp_path / "wt" / ".locks" / "20.json").read_text())
+    for _ in range(100):
+        if not lock_alive(lock):
+            return lock
+        time.sleep(0.05)
+    raise AssertionError("fake claude did not exit")
+
+
+def test_token_reaches_claude_only_through_its_environment(tmp_path, monkeypatch):
+    fake_claude(tmp_path, monkeypatch, exit_message="done")
+    dispatch.start_claude(20, "Build issue #20.", tmp_path, TOKEN)
+    lock = wait_for_exit(tmp_path)
+    assert (tmp_path / "env_ok").read_text().strip() == "yes"
+    assert TOKEN not in (tmp_path / "argv").read_text()
+    assert "--permission-mode" in (tmp_path / "argv").read_text()
+    assert TOKEN not in (tmp_path / "wt" / ".locks" / "20.json").read_text()
+    assert TOKEN not in Path(lock["log"]).read_text()
+
+
+def test_auth_failure_trips_the_halt_and_withdraws_the_attempt_marker(tmp_path, monkeypatch):
+    fake_claude(tmp_path, monkeypatch, exit_message="Failed to authenticate: OAuth session expired")
+    monkeypatch.setattr(dispatch, "read_token", lambda: TOKEN)
+    deleted = []
+    monkeypatch.setattr(dispatch, "gh_write", lambda *a: deleted.append(a))
+    dispatch.start_claude(20, "Build issue #20.", tmp_path, TOKEN, marker=555)
+    wait_for_exit(tmp_path)
+    notes = []
+    assert sweep_locks(notes) == {}
+    assert dispatch.HALT.exists() and TOKEN not in dispatch.HALT.read_text()
+    assert any("AUTH FAILURE" in n for n in notes)
+    assert deleted == [("api", "-X", "DELETE", "repos/algoSiliguri/ibkr-trading/issues/comments/555")]
+
+
+def test_halt_holds_runs_until_a_different_token_is_saved(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "HALT", tmp_path / "HALTED")
+    monkeypatch.setattr(dispatch, "read_token", lambda: TOKEN)
+    assert dispatch.halt_reason(None, []).startswith("no token")
+    assert dispatch.halt_reason(TOKEN, []) is None
+    dispatch.trip_halt("run for #20 failed to authenticate")
+    assert dispatch.halt_reason(TOKEN, []).startswith("HALTED")       # same token: still halted
+    notes = []
+    assert dispatch.halt_reason(TOKEN + "new", notes) is None          # re-auth: halt clears itself
+    assert notes == ["new token found: halt cleared"] and not dispatch.HALT.exists()
+
+
+def test_held_runs_still_let_github_only_actions_through():
+    actions = [("request_review", 31, ""), ("fix", 30, "CI failed")]
+    rest, notes = dispatch.hold_claude_runs(actions, "HALTED: x")
+    assert rest == [("request_review", 31, "")]
+    assert notes == ["held fix #30: HALTED: x"]
+    assert dispatch.hold_claude_runs([("build", 20, "")], "no token")[0] == [("idle", None, "")]
+
+
+def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "launchctl").write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/launchctl.calls"\n')
+    (bin_dir / "launchctl").chmod(0o755)
+    script = Path(dispatch.__file__).parent / "install_dispatcher.sh"
+    env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin"}
+    subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True)
+    plist = tmp_path / "Library/LaunchAgents/com.algosiliguri.ibkr-dispatcher.plist"
+    subprocess.run(["plutil", "-lint", str(plist)], check=True, capture_output=True)
+    text = plist.read_text()
+    assert "<integer>300</integer>" in text and "/usr/bin/python3" in text
+    assert "TOKEN" not in text.upper()
+    installed = tmp_path / "Library/Application Support/ibkr-dispatcher"
+    assert {f.name for f in installed.iterdir()} >= {"dispatch.py", "review_currency.py", "dispatch_prompt.md"}
+    assert "bootstrap" in (tmp_path / "launchctl.calls").read_text()

@@ -12,12 +12,15 @@ Rules (AGENTS.md "Agent loop"):
 - Otherwise, with fewer than 2 open agent PRs and running builds, build the unblocked ready ticket with the longest
   chain of open tickets behind it (then the oldest); needs-gateway tickets only while 127.0.0.1:4002 listens.
 - A ticket whose 2 build runs ended without a PR is labelled needs-owner.
+- Claude runs get the token from the Keychain (item ibkr-dispatcher-claude), in their environment only. A run that
+  ends with an authentication error writes a halt file: no new runs until a different token is saved.
 - At most 2 Claude runs at once, one per worktree. A lock holds the run's PID and process start time: a finished
   run frees it at the next tick; a run alive after 90 minutes gets SIGTERM, then SIGKILL, and keeps its lock until
   it has exited.
 """
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -44,6 +47,10 @@ MARKER = "<!-- dispatch-fix {sha} -->"
 BUILD_MARKER = "<!-- dispatch-build -->"
 MAX_RUNS, MAX_ACTIVE, MAX_ROUNDS, MAX_BUILDS = 2, 2, 3, 2
 RUN_LIMIT_S, KILL_AFTER_S = 90 * 60, 5 * 60
+TOKEN_SERVICE = "ibkr-dispatcher-claude"  # Keychain item holding the `claude setup-token` token
+HALT = LOGS / "HALTED"
+AUTH_ERROR = re.compile(r"Failed to authenticate|Not logged in|OAuth .*(expired|revoked)|Invalid (API key|bearer token)"
+                        r"|authentication_error|token.{0,20}expired", re.I)
 OWN_JOBS = {"gate"}
 
 
@@ -143,6 +150,13 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int)
     return actions or [("idle", None, "")]
 
 
+def hold_claude_runs(actions, blocked: str):
+    """GitHub-only actions still happen while Claude runs are off; fix and build are held and logged."""
+    held = [a for a in actions if a[0] in ("fix", "build")]
+    rest = [a for a in actions if a not in held] or [("idle", None, "")]
+    return rest, [f"held {a[0]} #{a[1]}: {blocked}" for a in held] or [blocked]
+
+
 def slug(number: int, title: str) -> str:
     words = re.findall(r"[a-z0-9]+", title.lower())[:4]
     return "-".join([str(number), *words])
@@ -167,6 +181,12 @@ def sweep_locks(log: List[str], dry_run: bool = False) -> Dict[int, dict]:
         lock = json.loads(f.read_text())
         if not lock_alive(lock):
             log.append(f"run for #{lock['issue']} ended")
+            if auth_failed(lock.get("log")):
+                log.append(f"AUTH FAILURE in run for #{lock['issue']}: Claude runs halted until a new token is saved")
+                if not dry_run:
+                    trip_halt(f"run for #{lock['issue']} failed to authenticate ({lock.get('log')})")
+                    if lock.get("marker"):  # the run never worked, so it doesn't count as a fix or build attempt
+                        gh_write("api", "-X", "DELETE", f"repos/{REPO}/issues/comments/{lock['marker']}")
             if not dry_run:
                 f.unlink()
             continue
@@ -177,6 +197,47 @@ def sweep_locks(log: List[str], dry_run: bool = False) -> Dict[int, dict]:
             os.killpg(lock["pid"], sig)
             log.append(f"run for #{lock['issue']} over 90 min: sent {sig.name}")
     return live
+
+
+# --- Token and halt -----------------------------------------------------------------------------
+
+def read_token() -> Optional[str]:
+    """The long-lived Claude token from the login Keychain, or None. Never logged."""
+    r = subprocess.run(["security", "find-generic-password", "-s", TOKEN_SERVICE, "-a", os.environ.get("USER", ""),
+                        "-w"], capture_output=True, text=True)
+    token = r.stdout.strip() if r.returncode == 0 else ""
+    return token or None
+
+
+def fingerprint(token: Optional[str]) -> str:
+    return hashlib.sha256((token or "").encode()).hexdigest()[:12]
+
+
+def auth_failed(log_path: Optional[str]) -> bool:
+    if not log_path or not Path(log_path).exists():
+        return False
+    with open(log_path, "rb") as f:
+        f.seek(max(0, Path(log_path).stat().st_size - 4000))
+        return bool(AUTH_ERROR.search(f.read().decode(errors="replace")))
+
+
+def trip_halt(reason: str):
+    HALT.write_text(json.dumps({"reason": reason, "token": fingerprint(read_token()), "at": time.time()}))
+
+
+def halt_reason(token: Optional[str], log: List[str], dry_run: bool = False) -> Optional[str]:
+    """Why Claude runs are off, or None. A halt clears itself once a different token is in the Keychain."""
+    if not token:
+        return f"no token in Keychain item {TOKEN_SERVICE}"
+    if not HALT.exists():
+        return None
+    halt = json.loads(HALT.read_text())
+    if halt["token"] != fingerprint(token):
+        log.append("new token found: halt cleared")
+        if not dry_run:
+            HALT.unlink()
+        return None
+    return f"HALTED: {halt['reason']}; save a new token to resume"
 
 
 # --- GitHub reads and writes ------------------------------------------------------------------
@@ -289,15 +350,19 @@ def worktree_for(issue: int, branch: Optional[str], title: str) -> Path:
     return path
 
 
-def start_claude(issue: int, task: str, cwd: Path) -> int:
+def start_claude(issue: int, task: str, cwd: Path, token: str, marker: Optional[int] = None) -> int:
+    """Start a headless run. The token goes only into the child's environment: not argv, not the lock, not logs."""
     (LOGS / "runs").mkdir(parents=True, exist_ok=True)
     (WORKTREES / ".locks").mkdir(parents=True, exist_ok=True)
-    out = open(LOGS / "runs" / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{issue}.log", "a")
+    log_path = LOGS / "runs" / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{issue}.log"
+    out = open(log_path, "a")
     prompt = PROMPT.read_text() + f"\n\n## This run\n\n{task}\nWorktree: {cwd}\n"
-    proc = subprocess.Popen(["claude", "-p", prompt, "--permission-mode", "auto"], cwd=cwd, stdout=out,
+    env = {**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": token}
+    proc = subprocess.Popen(["claude", "-p", prompt, "--permission-mode", "auto"], cwd=cwd, stdout=out, env=env,
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
-        lock = {"pid": proc.pid, "lstart": started_at(proc.pid), "issue": issue, "started": time.time(), "task": task}
+        lock = {"pid": proc.pid, "lstart": started_at(proc.pid), "issue": issue, "started": time.time(), "task": task,
+                "log": str(log_path), "marker": marker}
         (WORKTREES / ".locks" / f"{issue}.json").write_text(json.dumps(lock))
     except BaseException:
         os.killpg(proc.pid, signal.SIGKILL)  # never leave a run the next tick can't see
@@ -305,7 +370,11 @@ def start_claude(issue: int, task: str, cwd: Path) -> int:
     return proc.pid
 
 
-def act(action, prs: List[PR], issues: List[Issue]) -> str:
+def post_marker(n: int, body: str) -> int:
+    return gh_json("api", f"repos/{REPO}/issues/{n}/comments", "-f", f"body={body}")["id"]
+
+
+def act(action, prs: List[PR], issues: List[Issue], token: Optional[str]) -> str:
     kind, n, reason = action
     if kind == "request_review":
         gh_write("pr", "comment", str(n), "-R", REPO, "--body", "@codex review")
@@ -331,16 +400,15 @@ def act(action, prs: List[PR], issues: List[Issue]) -> str:
         p = next(p for p in prs if p.number == n)
         head = gh_json("pr", "view", str(n), "-R", REPO, "--json", "headRefOid")["headRefOid"]
         cwd = worktree_for(p.issue, p.branch, "")
-        gh_write("pr", "comment", str(n), "-R", REPO, "--body",
-                 f"{MARKER.format(sha=head)}\nDispatcher: started {reason} on `{head[:7]}`.")
-        pid = start_claude(p.issue, f"Fix PR #{n} (branch {p.branch}) for issue #{p.issue}: {reason}.", cwd)
+        marker = post_marker(n, f"{MARKER.format(sha=head)}\nDispatcher: started {reason} on `{head[:7]}`.")
+        pid = start_claude(p.issue, f"Fix PR #{n} (branch {p.branch}) for issue #{p.issue}: {reason}.", cwd, token,
+                           marker)
         return f"started fix run for PR #{n} (pid {pid}; {reason})"
     if kind == "build":
         i = next(i for i in issues if i.number == n)
         cwd = worktree_for(n, None, i.title)
-        gh_write("issue", "comment", str(n), "-R", REPO, "--body",
-                 f"{BUILD_MARKER}\nDispatcher: started build run {i.builds + 1} of {MAX_BUILDS} ({reason}).")
-        pid = start_claude(n, f"Build issue #{n}: {i.title}.", cwd)
+        marker = post_marker(n, f"{BUILD_MARKER}\nDispatcher: started build run {i.builds + 1} of {MAX_BUILDS} ({reason}).")
+        pid = start_claude(n, f"Build issue #{n}: {i.title}.", cwd, token, marker)
         return f"started build run for #{n} (pid {pid}; {reason})"
     return "idle"
 
@@ -352,10 +420,15 @@ def tick(dry_run: bool) -> str:
     add_depths(issues)
     gw = gateway_up()
     actions = decide(prs, issues, gw, len(live))
+    token = read_token()
+    blocked = halt_reason(token, notes, dry_run)
+    if blocked:
+        actions, held = hold_claude_runs(actions, blocked)
+        notes += held
     state = (f"runs={len(live)}/{MAX_RUNS} gateway={'up' if gw else 'down'} prs="
              + (",".join(f"#{p.number}:ci-{p.ci}/codex-{p.codex[0]}/r{p.rounds}{'/locked' if p.locked else ''}"
                          for p in prs) or "-"))
-    done = [f"would {a[0]} {a[1] or ''} {a[2]}".strip() if dry_run else act(a, prs, issues) for a in actions]
+    done = [f"would {a[0]} {a[1] or ''} {a[2]}".strip() if dry_run else act(a, prs, issues, token) for a in actions]
     return f"{state} | {'; '.join(notes + done)}"
 
 
