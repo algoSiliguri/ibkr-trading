@@ -12,7 +12,7 @@ gh pr list                        # work in progress
 git log --oneline -15             # what has landed
 ```
 
-Continue from the issue and PR comments. At the end of a session, leave a short comment on the issue saying what changed, what was observed and what is next.
+Continue from the issue and PR comments. A session that changed something (a push, a PR, a label) ends with one short comment on its issue: what changed, what was observed and what is next. A review-only run, such as `codex review`, posts nothing to GitHub; its findings go back to the agent that ran it.
 
 ## Safety (non-negotiable)
 
