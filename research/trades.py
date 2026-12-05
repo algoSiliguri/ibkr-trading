@@ -6,17 +6,13 @@ pessimistic. Bars are read, never filled or changed; a trade that meets an unusa
 open is excluded and listed as a gap.
 """
 
-import tomllib
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_FLOOR, Decimal
-from pathlib import Path
 
 from barstore.bars import Bar
 from barstore.report import BAR, ET, _bar_starts, _schedule
 from research.signals import Signal, _why_unusable
-
-COSTS_FILE = Path(__file__).with_name("costs.toml")
 
 
 @dataclass(frozen=True)
@@ -31,9 +27,11 @@ class Costs:
         return max(self.commission_min, self.commission_per_share * shares)
 
 
-def load_costs(path: Path = COSTS_FILE) -> Costs:
-    raw = tomllib.loads(path.read_text())
-    return Costs(**{k: Decimal(raw[k]) for k in Costs.__dataclass_fields__})
+def load_costs(variant_id: int = 1) -> Costs:
+    """Costs and sizing of a declared variant (research/variants.toml)."""
+    from research.variants import get_variant
+    v = get_variant(variant_id)
+    return Costs(**{k: getattr(v, k) for k in Costs.__dataclass_fields__})
 
 
 @dataclass(frozen=True)

@@ -14,7 +14,7 @@ import pytest
 from research.report import _direction as _direction_metrics
 from research.report import MIN_TRADES, bootstrap, build_report, metrics, render_markdown, simulate_both
 from research.signals import find_signals
-from tests.test_trades import COSTS, DAY, LONG, session
+from tests.test_trades import COSTS, DAY, LATEST, LONG, session
 
 R = [2, -1, -1, 1, 0.5]
 
@@ -118,7 +118,7 @@ def test_command_writes_both_runs_to_markdown_and_json(tmp_path, capsys):
     from tests.test_trades import at
 
     store = tmp_path / "AAPL_5min.parquet"
-    save_bars(store, session(LONG), fetched_at=at(DAY, "17:00"))
+    save_bars(store, session(LONG) + LATEST, fetched_at=at(DAY, "17:00"))
     main(["--store", str(store), "--out-dir", str(tmp_path / "out")])
     rep = json.loads((tmp_path / "out" / "AAPL_report.json").read_text())
     md = (tmp_path / "out" / "AAPL_report.md").read_text()

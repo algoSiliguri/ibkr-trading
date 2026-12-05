@@ -111,9 +111,11 @@ def _section(scan, run: TradeRun, slippage: Decimal, resamples: int) -> dict:
 
 def build_report(symbol: str, scan: SignalScan, base: TradeRun, sens: TradeRun, sessions: int,
                  slippage: tuple[Decimal, Decimal] = (Decimal("0.01"), SENSITIVITY_SLIPPAGE),
-                 resamples: int = RESAMPLES) -> dict:
+                 resamples: int = RESAMPLES, variant: int = 1, variants_tried: int = 1,
+                 period: str = "development") -> dict:
     """`base` and `sens` are the same signals simulated at the two slippages (see `simulate_both`)."""
-    return {"symbol": symbol, "variant": 1, "sessions": sessions, "min_trades": MIN_TRADES,
+    return {"symbol": symbol, "variant": variant, "variants_tried": variants_tried,
+            "period": period, "sessions": sessions, "min_trades": MIN_TRADES,
             "bootstrap": {"resamples": resamples, "seed": SEED, "confidence": 0.95},
             "baseline": _section(scan, base, slippage[0], resamples),
             "sensitivity": _section(scan, sens, slippage[1], resamples)}
@@ -126,7 +128,8 @@ def simulate_both(bars, scan: SignalScan, costs: Costs, as_of=None) -> tuple[Tra
 
 
 def render_markdown(rep: dict) -> str:
-    out = [f"# {rep['symbol']} report, variant #{rep['variant']} (1 variant tried)\n",
+    out = [f"# {rep['symbol']} report, variant #{rep['variant']} "
+           f"({rep['variants_tried']} variant{'s' if rep['variants_tried'] != 1 else ''} tried, {rep['period']} period)\n",
            f"{rep['sessions']} sessions. Net R after commission and slippage. Intervals: 95% bootstrap, "
            f"{rep['bootstrap']['resamples']:,} resamples, seed {rep['bootstrap']['seed']}. "
            f"A direction with fewer than {rep['min_trades']} trades is an Insufficient sample: no verdict.\n"]

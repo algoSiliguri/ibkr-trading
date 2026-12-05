@@ -1,0 +1,12 @@
+# Variant registry. APPEND-ONLY: add an entry before it runs; never edit or remove one (ADR 0002).
+# tests/test_variants.py fails if an entry differs from main's copy. Every entry needs a one-line hypothesis.
+# Money values are strings so they stay exact Decimals.
+
+[[variant]]
+id = 1
+hypothesis = "Baseline: a 15-minute opening range breakout, confirmed by a retest on 5-minute bars, has positive net expectancy after costs."
+tolerance = "0.10"            # retest tolerance, fraction of range width; fixed, not tuned
+risk_per_trade = "100"        # dollars at risk per trade; shares = floor(risk_per_trade / risk)
+commission_per_share = "0.005" # per side
+commission_min = "0.35"       # per side
+slippage_per_share = "0.01"   # per side, against the trade

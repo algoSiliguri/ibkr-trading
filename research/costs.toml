@@ -1,6 +1,0 @@
-# Costs and sizing for the baseline rules (variant #1), PRODUCT.md "Strategy rules".
-# Strings, so the values stay exact Decimals.
-risk_per_trade = "100"         # dollars at risk per trade; shares = floor(risk_per_trade / risk)
-commission_per_share = "0.005" # per side
-commission_min = "0.35"        # per side
-slippage_per_share = "0.01"    # per side, against the trade
