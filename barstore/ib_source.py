@@ -27,7 +27,8 @@ class IBSource:
         self.ib = IB()
         self.ib.errorEvent += self._on_error
         # A timed-out request returns no bars and no errorEvent; record it so it isn't read as "no data".
-        self.ib.requestTimeoutEvent += lambda r: self.errors.append(f"timeout: {r.name} got no answer within {r.timeout}s")
+        self.ib.requestTimeoutEvent += lambda r: self.errors.append(
+            f"timeout: {r.name} got no answer within {r.timeout}s")
         self.ib.connect("127.0.0.1", port, clientId=client_id, readonly=True, timeout=10, fetchFields=StartupFetch(0))
         try:
             require_paper_accounts(self.ib.managedAccounts())
