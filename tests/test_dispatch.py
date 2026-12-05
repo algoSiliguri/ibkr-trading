@@ -318,6 +318,7 @@ def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
     subprocess.run(["plutil", "-lint", str(plist)], check=True, capture_output=True)
     text = plist.read_text()
     assert "<integer>300</integer>" in text and "/usr/bin/python3" in text
+    assert f"{tmp_path}/Developer/ibkr-data" in text  # runs never look under ~/Documents
     assert "TOKEN" not in text.upper()
     installed = tmp_path / "Library/Application Support/ibkr-dispatcher"
     assert {f.name for f in installed.iterdir()} >= {"dispatch.py", "review_currency.py", "dispatch_prompt.md"}

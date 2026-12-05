@@ -28,6 +28,7 @@ cat > "$PLIST" <<EOF
   <key>AbandonProcessGroup</key><true/>
   <key>EnvironmentVariables</key><dict>
     <key>PATH</key><string>/opt/homebrew/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>IBKR_DATA_DIR</key><string>$HOME/Developer/ibkr-data</string>
   </dict>
   <key>StandardOutPath</key><string>$LOGS/launchd.out</string>
   <key>StandardErrorPath</key><string>$LOGS/launchd.err</string>
