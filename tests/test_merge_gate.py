@@ -105,3 +105,11 @@ def test_gate_can_be_refreshed_without_a_pr_event():
     from pathlib import Path
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/merge-gate.yml").read_text()
     assert "workflow_dispatch:" in workflow and "schedule:" in workflow
+
+
+def test_ci_completion_and_pr_events_share_one_concurrency_group():
+    from pathlib import Path
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/merge-gate.yml").read_text()
+    group = next(l for l in workflow.splitlines() if "group: gate-" in l)
+    assert "workflow_run.pull_requests[0].number" in group and "head_sha" not in group
+    assert "cancel-in-progress: false" in workflow
