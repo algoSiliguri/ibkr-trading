@@ -62,8 +62,8 @@ Any tool runs the same loop. GitHub is the only hand-off; nothing is relayed thr
 
 1. **Pick.** If you already have an open PR, finish it first: fix red CI, answer every unresolved review thread, push. Otherwise take the oldest open issue labelled `ready-for-agent` with no open blockers, no `needs-owner` label and no open PR. One ticket at a time. If none, stop.
 2. **Build.** Branch `<issue>-<slug>` from `main`. Work test-first (`tdd` skill) against the ticket's acceptance criteria. Run `uv run pytest`. A ticket that needs live IBKR data and finds IB Gateway down on 4002: comment on the issue, add `needs-owner` ("Gateway login needed"), stop.
-3. **Hand off.** Open the PR with `Closes #<issue>` using the PR template. The independent review (Codex) and CI start on their own. Codex reviews on its own and the `codex-review` status on the head commit reports its verdict. If that status is still "stale" or missing 15 minutes after a push, comment `@codex review` once.
-4. **Merge-ready** when `check` and the `codex-review` status are green on the head commit and no review thread is open. Then request review from `algoSiliguri` and comment on the issue. The owner merges.
+3. **Hand off.** Open the PR with `Closes #<issue>` and fill every template section; the owner reads "What changed", "Not verified" and "Decision you're accepting" on the merge card. Every push asks Codex to review automatically. If the `codex-review` status is still stale 15 minutes after a push, comment `@codex review` once.
+4. **Done** when the merge gate labels the PR `merge-ready` and pings the owner. The gate does this only when CI and Codex are green on the head commit, no review thread is open and no blocking issue is open. Don't request reviews or write your own status summary. The owner merges.
 
 Changes to checks, workflows, review rules, skills or the Safety section go in their own PR labelled `verification-change`, never mixed with product code.
 

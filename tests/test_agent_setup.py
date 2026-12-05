@@ -23,5 +23,5 @@ def test_agents_cannot_merge_or_push_main():
 
 
 def test_review_judge_runs_from_main_not_the_pr():
-    workflow = (ROOT / ".github" / "workflows" / "review-currency.yml").read_text()
+    workflow = (ROOT / ".github" / "workflows" / "merge-gate.yml").read_text()
     assert "ref: ${{ github.event.repository.default_branch }}" in workflow
