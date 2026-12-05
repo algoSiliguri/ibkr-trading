@@ -5,6 +5,7 @@ Stored bars are exactly what the source returned; nothing is filled or dropped.
 
 import json
 import os
+import tempfile
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -52,8 +53,10 @@ class FixtureSource:
 
 def default_store(symbol: str) -> Path:
     """One fixed folder outside the repo, so worktree cleanup can never delete bars: $IBKR_DATA_DIR, else ~/Documents/ibkr-data."""
-    folder = os.environ.get("IBKR_DATA_DIR") or Path.home() / "Documents" / "ibkr-data"
-    return Path(folder).expanduser() / f"{symbol}_5min.parquet"
+    folder = Path(os.environ.get("IBKR_DATA_DIR") or Path.home() / "Documents" / "ibkr-data").expanduser()
+    if not folder.is_absolute():
+        raise SystemExit(f"REFUSED: IBKR_DATA_DIR must be an absolute path, got {folder}")
+    return folder / f"{symbol}_5min.parquet"
 
 
 def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D") -> list[Bar]:
@@ -69,7 +72,15 @@ def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D")
 def save_bars(store: Path, bars: list[Bar]) -> None:
     store.parent.mkdir(parents=True, exist_ok=True)
     cols = {f: [getattr(b, f) for b in bars] for f in FIELDS}
-    pq.write_table(pa.table(cols, schema=SCHEMA), store)
+    # Write a temporary file beside the store, then rename: readers and other worktrees never see a half-written file.
+    fd, tmp = tempfile.mkstemp(dir=store.parent, prefix=f".{store.name}.", suffix=".tmp")
+    os.close(fd)
+    try:
+        pq.write_table(pa.table(cols, schema=SCHEMA), tmp)
+        os.replace(tmp, store)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def load_bars(store: Path) -> list[Bar]:
