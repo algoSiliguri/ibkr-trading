@@ -5,12 +5,23 @@ otherwise Edge needs the 95% CI lower bound of average net R above 0 at $0.01/sh
 average above 0 at $0.02/share. Anything else is No edge, including a lower bound at exactly 0.
 """
 
+import json
+from datetime import date
+from pathlib import Path
+
 from research.report import MIN_TRADES, RESAMPLES, bootstrap
 
+POOL_FILE = Path(__file__).parent.parent / "pool" / "top10.json"
 GAP_LIMIT = 0.05
 SURVIVORSHIP_NOTE = ("Survivorship bias: the pool is picked from today's S&P 100 list, so it favours "
                      "companies that did well enough to stay in the index.")
 SINGLE_NOTE = "pipeline check, no verdict"
+
+
+def committed_pool() -> tuple[set[str], date]:
+    """The committed top-10 symbols and the first day of the period they were ranked over."""
+    d = json.loads(POOL_FILE.read_text())
+    return {s["symbol"] for s in d["top10"]}, date.fromisoformat(d["period"][0])
 
 
 def _avg(r: list[float]):
@@ -44,6 +55,7 @@ def verdict_with_check(base_r, sens_r, amb_base_r, amb_sens_r, gap_days, directi
     main = verdict(base_r, sens_r, gap_days, direction_days, resamples)
     alt = verdict(amb_base_r, amb_sens_r, gap_days, direction_days, resamples)
     changed = alt["verdict"] != main["verdict"]
+    main["decision"] = ("Pending: ambiguous bars change the verdict" if changed else main["verdict"])
     main["ambiguous_check"] = {
         "verdict": alt["verdict"], "average_r": alt["average_r"], "ci_low": alt["ci_low"], "changed": changed,
         "note": (f"verdict changes to {alt['verdict']}: fetch 1-minute bars for the ambiguous trades before deciding"
@@ -51,22 +63,27 @@ def verdict_with_check(base_r, sens_r, amb_base_r, amb_sens_r, gap_days, directi
     return main
 
 
-def build_pool(runs: list[dict], resamples: int = RESAMPLES) -> dict:
+def build_pool(runs: list[dict], resamples: int = RESAMPLES, committed: set[str] | None = None) -> dict:
     """`runs`: one dict per symbol with the single-symbol `report`, plus `sessions`, `gap_days` (per direction)
     and `r` (per direction: base, sens, amb_base, amb_sens lists of net R). Returns the pooled section:
     a verdict per direction with per-stock rows beside it. One symbol is a pipeline check with no verdict."""
     single = len(runs) == 1
+    committed = committed_pool()[0] if committed is None else committed
+    symbols = {r["report"]["symbol"] for r in runs}
+    official = symbols == committed  # only the committed pool gives a strategy verdict
+    note = SINGLE_NOTE if single else "diagnostic only, not the committed pool"
     out = {"symbols": [r["report"]["symbol"] for r in runs], "survivorship_note": SURVIVORSHIP_NOTE,
-           "single_symbol": single, "single_note": SINGLE_NOTE if single else None}
+           "single_symbol": single, "single_note": note if not official else None, "official": official}
     for d in ("long", "short"):
         pooled = {k: [x for r in runs for x in r["r"][d][k]] for k in ("base", "sens", "amb_base", "amb_sens")}
         gaps = sum(r["gap_days"][d] for r in runs)
         days = sum(r["sessions"] for r in runs)
         v = verdict_with_check(pooled["base"], pooled["sens"], pooled["amb_base"], pooled["amb_sens"],
                                gaps, days, resamples)
-        if single:
-            v["verdict"], v["reason"] = "No verdict", SINGLE_NOTE
-            v["ambiguous_check"]["note"] = "not applicable: " + SINGLE_NOTE
+        if not official:  # numbers stay for diagnosis; no verdict, in any field
+            v["verdict"] = v["decision"] = v["ambiguous_check"]["verdict"] = "No verdict"
+            v["reason"] = note
+            v["ambiguous_check"].update(changed=False, note="not applicable: " + note)
         v["per_stock"] = [{"symbol": r["report"]["symbol"], "trades": len(r["r"][d]["base"]),
                            "average_r": _avg(r["r"][d]["base"]), "sensitivity_average_r": _avg(r["r"][d]["sens"]),
                            "gap_days": r["gap_days"][d], "direction_days": r["sessions"]} for r in runs]
@@ -74,11 +91,12 @@ def build_pool(runs: list[dict], resamples: int = RESAMPLES) -> dict:
     return out
 
 
-def build_pool_report(runs: list[dict], variant: int, variants_tried: int, resamples: int = RESAMPLES) -> dict:
+def build_pool_report(runs: list[dict], variant: int, variants_tried: int, resamples: int = RESAMPLES,
+                      committed: set[str] | None = None) -> dict:
     """The JSON for a pool run: the pooled verdicts with per-stock rows."""
     return {"kind": "pool", "variant": variant, "variants_tried": variants_tried, "period": "development",
             "sessions": sum(r["sessions"] for r in runs), "min_trades": MIN_TRADES,
-            "pool": build_pool(runs, resamples)}
+            "pool": build_pool(runs, resamples, committed)}
 
 
 def _f(v, nd=3) -> str:
@@ -89,12 +107,12 @@ def render_pool_markdown(rep: dict) -> str:
     p = rep["pool"]
     out = [f"# Pool verdict, variant #{rep['variant']} ({rep['variants_tried']} variants tried, "
            f"{rep['period']} period)\n", f"Pool: {', '.join(p['symbols'])}. {p['survivorship_note']}\n"]
-    if p["single_symbol"]:
-        out.append(f"Single symbol: {p['single_note']}.\n")
+    if p["single_note"]:
+        out.append(f"{p['single_note'].capitalize()}.\n")
     for d in ("long", "short"):
         v = p[d]
         c = v["ambiguous_check"]
-        out.append(f"## {d.capitalize()}: {v['verdict']}\n\n{v['reason']}. Trades {v['trades']}, average net R "
+        out.append(f"## {d.capitalize()}: {v['decision']}\n\n{v['reason']}. Trades {v['trades']}, average net R "
                    f"{_f(v['average_r'])} (95% CI lower bound {_f(v['ci_low'])}), at $0.02/share "
                    f"{_f(v['sensitivity_average_r'])}. Gap days {v['gap_days']} of {v['direction_days']}. "
                    f"Ambiguous-bar check: {c['note']}.\n")

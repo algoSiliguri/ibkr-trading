@@ -156,14 +156,14 @@ def pool_section(pool: dict) -> str:
     """Pooled verdict per direction with per-stock rows beside it; values come from the JSON."""
     parts = ['<section id="pool"><h2>Pool verdict</h2>',
              f'<p class="note">Pool: {_e(", ".join(pool["symbols"]))}. {_e(pool["survivorship_note"])}</p>']
-    if pool["single_symbol"]:
-        parts.append(f'<p><span class="warn">Single symbol: {_e(pool["single_note"])}</span></p>')
+    if pool["single_note"]:
+        parts.append(f'<p><span class="warn">{_e(pool["single_note"].capitalize())}</span></p>')
     for d in DIRS:
         v = pool[d]
         c = v["ambiguous_check"]
-        cls = "ok" if v["verdict"] == "Edge" else "warn" if v["verdict"] == "No verdict" else ""
+        cls = "ok" if v["decision"] == "Edge" else "warn" if v["decision"] != "No edge" else ""
         parts.append(f'<div class="card" data-direction="{d}"><h3 class="{d}">{d.capitalize()}: '
-                     f'<span class="{cls}">{_e(v["verdict"])}</span></h3><p>{_e(v["reason"])}. Trades {v["trades"]}, '
+                     f'<span class="{cls}">{_e(v["decision"])}</span></h3><p>{_e(v["reason"])}. Trades {v["trades"]}, '
                      f'average net R {_f(v["average_r"])} (CI lower bound {_f(v["ci_low"])}), at $0.02/share '
                      f'{_f(v["sensitivity_average_r"])}. Gap days {v["gap_days"]} of {v["direction_days"]}.</p>'
                      f'<p>Ambiguous-bar check: {_e(c["note"])}.</p></div>')

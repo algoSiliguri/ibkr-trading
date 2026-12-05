@@ -66,22 +66,31 @@ def test_simulation_counts_ambiguous_bar_as_target():
     assert stop.ambiguous and tgt.net_r > 0 > stop.net_r
 
 
-def _run(sym, base, gaps=0, sessions=1000):
-    r = {"base": base, "sens": base, "amb_base": base, "amb_sens": base}
+LOSS = [-1.0] * 150 + [0.5] * 50  # No edge
+
+
+def _run(sym, base, gaps=0, sessions=1000, short=None):
+    mk = lambda b: {"base": b, "sens": b, "amb_base": b, "amb_sens": b}
     return {"report": {"symbol": sym}, "sessions": sessions, "gap_days": {"long": gaps, "short": gaps},
-            "r": {"long": r, "short": r}}
+            "r": {"long": mk(base), "short": mk(short if short is not None else base)}}
+
+
+POOL = {"AAA", "BBB"}
 
 
 def test_pool_shape_has_verdict_and_per_stock_rows():
-    pool = build_pool([_run("AAA", EDGE[:100]), _run("BBB", EDGE[100:])], N)
+    pool = build_pool([_run("AAA", EDGE[:100], short=LOSS[:100]), _run("BBB", EDGE[100:], short=LOSS[100:])], N, POOL)
     json.dumps(pool)
-    assert pool["long"]["verdict"] == "Edge" and "Survivorship" in pool["survivorship_note"]
+    assert pool["long"]["verdict"] == "Edge" and pool["short"]["verdict"] == "No edge"
+    assert [s["symbol"] for s in pool["short"]["per_stock"]] == ["AAA", "BBB"]
+    assert pool["short"]["per_stock"][0]["average_r"] == sum(LOSS[:100]) / 100
+    assert "Survivorship" in pool["survivorship_note"]
     assert [s["symbol"] for s in pool["long"]["per_stock"]] == ["AAA", "BBB"]
     assert pool["long"]["trades"] == 200
 
 
 def test_single_symbol_is_a_pipeline_check():
-    pool = build_pool([_run("AAPL", EDGE)], N)
+    pool = build_pool([_run("AAPL", EDGE)], N, POOL)
     assert pool["single_symbol"] and pool["long"]["verdict"] == "No verdict"
     assert pool["long"]["reason"] == "pipeline check, no verdict"
 
@@ -89,16 +98,52 @@ def test_single_symbol_is_a_pipeline_check():
 def test_json_and_html_carry_the_pooled_verdict_and_per_stock_rows():
     from research.html_report import render_html, render_pool_html
     from research.pool_verdict import build_pool_report
-    rep = build_pool_report([_run("AAA", EDGE[:100]), _run("BBB", EDGE[100:])], 1, 2, N)
+    rep = build_pool_report([_run("AAA", EDGE[:100], short=LOSS[:100]), _run("BBB", EDGE[100:], short=LOSS[100:])],
+                            1, 2, N, POOL)
+    assert rep["pool"]["short"]["verdict"] == "No edge" and rep["pool"]["long"]["verdict"] == "Edge"
     assert set(rep["pool"]["long"]) >= {"verdict", "per_stock", "ambiguous_check", "ci_low", "gap_share"}
     html = render_pool_html(rep)
+    assert "Short: <span" in html and ">No edge<" in html
     assert "Long: <span" in html and ">Edge<" in html and "AAA" in html and "BBB" in html and "Survivorship" in html
-    single = build_pool_report([_run("AAPL", EDGE)], 1, 1, N)
+    single = build_pool_report([_run("AAPL", EDGE)], 1, 1, N, POOL)
     assert "pipeline check, no verdict" in render_pool_html(single)
 
 
 def test_single_symbol_report_page_says_pipeline_check():
     from research.html_report import render_html
     from tests.test_html_report import REP
-    html = render_html({**REP, "pool": build_pool([_run("AAPL", EDGE)], N)})
+    html = render_html({**REP, "pool": build_pool([_run("AAPL", EDGE)], N, POOL)})
     assert "pipeline check, no verdict" in html
+
+
+def test_only_the_committed_pool_gets_a_verdict():
+    sub = build_pool([_run("AAA", EDGE)], N, POOL)  # a subset of the pool
+    two = build_pool([_run("AAA", EDGE), _run("ZZZ", EDGE)], N, POOL)  # not the pool
+    for p in (sub, two):
+        for d in ("long", "short"):
+            assert p[d]["verdict"] == p[d]["decision"] == p[d]["ambiguous_check"]["verdict"] == "No verdict"
+    assert "not the committed pool" in two["long"]["reason"]
+
+
+def test_flipping_ambiguity_makes_the_decision_pending():
+    r = _run("AAA", [0.0] * 200)
+    r["r"]["long"]["amb_base"] = r["r"]["long"]["amb_sens"] = EDGE
+    long = build_pool([r], N, {"AAA"})["long"]
+    assert long["verdict"] == "No edge" and long["decision"].startswith("Pending")
+
+
+def test_gap_days_count_missing_opening_range_and_entry_bars():
+    from research.backtest import _gap_days
+    from research.signals import SignalScan
+    bars = session(LONG, omit=("09:55",)) + session({}, day=DAY.replace(day=25), omit=("09:35",)) + LATEST
+    scan = find_signals(bars, span=(DAY, DAY.replace(day=25)))
+    run = simulate_trades(bars, scan.signals, COSTS)
+    assert _gap_days(scan, run) == {"long": 2, "short": 1}  # day 2 lost both directions; day 1 its long entry bar
+
+
+def test_empty_symbols_is_refused_before_anything_runs():
+    import pytest
+    from research.backtest import main
+    for arg in ("", ",", " , "):
+        with pytest.raises(SystemExit, match="empty"):
+            main(["--symbols", arg, "--held-out"])

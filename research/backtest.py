@@ -8,13 +8,13 @@ Reads the bar store only; no broker connection.
 import argparse
 import json
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from barstore.download import default_store, load_store
 from barstore.report import BAR, ET
 from research.html_report import render_html, render_pool_html
-from research.pool_verdict import build_pool, build_pool_report, render_pool_markdown
+from research.pool_verdict import build_pool, committed_pool, build_pool_report, render_pool_markdown
 from research.signals import SignalScan, find_signals
 from research.report import SENSITIVITY_SLIPPAGE, build_report, render_markdown, simulate_both
 from research.trades import TradeRun, load_costs, simulate_trades
@@ -66,11 +66,17 @@ def print_trades(run: TradeRun) -> None:
 
 
 def _gap_days(scan, run: TradeRun) -> dict:
-    return {d: sum(g.direction == d for g in scan.gaps) + sum(g.signal.direction == d for g in run.gaps)
+    """Direction-days excluded for a missing or unusable bar: mid-setup, mid-trade, a missing opening-range bar
+    (both directions) or a missing entry bar. A zero-width range, stop placement and sizing are not gaps."""
+    range_gaps = sum(not d.reason.startswith("zero range") for d in scan.skipped_days)
+    return {d: range_gaps + sum(g.direction == d for g in scan.gaps)
+            + sum(s.signal.direction == d and s.reason.startswith("entry bar at") for s in run.skipped_signals)
+            + sum(g.signal.direction == d for g in run.gaps)
             for d in ("long", "short")}
 
 
-def run_symbol(symbol: str, variant, held_out: bool, store: Path | None, quiet: bool = False) -> dict:
+def run_symbol(symbol: str, variant, held_out: bool, store: Path | None, quiet: bool = False,
+               period_start: date | None = None) -> dict:
     """One symbol's development (or held-out) run: its report plus what the pool verdict needs."""
     store = store or default_store(symbol)
     # Taken before the fetch's request: a bar not ended by then was still forming when stored.
@@ -87,6 +93,9 @@ def run_symbol(symbol: str, variant, held_out: bool, store: Path | None, quiet: 
     if held_out and first.astimezone(ET).date() > start + timedelta(days=7):
         raise SystemExit(f"REFUSED: the store starts {first:%Y-%m-%d}, after the held-out period "
                          f"begins ({start}); a truncated run would use up the variant's one held-out run")
+    if period_start and first.astimezone(ET).date() > period_start + timedelta(days=7):
+        raise SystemExit(f"REFUSED: {symbol}: the store starts {first:%Y-%m-%d}, after the pool period begins "
+                         f"({period_start}); fetch the missing history first")
     if held_out:  # recorded before anything is shown: seeing the period counts as the run
         record_heldout_run(variant.id, symbol, start, datetime.now(ET))
     # Cover the whole period, so sessions missing at its edges or in the middle are reported, not silently absent.
@@ -94,8 +103,8 @@ def run_symbol(symbol: str, variant, held_out: bool, store: Path | None, quiet: 
     scan = find_signals(bars, as_of=as_of, tolerance=variant.tolerance, span=span)
     costs = load_costs(variant.id)
     base, sens = simulate_both(bars, scan, costs, as_of=as_of)
+    print_scan(symbol, scan.sessions, scan, variant.id)  # includes the bars not used, never dropped silently
     if not quiet:
-        print_scan(symbol, scan.sessions, scan, variant.id)
         print_trades(base)
     amb_base = simulate_trades(bars, scan.signals, costs, as_of=as_of, ambiguous_as_target=True)
     amb_sens = simulate_trades(bars, scan.signals, replace(costs, slippage_per_share=SENSITIVITY_SLIPPAGE),
@@ -130,13 +139,15 @@ def main(argv: list[str] | None = None) -> None:
     a = p.parse_args(argv)
     variant = get_variant(a.variant)  # refuses an undeclared variant or one without a hypothesis
     require_committed(REGISTRY_FILE)
-    if a.symbols:
+    if a.symbols is not None:
+        symbols = [s.strip() for s in a.symbols.split(",") if s.strip()]
+        if not symbols:
+            raise SystemExit("REFUSED: --symbols is empty")
         if a.held_out or a.store:
             raise SystemExit("REFUSED: --symbols runs the development period from the default stores only")
-        symbols = [s.strip() for s in a.symbols.split(",") if s.strip()]
         if len(set(symbols)) != len(symbols):
             raise SystemExit("REFUSED: duplicate symbol in --symbols")
-        runs = [run_symbol(s, variant, False, None, quiet=True) for s in symbols]
+        runs = [run_symbol(s, variant, False, None, quiet=True, period_start=committed_pool()[1]) for s in symbols]
         for r in runs:
             sym = r["report"]["symbol"]
             r["report"]["pool"] = build_pool([r])
