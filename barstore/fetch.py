@@ -1,4 +1,4 @@
-"""Fetch the last 5 sessions of 5-minute RTH bars and print session counts.
+"""Fetch the last 5 sessions of 5-minute RTH bars and print session counts and problems.
 
     uv run python -m barstore.fetch --symbol AAPL --port 4002 [--record tests/fixtures/x.json]
 
@@ -20,10 +20,20 @@ ET = ZoneInfo("America/New_York")
 def print_report(symbol: str, bars, now: datetime, sessions: int = 5) -> None:
     window = recent_sessions(now, sessions)  # from the calendar, so edge gaps show as 0
     print(f"# {symbol} 5-minute RTH TRADES ({now.astimezone(ET):%Y-%m-%d %H:%M} ET), {len(bars)} bars\n")
-    print("| session | expected | actual | flag |\n|---|---|---|---|")
-    for r in session_report(bars, window[0], window[-1]):
-        flag = "" if r.expected == r.actual else "MISMATCH"
-        print(f"| {r.session} | {r.expected} | {r.actual} | {flag} |")
+    print("| session | expected | actual | problems |\n|---|---|---|---|")
+    for r in session_report(bars, window[0], window[-1], now=now):
+        print(f"| {r.session} | {r.expected} | {r.actual} | {describe_problems(r)} |")
+
+
+def describe_problems(r) -> str:
+    parts = ["in progress"] if r.in_progress else []
+    if r.expected != r.actual:
+        parts.append("count mismatch")
+    for label, times in (("forming, not counted", r.forming), ("missing", r.missing), ("duplicate", r.duplicates),
+                         ("unexpected", r.unexpected), ("bad OHLC", r.bad_ohlc), ("zero volume", r.zero_volume)):
+        if times:
+            parts.append(f"{label} {', '.join(f'{t:%H:%M}' for t in times)}")
+    return "; ".join(parts)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -38,8 +48,8 @@ def main(argv: list[str] | None = None) -> None:
     if a.record and a.record.resolve() == store.resolve():
         raise SystemExit("REFUSED: --record would overwrite the Parquet store")
 
-    now = datetime.now(ET)
     src = ib_source.IBSource(a.port, a.client_id)
+    now = datetime.now(ET)  # after connecting, before the request: bars not ended by now are forming
     try:
         bars = download(src, a.symbol, store)
     finally:
