@@ -14,7 +14,7 @@ from pathlib import Path
 from barstore.download import default_store, load_store
 from barstore.report import BAR, ET
 from research.html_report import render_html, render_pool_html
-from research.pool_verdict import build_pool, committed_pool, build_pool_report, render_pool_markdown
+from research.pool_verdict import POOL_FILE, build_pool, committed_pool, build_pool_report, render_pool_markdown
 from research.signals import SignalScan, find_signals
 from research.report import SENSITIVITY_SLIPPAGE, build_report, render_markdown, simulate_both
 from research.trades import TradeRun, load_costs, simulate_trades
@@ -137,6 +137,7 @@ def main(argv: list[str] | None = None) -> None:
     variant = get_variant(a.variant)  # refuses an undeclared variant or one without a hypothesis
     require_committed(REGISTRY_FILE)
     if a.symbols is not None:
+        require_committed(POOL_FILE)  # the verdict pool must be the one fixed before fetching
         symbols = [s.strip() for s in a.symbols.split(",") if s.strip()]
         if not symbols:
             raise SystemExit("REFUSED: --symbols is empty")

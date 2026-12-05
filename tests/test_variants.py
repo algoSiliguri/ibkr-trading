@@ -168,3 +168,13 @@ def test_uncommitted_registry_is_refused_by_the_command(tmp_path, monkeypatch):
     reg.write_text(reg.read_text().replace('tolerance = "0.10"', 'tolerance = "0.50"'))
     with pytest.raises(SystemExit, match="uncommitted"):
         main(["--store", str(store), "--out-dir", str(tmp_path / "out")])  # edited after commit
+
+
+def test_uncommitted_pool_file_is_refused_by_symbols_run(tmp_path, monkeypatch):
+    import subprocess
+    pool = tmp_path / "top10.json"
+    pool.write_text("{}")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.setattr("research.backtest.POOL_FILE", pool)
+    with pytest.raises(SystemExit, match="top10.json has uncommitted"):
+        main(["--symbols", "AAPL", "--out-dir", str(tmp_path / "out")])
