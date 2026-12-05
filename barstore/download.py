@@ -52,8 +52,8 @@ class FixtureSource:
 
 
 def default_store(symbol: str) -> Path:
-    """One fixed folder outside the repo, so worktree cleanup can never delete bars: $IBKR_DATA_DIR, else ~/Documents/ibkr-data."""
-    folder = Path(os.environ.get("IBKR_DATA_DIR") or Path.home() / "Documents" / "ibkr-data").expanduser()
+    """One fixed folder outside the repo, so worktree cleanup can never delete bars: $IBKR_DATA_DIR, else ~/Developer/ibkr-data."""
+    folder = Path(os.environ.get("IBKR_DATA_DIR") or Path.home() / "Developer" / "ibkr-data").expanduser()
     if not folder.is_absolute():
         raise SystemExit(f"REFUSED: IBKR_DATA_DIR must be an absolute path, got {folder}")
     return folder / f"{symbol}_5min.parquet"

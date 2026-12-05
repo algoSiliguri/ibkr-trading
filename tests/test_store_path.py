@@ -15,7 +15,7 @@ def test_default_folder_is_under_home_not_the_current_folder(tmp_path, monkeypat
     monkeypatch.delenv("IBKR_DATA_DIR", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.chdir(tmp_path)
-    assert default_store("AAPL") == tmp_path / "home" / "Documents" / "ibkr-data" / "AAPL_5min.parquet"
+    assert default_store("AAPL") == tmp_path / "home" / "Developer" / "ibkr-data" / "AAPL_5min.parquet"
     assert default_store("AAPL").is_absolute()
 
 
