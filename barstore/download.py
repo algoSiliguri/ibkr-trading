@@ -8,7 +8,7 @@ import fcntl
 import os
 import tempfile
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
@@ -80,21 +80,33 @@ def default_store(symbol: str) -> Path:
     return folder / f"{symbol}_5min.parquet"
 
 
-def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D") -> list[Bar]:
+FETCHED_AT = b"fetched_at"
+
+
+def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D",
+             fetched_at: datetime | None = None) -> list[Bar]:
+    """`fetched_at` (aware, at or before the request) is stored with the bars; default: now, just before the request."""
     require_paper_port(source.port)
     require_paper_accounts(source.accounts())  # before any data request
+    fetched_at = fetched_at or datetime.now(timezone.utc)
     bars = source.fetch_bars(symbol, duration, "5 mins")
     if not bars:
         raise SystemExit(f"FAILED: no bars returned for {symbol}; existing store left untouched")
-    save_bars(store, bars, symbol, snapshot=True)  # backfill resumes a snapshot only if every session in it is complete
+    # Backfill resumes a snapshot only if every session in it is complete.
+    save_bars(store, bars, symbol, snapshot=True, fetched_at=fetched_at)
     return bars
 
 
-def save_bars(store: Path, bars: list[Bar], symbol: str | None = None, snapshot: bool = False) -> None:
-    """Write via a temporary file and an atomic rename, so a failed write never damages the store."""
+def save_bars(store: Path, bars: list[Bar], symbol: str | None = None, snapshot: bool = False,
+              fetched_at: datetime | None = None) -> None:
+    """Write via a temporary file and an atomic rename, so a failed write never damages the store.
+    `fetched_at`: when the bars were requested; a bar not ended by then was still forming."""
+    if fetched_at is not None and fetched_at.tzinfo is None:
+        raise ValueError("fetched_at must be timezone-aware")
     store.parent.mkdir(parents=True, exist_ok=True)
     cols = {f: [getattr(b, f) for b in bars] for f in FIELDS}
-    meta = ({"symbol": symbol} if symbol else {}) | ({"snapshot": "5 D"} if snapshot else {})
+    meta = ({"symbol": symbol} if symbol else {}) | ({"snapshot": "5 D"} if snapshot else {}) \
+        | ({FETCHED_AT.decode(): fetched_at.isoformat()} if fetched_at else {})
     schema = SCHEMA.with_metadata(meta) if meta else SCHEMA
     # Write a temporary file beside the store, then rename: readers and other worktrees never see a half-written file.
     fd, tmp = tempfile.mkstemp(dir=store.parent, prefix=f".{store.name}.", suffix=".tmp")
@@ -129,8 +141,21 @@ def store_lock(store: Path):
         yield
 
 
+def load_store(store: Path) -> tuple[list[Bar], datetime | None]:
+    """Bars and their fetch time from one read, so both come from the same snapshot of the store."""
+    table = pq.read_table(store)
+    raw = (table.schema.metadata or {}).get(FETCHED_AT)
+    fetched_at = None if raw is None else datetime.fromisoformat(raw.decode())
+    return [Bar(**row) for row in table.to_pylist()], fetched_at
+
+
 def load_bars(store: Path) -> list[Bar]:
-    return [Bar(**row) for row in pq.read_table(store).to_pylist()]
+    return load_store(store)[0]
+
+
+def load_fetched_at(store: Path) -> datetime | None:
+    """When the stored bars were requested, or None for a store written without it."""
+    return load_store(store)[1]
 
 
 def dump_response(path: Path, bars: list[Bar]) -> None:

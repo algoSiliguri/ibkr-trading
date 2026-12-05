@@ -212,3 +212,18 @@ def test_write_never_touches_an_unrelated_sibling_file(tmp_path):
     save_bars(store, FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")[:78], "AAPL")
     assert sibling.read_bytes() == b"someone else's file"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["s.parquet", "s.parquet.tmp"]
+
+
+def test_backfilled_store_records_its_fetch_time_so_the_backtest_can_read_it(tmp_path):
+    """The backtest refuses a store without a fetch time; a backfill stores only closed sessions, so its start is it."""
+    from datetime import datetime, timezone
+
+    from barstore.download import load_store
+
+    store = tmp_path / "s.parquet"
+    clock = FakeClock()
+    started = datetime(2026, 12, 5, 15, 0, tzinfo=timezone.utc)
+    backfill(Recorder(clock), "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep, fetched_at=started)
+    bars, fetched_at = load_store(store)
+    assert fetched_at == started
+    assert all(b.date < fetched_at for b in bars)

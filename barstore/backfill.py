@@ -8,7 +8,7 @@ requested sessions are not stored and are counted in the result.
 
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -37,14 +37,18 @@ def _session(b: Bar) -> date:
 
 
 def backfill(source: BarSource, symbol: str, store: Path, start: date, end: date, chunk: int = 5,
-             clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> BackfillResult:
+             clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+             fetched_at: datetime | None = None) -> BackfillResult:
+    """`fetched_at` (aware): taken before the first request. Only sessions closed by then are requested, so every
+    stored bar had ended by then; it is stored with the bars for the backtest. Default: now."""
     require_paper_port(source.port)
     require_paper_accounts(source.accounts())  # before any data request
+    fetched_at = fetched_at or datetime.now(timezone.utc)
     with store_lock(store):
-        return _backfill(source, symbol, store, start, end, chunk, clock, sleep)
+        return _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at)
 
 
-def _backfill(source, symbol, store, start, end, chunk, clock, sleep) -> BackfillResult:
+def _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at) -> BackfillResult:
     if store.exists():
         label = store_symbol(store)
         if label != symbol:
@@ -82,7 +86,7 @@ def _backfill(source, symbol, store, start, end, chunk, clock, sleep) -> Backfil
             result.empty += [d for d in part if d not in got]
             if keep:
                 stored = sorted(stored + keep, key=lambda b: b.date)
-                save_bars(store, stored, symbol)  # after every request, so an interrupted run resumes
+                save_bars(store, stored, symbol, fetched_at=fetched_at)  # after every request, so an interrupted run resumes
     return result
 
 

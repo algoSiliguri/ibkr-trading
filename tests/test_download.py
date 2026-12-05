@@ -84,3 +84,19 @@ def test_real_ibkr_response_stores_unchanged_and_counts_78_per_session(tmp_path)
     assert all(b.date.utcoffset() is not None for b in stored)
     rows = session_report(stored, date(2026, 11, 30), date(2026, 12, 4))
     assert [(r.session.day, r.expected, r.actual) for r in rows] == [(d, 78, 78) for d in (30, 1, 2, 3, 4)]
+
+
+def test_store_records_a_fetch_time_taken_before_the_request(tmp_path):
+    from barstore.download import load_fetched_at
+
+    class Clocked(FixtureSource):
+        def fetch_bars(self, *a):
+            self.requested = datetime.now(timezone.utc)
+            return super().fetch_bars(*a)
+
+    store, src = tmp_path / "AAPL_5min.parquet", Clocked(FIXTURE)
+    download(src, "AAPL", store)
+    assert load_fetched_at(store) <= src.requested and load_fetched_at(store).tzinfo is not None
+    given = datetime(2025, 11, 28, 9, 54, tzinfo=timezone.utc)
+    download(FixtureSource(FIXTURE), "AAPL", store, fetched_at=given)
+    assert load_fetched_at(store) == given

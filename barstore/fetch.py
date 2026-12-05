@@ -88,7 +88,7 @@ def main(argv: list[str] | None = None) -> None:
         src = ib_source.IBSource(a.port, a.client_id)
         now = datetime.now(ET)  # after connecting, before the request: bars not ended by now are forming
         try:
-            bars = download(src, a.symbol, store)
+            bars = download(src, a.symbol, store, fetched_at=now)
         finally:
             src.close()
     if a.record:
@@ -102,7 +102,7 @@ def run_backfill(a, store: Path) -> None:
     end = last_closed_session(now)
     start = end - timedelta(days=round(365.25 * a.years))
     try:
-        result = backfill(src, a.symbol, store, start, end)
+        result = backfill(src, a.symbol, store, start, end, fetched_at=now)
     finally:
         src.close()
     bars = load_bars(store) if store.exists() else []
