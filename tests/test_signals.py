@@ -174,7 +174,7 @@ def test_command_prints_signals_skipped_days_and_gaps_from_the_store(tmp_path, c
     out = capsys.readouterr().out
     assert "| 2025-11-24 | long | 101 | 99 | 09:45 | 09:50 |" in out
     assert "| 2025-11-25 | opening range missing bar at 09:40 |" in out
-    assert "2 sessions, 1 signals (1 long, 0 short), 1 skipped days, 0 gaps" in out
+    assert "4 sessions, 1 signals (1 long, 0 short), 3 skipped days, 0 gaps" in out
 
 
 def ignored(scan):

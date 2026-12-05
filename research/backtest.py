@@ -16,7 +16,7 @@ from research.signals import SignalScan, find_signals
 from research.report import SENSITIVITY_SLIPPAGE, build_report, render_markdown, simulate_both
 from research.trades import TradeRun, load_costs
 from research.variants import (get_variant, heldout_start, load_registry, record_heldout_run, refuse_if_run,
-                               split_bars)
+                               require_committed, REGISTRY_FILE, split_bars)
 
 
 def print_scan(symbol: str, sessions: int, scan: SignalScan, variant: int = 1) -> None:
@@ -72,6 +72,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--store", type=Path, default=None, help="default $IBKR_DATA_DIR/<symbol>_5min.parquet")
     a = p.parse_args(argv)
     variant = get_variant(a.variant)  # refuses an undeclared variant or one without a hypothesis
+    require_committed(REGISTRY_FILE)
     if a.held_out:
         refuse_if_run(variant.id)
     store = a.store or default_store(a.symbol)
@@ -82,6 +83,7 @@ def main(argv: list[str] | None = None) -> None:
                          "re-run `uv run python -m barstore.fetch`")
     start = heldout_start(bars)
     first = min((b.date for b in bars), default=None)
+    last_day = max((b.date.astimezone(ET).date() for b in bars), default=None)
     bars = split_bars(bars, a.held_out)  # development runs never see the held-out period
     if not bars:
         raise SystemExit("REFUSED: no bars in the " + ("held-out" if a.held_out else "development") + " period")
@@ -90,7 +92,9 @@ def main(argv: list[str] | None = None) -> None:
                          f"begins ({start}); a truncated run would use up the variant's one held-out run")
     if a.held_out:  # recorded before anything is shown: seeing the period counts as the run
         record_heldout_run(variant.id, a.symbol, start, datetime.now(ET))
-    scan = find_signals(bars, as_of=as_of, tolerance=variant.tolerance)
+    # Cover the whole period, so sessions missing at its edges or in the middle are reported, not silently absent.
+    span = (start, last_day) if a.held_out else (first.astimezone(ET).date(), start - timedelta(days=1))
+    scan = find_signals(bars, as_of=as_of, tolerance=variant.tolerance, span=span)
     print_scan(a.symbol, scan.sessions, scan, variant.id)
     costs = load_costs(variant.id)
     base, sens = simulate_both(bars, scan, costs, as_of=as_of)

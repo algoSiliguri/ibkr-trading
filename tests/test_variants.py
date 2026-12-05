@@ -94,7 +94,8 @@ def test_split_and_development_run_exclude_the_heldout_period(tmp_path, capsys):
     out = capsys.readouterr().out
     assert str(old) in out and str(DAY) not in out
     rep = json.loads((tmp_path / "out" / "AAPL_report.json").read_text())
-    assert rep["sessions"] == 1 and rep["period"] == "development"
+    assert rep["sessions"] > 1 and rep["period"] == "development"
+    assert len(rep["baseline"]["skipped_days"]) >= rep["sessions"] - 1  # the sessions with no bars are reported, not absent
     assert all(r["session"] == str(old) for r in rep["baseline"]["trade_rows"])
 
 
@@ -109,7 +110,7 @@ def test_second_heldout_run_of_a_variant_is_refused(tmp_path, monkeypatch, capsy
     args = ["--store", str(store), "--out-dir", str(tmp_path / "out"), "--held-out"]
     main(args)
     rep = json.loads((tmp_path / "out" / "AAPL_heldout_report.json").read_text())
-    assert rep["period"] == "held-out" and rep["sessions"] == 1
+    assert rep["period"] == "held-out" and rep["sessions"] > 100  # every session from 2025-05-24, missing ones reported
     assert all(r["session"] == str(DAY) for r in rep["baseline"]["trade_rows"])
     assert 'variant = 1\nsymbol = "AAPL"' in ledger.read_text()
     capsys.readouterr()
@@ -151,3 +152,19 @@ def test_variant_count_is_in_markdown_and_json():
     b, s = simulate_both(bars, scan, COSTS)
     rep3 = json.loads(json.dumps(build_report("AAPL", scan, b, s, 78, resamples=50, variants_tried=3)))
     assert rep3["variants_tried"] == 3 and "(3 variants tried" in render_markdown(rep3)
+
+
+def test_uncommitted_registry_is_refused_by_the_command(tmp_path, monkeypatch):
+    import subprocess
+    reg = tmp_path / "variants.toml"
+    reg.write_text(REGISTRY_FILE.read_text())
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.setattr("research.backtest.REGISTRY_FILE", reg)
+    store, _ = _store(tmp_path)
+    with pytest.raises(SystemExit, match="uncommitted"):
+        main(["--store", str(store), "--out-dir", str(tmp_path / "out")])  # untracked
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], cwd=tmp_path, check=True)
+    reg.write_text(reg.read_text().replace('tolerance = "0.10"', 'tolerance = "0.50"'))
+    with pytest.raises(SystemExit, match="uncommitted"):
+        main(["--store", str(store), "--out-dir", str(tmp_path / "out")])  # edited after commit

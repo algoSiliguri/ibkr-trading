@@ -77,10 +77,13 @@ def _why_unusable(slot: list[Bar], start: datetime, as_of: datetime | None) -> s
     return None
 
 
-def find_signals(bars: list[Bar], as_of: datetime | None = None, tolerance: Decimal = TOLERANCE) -> SignalScan:
+def find_signals(bars: list[Bar], as_of: datetime | None = None, tolerance: Decimal = TOLERANCE,
+                 span: tuple[date, date] | None = None) -> SignalScan:
     """Every signal, skipped day and gap for the NYSE sessions spanned by `bars`.
 
     `as_of` (aware): when the bars were stored; a bar that had not ended by then is unusable.
+    `span` (first, last date): sessions to cover; default is the first to last date of `bars`, so sessions missing
+    outside that are not reported.
     """
     if not bars:
         return SignalScan((), (), ())
@@ -89,7 +92,7 @@ def find_signals(bars: list[Bar], as_of: datetime | None = None, tolerance: Deci
         by_start.setdefault(b.date.astimezone(ET), []).append(b)
     days = sorted({t.date() for t in by_start})
     signals, skipped, gaps, ignored = [], [], [], []
-    schedule = _schedule(days[0], days[-1])
+    schedule = _schedule(*(span or (days[0], days[-1])))
     slotted = set()
     for day, (open_, close) in sorted(schedule.items()):
         slots = [(t, by_start.get(t, [])) for t in _bar_starts(open_, close)]

@@ -57,6 +57,14 @@ def get_variant(variant_id: int, path: Path = REGISTRY_FILE) -> Variant:
     return reg[variant_id]
 
 
+def require_committed(path: Path = REGISTRY_FILE) -> None:
+    """Refuse to run unless the registry file is exactly as committed (ADR 0002: declare, commit, then run)."""
+    r = subprocess.run(["git", "status", "--porcelain", "--", path.name], capture_output=True, text=True, cwd=path.parent)
+    if r.returncode != 0 or r.stdout.strip():
+        raise SystemExit(f"REFUSED: {path.name} has uncommitted changes (or git failed); "
+                         "commit the variant declaration before running it")
+
+
 def registry_violations(main_text: str, current_text: str) -> list[str]:
     """Entries of main's registry that are missing or changed in the current one. Additions are fine."""
     now = {e.get("id"): e for e in _entries(current_text)}
