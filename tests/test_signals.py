@@ -97,8 +97,9 @@ def test_wick_through_level_that_closes_beyond_counts():
 def test_failed_breakout_ends_that_direction_for_the_day():
     scan = find_signals(session({"09:45": ("100.5", "101.6", "100.4", "101.5"),
                                  "09:50": ("101.5", "101.5", "100.6", "100.8"),   # close 100.8 back inside
-                                 "09:55": ("100.8", "101.6", "101.1", "101.4"),   # would be a retest
+                                 "09:55": ("101.2", "101.6", "101.1", "101.4"),   # would be a retest
                                  "10:00": ("101.4", "101.7", "101.1", "101.5")}))
+    assert scan.ignored == () and scan.gaps == ()
     assert sig(scan, "long") == []
 
 
