@@ -17,7 +17,7 @@ RUNNING = [{"name": "test", "status": "in_progress", "conclusion": None}]
 
 def pr(**kw):
     base = dict(number=30, issue=20, branch="20-signals", labels=set(), ci="passed",
-                codex=("success", "clean"), requested=True, rounds=0, tried_head=False, locked=False)
+                codex=("success", "clean"), requested=True, rounds=0, tried_head=False, locked=False, conflicted=False)
     return PR(**{**base, **kw})
 
 
@@ -417,3 +417,23 @@ def test_request_already_answered_by_codex_does_not_count_for_a_newer_head():
 def test_only_the_owners_requests_count():
     comments = [{"user": {"login": "github-actions[bot]"}, "body": "@codex review", "created_at": "2026-12-05T12:01Z"}]
     assert not dispatch.review_requested(comments, [], head_committed="2026-12-05T12:00:00Z")
+
+
+# --- Merge conflicts with main -------------------------------------------------------------------
+
+def test_conflict_with_main_is_fix_work_even_on_a_merge_ready_pr():
+    acts = decide([pr(conflicted=True, labels={"merge-ready"})], [], True, 0)
+    assert acts == [("fix", 30, "conflicts with main; fix round 1 of 3")]
+
+
+def test_conflict_fix_waits_for_nothing_but_a_free_worktree_and_respects_the_stop():
+    assert kinds(decide([pr(conflicted=True, ci="running", codex=("pending", "x"))], [], True, 0)) == [("fix", 30)]
+    assert kinds(decide([pr(conflicted=True, locked=True)], [], True, 1)) == [("idle", None)]
+    assert kinds(decide([pr(conflicted=True, labels={"needs-owner"})], [], True, 0)) == [("idle", None)]
+    assert kinds(decide([pr(conflicted=True, tried_head=True)], [], True, 0)) == [("needs_owner", 30)]
+    assert kinds(decide([pr(conflicted=True, rounds=3)], [], True, 0)) == [("needs_owner", 30)]
+
+
+def test_fix_prompt_says_merge_main_never_rebase():
+    text = dispatch.PROMPT.read_text()
+    assert "merge origin/main" in text and "never rebase" in text

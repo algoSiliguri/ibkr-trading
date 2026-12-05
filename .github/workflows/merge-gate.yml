@@ -1,8 +1,10 @@
 name: merge-gate
-# A PR is merge-ready when CI passed and Codex reviewed its head commit with nothing unresolved.
-# Runs on a push to the PR, when CI finishes, or when Codex comments. The gate's code comes from the default branch,
+# A PR is merge-ready when CI passed, Codex reviewed its head commit with nothing unresolved, and it doesn't conflict
+# with main. Runs on a push to the PR, when CI finishes, when Codex comments, and for every open PR when main moves. The gate's code comes from the default branch,
 # so a PR can't change the thing that judges it.
 on:
+  push:           # main moved: any open PR may now conflict
+    branches: [main]
   pull_request:   # a new head commit clears a stale merge-ready label at once
     types: [synchronize]
   workflow_run:
@@ -20,11 +22,11 @@ jobs:
   gate:
     name: gate
     if: >-
-      github.event_name == 'pull_request' || github.event_name == 'workflow_run' ||
+      github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_run' ||
       (github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
     runs-on: ubuntu-latest
     concurrency:   # one gate run at a time per PR, so a late run can't overwrite a newer verdict
-      group: gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+      group: gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,5 +39,6 @@ jobs:
         run: |
           if [ ! -f scripts/merge_gate.py ]; then echo "merge gate not on the default branch yet"; exit 0; fi
           prs="$PR"
-          if [ -z "$prs" ]; then prs=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.state=="open") | .number'); fi
+          if [ "${{ github.event_name }}" = push ]; then prs=$(gh pr list -R "$REPO" --state open --json number --jq '.[].number')
+          elif [ -z "$prs" ]; then prs=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.state=="open") | .number'); fi
           for n in $prs; do PYTHONPATH=. python3 -m scripts.merge_gate "$n"; done

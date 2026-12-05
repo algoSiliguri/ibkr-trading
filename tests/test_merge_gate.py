@@ -45,3 +45,18 @@ def test_gate_runs_serialize_per_pr():
 def test_a_new_push_reruns_the_gate():
     assert "pull_request:" in WORKFLOW and "synchronize" in WORKFLOW
     assert "github.event_name == 'pull_request'" in WORKFLOW
+
+
+def test_conflict_with_main_blocks():
+    assert gate(GREEN, CLEAN, mergeable=False) == ["conflicts with main"]
+
+
+def test_unknown_mergeability_blocks_until_github_has_checked():
+    assert gate(GREEN, CLEAN, mergeable=None) == ["GitHub has not finished checking for conflicts"]
+    assert gate(GREEN, CLEAN, mergeable=True) == []
+
+
+def test_gate_reruns_for_every_open_pr_when_main_moves():
+    assert "push:" in WORKFLOW and "branches: [main]" in WORKFLOW
+    assert "github.event_name == 'push'" in WORKFLOW
+    assert "gh pr list" in WORKFLOW  # a push to main has no PR of its own: every open PR is judged again

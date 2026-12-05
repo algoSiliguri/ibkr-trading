@@ -1,4 +1,5 @@
-"""Merge gate: a PR is ready when CI passed and Codex reviewed its head commit with nothing unresolved.
+"""Merge gate: a PR is ready when CI passed, Codex reviewed its head commit with nothing unresolved, and it doesn't
+conflict with main.
 
 Runs from the default branch (so a PR can't change its judge) when CI finishes or Codex comments. It sets the
 `codex-review` commit status, adds or removes the `merge-ready` label, and pings the owner once per head commit.
@@ -9,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 from scripts.review_currency import latest_state, verdict
 
@@ -17,9 +19,13 @@ PING = "<!-- merge-ready-ping {sha} -->"
 OWN_JOBS = {"gate"}
 
 
-def gate(checks, codex):
-    """Pure decision: (check runs on the head commit, Codex verdict) -> reasons it is not ready."""
+def gate(checks, codex, mergeable=True):
+    """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable) -> reasons it is not ready."""
     reasons = [] if checks else ["CI has not run on this commit"]
+    if mergeable is False:
+        reasons.append("conflicts with main")
+    elif mergeable is None:
+        reasons.append("GitHub has not finished checking for conflicts")
     for c in checks:
         if c["status"] != "completed":
             reasons.append(f"CI `{c['name']}` still running")
@@ -37,6 +43,11 @@ def gh(*args, data=None):
 
 def main(repo, pr):
     p = gh("api", f"repos/{repo}/pulls/{pr}")
+    for _ in range(6):  # GitHub computes mergeability lazily after main or the PR moves
+        if p["mergeable"] is not None:
+            break
+        time.sleep(5)
+        p = gh("api", f"repos/{repo}/pulls/{pr}")
     if p["state"] != "open" or p["draft"]:
         return
     head = p["head"]["sha"]
@@ -45,7 +56,7 @@ def main(repo, pr):
               for r in page["check_runs"] if r["name"] not in OWN_JOBS]
     comments = [c for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments") for c in page]
     codex = verdict(head, latest_state(comments))
-    reasons = gate(checks, codex)
+    reasons = gate(checks, codex, p["mergeable"])
     gh("api", f"repos/{repo}/statuses/{head}", "-f", f"state={codex[0]}",
        "-f", "context=codex-review", "-f", f"description={codex[1][:140]}")
     labelled = any(l["name"] == "merge-ready" for l in p["labels"])
