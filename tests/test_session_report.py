@@ -195,3 +195,23 @@ def test_open_session_still_reports_a_missing_ended_bar():
     del bars[2]  # 09:40
     [row] = session_report(bars, MON, MON, now=now)
     assert row.missing == (datetime(2025, 11, 24, 9, 40, tzinfo=ET),)
+
+
+def test_forming_bar_is_listed_separately_not_counted_as_a_mismatch():
+    now = datetime(2025, 11, 24, 10, 2, tzinfo=ET)
+    [row] = session_report(bars_for(MON, 7), MON, MON, now=now)  # 09:30..09:55 ended, 10:00 forming
+    assert (row.expected, row.actual, row.forming, row.problems) == (
+        6, 6, (datetime(2025, 11, 24, 10, 0, tzinfo=ET),), False)
+
+
+def test_request_straddling_the_close_is_not_a_mismatch():
+    # As-of time taken before the request (15:59:59); IBKR answered after 16:00 with all 78 bars.
+    now = datetime(2025, 11, 24, 15, 59, 59, tzinfo=ET)
+    [row] = session_report(bars_for(MON, 78), MON, MON, now=now)
+    assert (row.expected, row.actual, len(row.forming), row.in_progress, row.problems) == (77, 77, 1, True, False)
+
+
+def test_session_not_yet_open_is_not_in_progress():
+    now = datetime(2025, 11, 24, 9, 0, tzinfo=ET)
+    rows = session_report([], MON, date(2025, 11, 25), now=now)
+    assert [(r.session.day, r.expected, r.in_progress) for r in rows] == [(24, 0, False), (25, 0, False)]

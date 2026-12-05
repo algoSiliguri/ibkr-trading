@@ -29,7 +29,7 @@ def describe_problems(r) -> str:
     parts = ["in progress"] if r.in_progress else []
     if r.expected != r.actual:
         parts.append("count mismatch")
-    for label, times in (("missing", r.missing), ("duplicate", r.duplicates),
+    for label, times in (("forming, not counted", r.forming), ("missing", r.missing), ("duplicate", r.duplicates),
                          ("bad OHLC", r.bad_ohlc), ("zero volume", r.zero_volume)):
         if times:
             parts.append(f"{label} {', '.join(f'{t:%H:%M}' for t in times)}")
@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> None:
     if a.record and a.record.resolve() == store.resolve():
         raise SystemExit("REFUSED: --record would overwrite the Parquet store")
 
-    now = datetime.now(ET)
+    now = datetime.now(ET)  # before the request: bars not ended by now are reported as forming
     src = ib_source.IBSource(a.port, a.client_id)
     try:
         bars = download(src, a.symbol, store)
