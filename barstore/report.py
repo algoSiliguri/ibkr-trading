@@ -2,7 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import exchange_calendars as xc
@@ -29,3 +29,10 @@ def session_report(bars: list[Bar], start: date, end: date) -> list[SessionCount
     actual = Counter(b.date.astimezone(ET).date() for b in bars)
     expected = expected_bars(start, end)
     return [SessionCount(d, expected.get(d, 0), actual.get(d, 0)) for d in sorted(expected.keys() | actual.keys())]
+
+
+def recent_sessions(now: datetime, n: int) -> list[date]:
+    """The last n NYSE sessions that had opened by `now`, from the calendar alone."""
+    sched = xc.get_calendar("XNYS").schedule
+    opened = sched[sched.open <= now]
+    return [ts.date() for ts in opened.index[-n:]]

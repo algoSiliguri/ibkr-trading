@@ -1,19 +1,31 @@
-"""Read-only IB Gateway source. Refuses live ports before connecting."""
+"""Read-only IB Gateway source on localhost.
 
-from datetime import datetime, timezone
+Refuses non-paper ports and client id 0 before connecting, and non-paper
+accounts right after the handshake, before any data method is reachable.
+"""
 
-from ib_async import IB, StartupFetch, Stock
+from ib_async import IB, BarData, StartupFetch, Stock
 
 from barstore.bars import Bar
-from barstore.guards import require_paper_port
+from barstore.guards import require_nonzero_client_id, require_paper_accounts, require_paper_port
+
+
+def to_bar(b: BarData) -> Bar:
+    return Bar(b.date, b.open, b.high, b.low, b.close, b.volume, b.average, b.barCount)
 
 
 class IBSource:
-    def __init__(self, port: int = 4002, client_id: int = 18, host: str = "127.0.0.1"):
-        require_paper_port(port)  # before connecting
+    def __init__(self, port: int = 4002, client_id: int = 18):
+        require_paper_port(port)
+        require_nonzero_client_id(client_id)
         self.port = port
         self.ib = IB()
-        self.ib.connect(host, port, clientId=client_id, readonly=True, timeout=10, fetchFields=StartupFetch(0))
+        self.ib.connect("127.0.0.1", port, clientId=client_id, readonly=True, timeout=10, fetchFields=StartupFetch(0))
+        try:
+            require_paper_accounts(self.ib.managedAccounts())
+        except SystemExit:
+            self.ib.disconnect()
+            raise
 
     def accounts(self) -> list[str]:
         return self.ib.managedAccounts()
@@ -25,7 +37,7 @@ class IBSource:
         raw = self.ib.reqHistoricalData(
             contract, endDateTime="", durationStr=duration, barSizeSetting=bar_size,
             whatToShow="TRADES", useRTH=True, formatDate=2, timeout=60)
-        return [Bar(b.date, b.open, b.high, b.low, b.close, float(b.volume), b.average, b.barCount) for b in raw]
+        return [to_bar(b) for b in raw]
 
     def close(self) -> None:
         self.ib.disconnect()

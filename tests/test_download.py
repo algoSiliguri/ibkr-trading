@@ -1,6 +1,7 @@
 """Downloader seam, driven by the fixture adapter (no Gateway needed)."""
 
 import json
+from decimal import Decimal as D
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,7 +22,8 @@ def test_stored_bars_are_tz_aware_and_identical_to_the_response(tmp_path):
     first = stored[0]
     assert first.date == datetime(2025, 11, 28, 14, 30, tzinfo=timezone.utc)
     assert (first.open, first.high, first.low, first.close, first.volume, first.average, first.barCount) == (
-        277.26, 277.9, 276.82, 277.47, 512340.0, 277.35, 3121) == tuple(raw[k] for k in list(raw)[1:])
+        D("277.26"), D("277.9"), D("276.82"), D("277.47"), D("512340.0"), D("277.35"), 3121)
+    assert raw["open"] == "277.26"
 
 
 class Spy(FixtureSource):
@@ -55,3 +57,14 @@ def test_recorded_response_replays_identically(tmp_path):
     bars = FixtureSource(FIXTURE).fetch_bars("AAPL", "5 D", "5 mins")
     dump_response(tmp_path / "rec.json", bars)
     assert FixtureSource(tmp_path / "rec.json").fetch_bars("AAPL", "5 D", "5 mins") == bars
+
+
+def test_empty_response_fails_and_keeps_existing_store(tmp_path):
+    store = tmp_path / "AAPL_5min.parquet"
+    download(FixtureSource(FIXTURE), "AAPL", store)
+    before = store.read_bytes()
+    empty = tmp_path / "empty.json"
+    empty.write_text("[]")
+    with pytest.raises(SystemExit, match="no bars"):
+        download(FixtureSource(empty), "AAPL", store)
+    assert store.read_bytes() == before

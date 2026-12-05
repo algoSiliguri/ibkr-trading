@@ -49,3 +49,29 @@ def test_naive_timestamp_rejected():
     import pytest
     with pytest.raises(ValueError, match="naive"):
         Bar(datetime(2025, 11, 24, 9, 30), 1, 1, 1, 1, 1, 1, 1)
+
+
+class NoOffset(__import__("datetime").tzinfo):
+    def utcoffset(self, dt):
+        return None
+
+
+def test_tzinfo_without_offset_rejected():
+    import pytest
+    with pytest.raises(ValueError, match="naive"):
+        Bar(datetime(2025, 11, 24, 9, 30, tzinfo=NoOffset()), 1, 1, 1, 1, 1, 1, 1)
+
+
+def test_recent_sessions_come_from_the_calendar_not_the_response():
+    from barstore.report import recent_sessions
+    # Mon 1 Dec 2025, after the close: last five sessions skip Thanksgiving (27 Nov).
+    now = datetime(2025, 12, 1, 17, 0, tzinfo=ET)
+    assert recent_sessions(now, 5) == [date(2025, 11, d) for d in (24, 25, 26, 28)] + [date(2025, 12, 1)]
+    # Tue 2 Dec before the open: today is not yet a session.
+    assert recent_sessions(datetime(2025, 12, 2, 9, 0, tzinfo=ET), 1) == [date(2025, 12, 1)]
+
+
+def test_report_shows_a_session_missing_at_the_window_edge():
+    # Bars only for 24 Nov, window 24-25 Nov: 25 Nov must appear with 0 actual.
+    rows = session_report(bars_for(date(2025, 11, 24), 78), date(2025, 11, 24), date(2025, 11, 25))
+    assert [(r.session, r.actual) for r in rows] == [(date(2025, 11, 24), 78), (date(2025, 11, 25), 0)]

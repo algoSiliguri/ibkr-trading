@@ -5,6 +5,7 @@ Stored bars are exactly what the source returned; nothing is filled or dropped.
 
 import json
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
 
@@ -16,10 +17,12 @@ from barstore.guards import require_paper_accounts, require_paper_port
 
 SCHEMA = pa.schema([
     ("date", pa.timestamp("us", tz="UTC")),
-    ("open", pa.float64()), ("high", pa.float64()), ("low", pa.float64()), ("close", pa.float64()),
-    ("volume", pa.float64()), ("average", pa.float64()), ("barCount", pa.int64()),
+    # Exact decimals as IBKR sent them; nullable. Too many digits raises, never rounds.
+    *[(f, pa.decimal128(38, 10)) for f in ("open", "high", "low", "close", "volume", "average")],
+    ("barCount", pa.int64()),
 ])
 FIELDS = SCHEMA.names
+DECIMALS = FIELDS[1:7]
 
 
 class BarSource(Protocol):
@@ -42,13 +45,16 @@ class FixtureSource:
 
     def fetch_bars(self, symbol: str, duration: str, bar_size: str) -> list[Bar]:
         rows = json.loads(self.path.read_text())
-        return [Bar(**{**r, "date": datetime.fromisoformat(r["date"])}) for r in rows]
+        return [Bar(**{**r, "date": datetime.fromisoformat(r["date"]),
+                        **{f: None if r[f] is None else Decimal(r[f]) for f in DECIMALS}}) for r in rows]
 
 
 def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D") -> list[Bar]:
     require_paper_port(source.port)
     require_paper_accounts(source.accounts())  # before any data request
     bars = source.fetch_bars(symbol, duration, "5 mins")
+    if not bars:
+        raise SystemExit(f"FAILED: no bars returned for {symbol}; existing store left untouched")
     save_bars(store, bars)
     return bars
 
@@ -65,5 +71,9 @@ def load_bars(store: Path) -> list[Bar]:
 
 def dump_response(path: Path, bars: list[Bar]) -> None:
     """Record a response as a fixture that FixtureSource can replay."""
-    rows = [{f: (getattr(b, f).isoformat() if f == "date" else getattr(b, f)) for f in FIELDS} for b in bars]
+    def enc(f, v):
+        if f == "date":
+            return v.isoformat()
+        return str(v) if f in DECIMALS and v is not None else v
+    rows = [{f: enc(f, getattr(b, f)) for f in FIELDS} for b in bars]
     Path(path).write_text(json.dumps(rows, indent=1) + "\n")
