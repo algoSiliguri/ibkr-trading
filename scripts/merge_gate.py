@@ -19,7 +19,7 @@ from scripts.review_currency import latest_state, verdict
 OWNER = "algoSiliguri"
 CARD = "<!-- merge-card -->"
 PING = "<!-- merge-ready-ping {sha} -->"
-OWN_JOBS = {"gate", "request-codex-review"}
+OWN_JOBS = {"gate"}
 OWNER_SECTIONS = ["What changed", "Not verified", "Decision you're accepting"]
 
 

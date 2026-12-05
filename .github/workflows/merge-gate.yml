@@ -1,7 +1,8 @@
 name: merge-gate
-# Every push asks Codex to review. The gate keeps one merge card per PR, the
+# The gate keeps one merge card per PR, the
 # `codex-review` status and the `merge-ready` label current, and pings the owner
-# once per commit when everything is green. The gate's code always comes from
+# once per commit when everything is green. Codex ignores review requests from
+# bots, so the builder requests reviews itself (AGENTS.md, Agent loop step 3). The gate's code always comes from
 # the default branch, so a PR can't change the thing that judges it.
 on:
   pull_request:
@@ -20,17 +21,6 @@ permissions:
   statuses: write
   checks: read
 jobs:
-  request-codex-review:
-    name: request-codex-review
-    if: github.event_name == 'pull_request' && github.event.action != 'edited' && !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: gh pr comment "$PR" --repo "$REPO" --body "@codex review"
-
   gate:
     name: gate
     if: >-
