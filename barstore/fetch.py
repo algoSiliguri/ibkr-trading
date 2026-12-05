@@ -12,7 +12,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from barstore.backfill import BackfillResult, backfill
-from barstore.download import default_store, download, dump_response, load_bars
+from barstore.download import default_store, download, dump_response, load_bars, store_lock
 from barstore import ib_source
 from barstore.report import last_closed_session, recent_sessions, session_report
 
@@ -81,16 +81,16 @@ def main(argv: list[str] | None = None) -> None:
         if a.record:
             raise SystemExit("REFUSED: --record is for a single request, not a backfill")
         return run_backfill(a, store)
-    if store.exists():
-        raise SystemExit(f"REFUSED: {store} already holds bars; a 5-day fetch would replace them. "
-                         "Use --years to add sessions, or another --store")
-
-    src = ib_source.IBSource(a.port, a.client_id)
-    now = datetime.now(ET)  # after connecting, before the request: bars not ended by now are forming
-    try:
-        bars = download(src, a.symbol, store)
-    finally:
-        src.close()
+    with store_lock(store):  # held from the existence check through the write, so a backfill can't land in between
+        if store.exists():
+            raise SystemExit(f"REFUSED: {store} already holds bars; a 5-day fetch would replace them. "
+                             "Use --years to add sessions, or another --store")
+        src = ib_source.IBSource(a.port, a.client_id)
+        now = datetime.now(ET)  # after connecting, before the request: bars not ended by now are forming
+        try:
+            bars = download(src, a.symbol, store)
+        finally:
+            src.close()
     if a.record:
         dump_response(a.record, bars)
     print_report(a.symbol, bars, now)

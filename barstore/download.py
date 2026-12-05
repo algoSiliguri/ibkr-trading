@@ -4,8 +4,10 @@ Stored bars are exactly what the source returned; nothing is filled or dropped.
 """
 
 import json
+import fcntl
 import os
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -84,15 +86,16 @@ def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D")
     bars = source.fetch_bars(symbol, duration, "5 mins")
     if not bars:
         raise SystemExit(f"FAILED: no bars returned for {symbol}; existing store left untouched")
-    save_bars(store, bars)  # unlabelled: backfill resumes it only if every session in it is complete
+    save_bars(store, bars, symbol, snapshot=True)  # backfill resumes a snapshot only if every session in it is complete
     return bars
 
 
-def save_bars(store: Path, bars: list[Bar], symbol: str | None = None) -> None:
+def save_bars(store: Path, bars: list[Bar], symbol: str | None = None, snapshot: bool = False) -> None:
     """Write via a temporary file and an atomic rename, so a failed write never damages the store."""
     store.parent.mkdir(parents=True, exist_ok=True)
     cols = {f: [getattr(b, f) for b in bars] for f in FIELDS}
-    schema = SCHEMA.with_metadata({"symbol": symbol}) if symbol else SCHEMA
+    meta = ({"symbol": symbol} if symbol else {}) | ({"snapshot": "5 D"} if snapshot else {})
+    schema = SCHEMA.with_metadata(meta) if meta else SCHEMA
     # Write a temporary file beside the store, then rename: readers and other worktrees never see a half-written file.
     fd, tmp = tempfile.mkstemp(dir=store.parent, prefix=f".{store.name}.", suffix=".tmp")
     os.close(fd)
@@ -107,6 +110,23 @@ def save_bars(store: Path, bars: list[Bar], symbol: str | None = None) -> None:
 def store_symbol(store: Path) -> str | None:
     meta = pq.read_schema(store).metadata or {}
     return meta.get(b"symbol", b"").decode() or None
+
+
+def is_snapshot(store: Path) -> bool:
+    """Written by a 5-day fetch, which may have run mid-session."""
+    return b"snapshot" in (pq.read_schema(store).metadata or {})
+
+
+@contextmanager
+def store_lock(store: Path):
+    """One writer per store: a second run would rewrite the file from a stale snapshot."""
+    store.parent.mkdir(parents=True, exist_ok=True)
+    with open(store.with_name(store.name + ".lock"), "a") as f:  # "a": never truncates whatever is at that path
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"REFUSED: another run is writing {store}") from None
+        yield
 
 
 def load_bars(store: Path) -> list[Bar]:

@@ -27,3 +27,13 @@ def test_nonpositive_years_refused_before_connecting(tmp_path, monkeypatch, year
     monkeypatch.setattr(m, "IBSource", lambda *a, **k: pytest.fail("connected"))
     with pytest.raises(SystemExit):
         main(["--store", str(tmp_path / "x.parquet"), "--years", years])
+
+
+def test_five_day_fetch_refused_while_a_backfill_holds_the_store(tmp_path, monkeypatch):
+    from barstore.download import store_lock
+    monkeypatch.setattr(m, "IBSource", lambda *a, **k: pytest.fail("connected"))
+    p = tmp_path / "AAPL_5min.parquet"  # not written yet: the backfill is still on its first request
+    with store_lock(p):
+        with pytest.raises(SystemExit, match="REFUSED"):
+            main(["--store", str(p)])
+    assert not p.exists()

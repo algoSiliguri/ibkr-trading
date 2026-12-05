@@ -114,12 +114,17 @@ def test_backfill_summary_counts_sessions_problems_and_errors(tmp_path, capsys):
     assert "162: no data" in out
 
 
-def test_store_for_another_symbol_or_unlabelled_with_an_unfinished_session_is_refused_before_any_request(tmp_path):
+def test_store_for_another_symbol_unlabelled_or_with_an_unfinished_snapshot_is_refused_before_any_request(tmp_path):
+    from barstore.download import download
     bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
-    # 30 Nov complete, 1 Dec cut off mid-session: what a 5-day fetch during market hours stores.
-    for symbol, stored in (("MSFT", bars[:78]), (None, bars[:78 + 40])):
-        store = tmp_path / f"{symbol}.parquet"
-        save_bars(store, stored, symbol)
+    partial = tmp_path / "partial.json"  # 30 Nov complete, 1 Dec cut off: a 5-day fetch during market hours
+    import json
+    partial.write_text(json.dumps(json.loads(REAL.read_text())[:78 + 40]))
+    another, unlabelled, unfinished = tmp_path / "m.parquet", tmp_path / "u.parquet", tmp_path / "AAPL_5min.parquet"
+    save_bars(another, bars[:78], "MSFT")
+    save_bars(unlabelled, bars[:78])  # no ticker: can't tell whose bars these are
+    download(FixtureSource(partial), "AAPL", unfinished)
+    for store in (another, unlabelled, unfinished):
         before = store.read_bytes()
         clock = FakeClock()
         src = Recorder(clock)
@@ -128,16 +133,35 @@ def test_store_for_another_symbol_or_unlabelled_with_an_unfinished_session_is_re
         assert src.calls == [] and store.read_bytes() == before
 
 
-def test_unlabelled_store_of_complete_sessions_is_resumed_and_labelled(tmp_path):
-    from barstore.download import store_symbol
+def test_complete_five_day_snapshot_is_resumed_and_becomes_a_backfill_store(tmp_path):
+    import json
+    from barstore.download import download, store_symbol
     store = tmp_path / "AAPL_5min.parquet"
-    bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
-    save_bars(store, bars[:156])  # a 5-day fetch taken after the close: 30 Nov and 1 Dec, complete
+    two = tmp_path / "two.json"  # a 5-day fetch taken after the close: 30 Nov and 1 Dec, complete
+    two.write_text(json.dumps(json.loads(REAL.read_text())[:156]))
+    download(FixtureSource(two), "AAPL", store)
     clock = FakeClock()
     src = Recorder(clock)
     result = backfill(src, "AAPL", store, START, END, chunk=1, clock=clock.now, sleep=clock.sleep)
     assert result.fetched == [date(2026, 12, 2), date(2026, 12, 3), date(2026, 12, 4)]
-    assert load_bars(store) == bars and store_symbol(store) == "AAPL"
+    assert load_bars(store) == FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins") and store_symbol(store) == "AAPL"
+
+
+def test_lock_never_truncates_a_file_at_the_lock_path(tmp_path):
+    store = tmp_path / "s.parquet"
+    lock = tmp_path / "s.parquet.lock"
+    lock.write_bytes(b"someone's bars")
+    clock = FakeClock()
+    backfill(Recorder(clock), "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)
+    assert lock.read_bytes() == b"someone's bars"
+
+
+def test_range_before_the_calendar_starts_is_refused_before_any_request(tmp_path):
+    clock = FakeClock()
+    src = Recorder(clock)
+    with pytest.raises(SystemExit, match="REFUSED"):
+        backfill(src, "AAPL", tmp_path / "s.parquet", date(1990, 1, 2), END, clock=clock.now, sleep=clock.sleep)
+    assert src.calls == []
 
 
 def test_failed_write_leaves_previous_store_readable(tmp_path, monkeypatch):

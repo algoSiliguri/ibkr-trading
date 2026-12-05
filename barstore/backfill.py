@@ -6,16 +6,16 @@ stored exactly as IBKR sent them; bars for sessions already stored or outside th
 requested sessions are not stored and are counted in the result.
 """
 
-import fcntl
 import time
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Callable
 
+import exchange_calendars as xc
+
 from barstore.bars import Bar
-from barstore.download import ET, BarSource, load_bars, save_bars, store_symbol
+from barstore.download import ET, BarSource, is_snapshot, load_bars, save_bars, store_lock, store_symbol
 from barstore.guards import require_paper_accounts, require_paper_port
 from barstore.report import _schedule, session_report
 
@@ -44,27 +44,18 @@ def backfill(source: BarSource, symbol: str, store: Path, start: date, end: date
         return _backfill(source, symbol, store, start, end, chunk, clock, sleep)
 
 
-@contextmanager
-def store_lock(store: Path):
-    """One writer per store: a second run would rewrite the file from a stale snapshot."""
-    store.parent.mkdir(parents=True, exist_ok=True)
-    with open(store.with_name(store.name + ".lock"), "w") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise SystemExit(f"REFUSED: another backfill is writing {store}") from None
-        yield
-
-
 def _backfill(source, symbol, store, start, end, chunk, clock, sleep) -> BackfillResult:
-    label = store_symbol(store) if store.exists() else symbol
-    if label is None:
-        unfinished = _unfinished_sessions(load_bars(store))
+    if store.exists():
+        label = store_symbol(store)
+        if label != symbol:
+            raise SystemExit(f"REFUSED: {store} is labelled {label!r}, not {symbol!r}; use another --store")
+        unfinished = _unfinished_sessions(load_bars(store)) if is_snapshot(store) else []
         if unfinished:
-            raise SystemExit(f"REFUSED: {store} is unlabelled (a 5-day fetch) and {unfinished[0]} is incomplete "
+            raise SystemExit(f"REFUSED: {store} is a 5-day fetch and {unfinished[0]} is incomplete "
                              "(maybe fetched mid-session); use another --store")
-    elif label != symbol:
-        raise SystemExit(f"REFUSED: {store} is labelled {label!r}, not {symbol!r}; use another --store")
+    first = xc.get_calendar("XNYS").first_session.date()
+    if start < first:
+        raise SystemExit(f"REFUSED: {start} is before the NYSE calendar's first session {first}")
     source.qualify(symbol)  # before pacing starts, so pacing is measured at the historical requests
     stored = load_bars(store) if store.exists() else []
     have = {_session(b) for b in stored}
@@ -96,7 +87,7 @@ def _backfill(source, symbol, store, start, end, chunk, clock, sleep) -> Backfil
 
 
 def _unfinished_sessions(bars: list[Bar]) -> list[date]:
-    """Sessions in an unlabelled store that don't hold every bar exactly once: it may have been fetched mid-session."""
+    """Sessions in a 5-day snapshot that don't hold every bar exactly once: it may have been fetched mid-session."""
     if not bars:
         return []
     days = sorted({_session(b) for b in bars})
