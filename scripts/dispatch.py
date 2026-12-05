@@ -378,7 +378,7 @@ def start_claude(issue: int, task: str, cwd: Path, token: str, marker: Optional[
     out = open(log_path, "a")
     prompt = PROMPT.read_text() + f"\n\n## This run\n\n{task}\nWorktree: {cwd}\n"
     env = {**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": token}
-    proc = subprocess.Popen(["claude", "-p", prompt, "--permission-mode", "auto"], cwd=cwd, stdout=out, env=env,
+    proc = subprocess.Popen(["claude", "-p", prompt, "--model", "sonnet", "--permission-mode", "auto"], cwd=cwd, stdout=out, env=env,
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
         lock = {"pid": proc.pid, "lstart": started_at(proc.pid), "issue": issue, "started": time.time(), "task": task,
