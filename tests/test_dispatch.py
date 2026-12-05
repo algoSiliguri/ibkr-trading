@@ -262,6 +262,14 @@ def wait_for_exit(tmp_path):
     raise AssertionError("fake claude did not exit")
 
 
+def test_runs_use_sonnet(tmp_path, monkeypatch):
+    fake_claude(tmp_path, monkeypatch, exit_message="done")
+    dispatch.start_claude(20, "Build issue #20.", tmp_path, TOKEN)
+    wait_for_exit(tmp_path)
+    argv = (tmp_path / "argv").read_text().split()
+    assert argv[argv.index("--model") + 1] == "sonnet"
+
+
 def test_token_reaches_claude_only_through_its_environment(tmp_path, monkeypatch):
     fake_claude(tmp_path, monkeypatch, exit_message="done")
     dispatch.start_claude(20, "Build issue #20.", tmp_path, TOKEN)
