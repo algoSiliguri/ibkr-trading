@@ -244,3 +244,35 @@ def test_command_refuses_a_store_without_a_fetch_time(tmp_path):
     save_bars(store, session({}))
     with pytest.raises(SystemExit, match="fetch time"):
         main(["--store", str(store)])
+
+
+def test_command_reads_bars_and_fetch_time_from_one_snapshot(tmp_path, capsys, monkeypatch):
+    import pyarrow.parquet as pq
+
+    from barstore import download
+    from barstore.download import save_bars
+    from research.backtest import main
+
+    store = tmp_path / "AAPL_5min.parquet"
+    day2 = date(2025, 11, 25)
+    save_bars(store, session({}), fetched_at=at(DAY, "17:00"))  # yesterday's store
+    newer = tmp_path / "newer.parquet"
+    save_bars(newer, session({}) + session({"09:45": ("100.5", "101.6", "100.4", "101.5"),
+                                            "09:50": ("101.5", "101.7", "101.1", "101.4")}, day=day2),
+              fetched_at=at(day2, "17:00"))
+    opens = []
+
+    def replaced_after_first_open(read):
+        def wrapper(*args, **kwargs):
+            result = read(*args, **kwargs)
+            if not opens:
+                newer.replace(store)  # a fetch replaces the store between two reads
+            opens.append(read)
+            return result
+        return wrapper
+
+    monkeypatch.setattr(download.pq, "read_table", replaced_after_first_open(pq.read_table))
+    monkeypatch.setattr(download.pq, "read_schema", replaced_after_first_open(pq.read_schema))
+    main(["--store", str(store)])
+    out = capsys.readouterr().out
+    assert "forming" not in out

@@ -93,14 +93,21 @@ def save_bars(store: Path, bars: list[Bar], fetched_at: datetime | None = None) 
         raise
 
 
+def load_store(store: Path) -> tuple[list[Bar], datetime | None]:
+    """Bars and their fetch time from one read, so both come from the same snapshot of the store."""
+    table = pq.read_table(store)
+    raw = (table.schema.metadata or {}).get(FETCHED_AT)
+    fetched_at = None if raw is None else datetime.fromisoformat(raw.decode())
+    return [Bar(**row) for row in table.to_pylist()], fetched_at
+
+
 def load_bars(store: Path) -> list[Bar]:
-    return [Bar(**row) for row in pq.read_table(store).to_pylist()]
+    return load_store(store)[0]
 
 
 def load_fetched_at(store: Path) -> datetime | None:
     """When the stored bars were requested, or None for a store written without it."""
-    raw = (pq.read_schema(store).metadata or {}).get(FETCHED_AT)
-    return None if raw is None else datetime.fromisoformat(raw.decode())
+    return load_store(store)[1]
 
 
 def dump_response(path: Path, bars: list[Bar]) -> None:

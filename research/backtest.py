@@ -8,7 +8,7 @@ Reads the bar store only; no broker connection.
 import argparse
 from pathlib import Path
 
-from barstore.download import default_store, load_bars, load_fetched_at
+from barstore.download import default_store, load_store
 from research.signals import SignalScan, find_signals
 
 
@@ -39,11 +39,11 @@ def main(argv: list[str] | None = None) -> None:
     a = p.parse_args(argv)
     store = a.store or default_store(a.symbol)
     # Taken before the fetch's request: a bar not ended by then was still forming when stored.
-    as_of = load_fetched_at(store)
+    bars, as_of = load_store(store)  # one read: bars and fetch time from the same snapshot
     if as_of is None:
         raise SystemExit(f"REFUSED: {store} has no fetch time, so forming bars can't be told apart; "
                          "re-run `uv run python -m barstore.fetch`")
-    scan = find_signals(load_bars(store), as_of=as_of)
+    scan = find_signals(bars, as_of=as_of)
     print_scan(a.symbol, scan.sessions, scan)
 
 
