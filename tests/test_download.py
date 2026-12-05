@@ -1,0 +1,57 @@
+"""Downloader seam, driven by the fixture adapter (no Gateway needed)."""
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from barstore.download import FixtureSource, download, load_bars
+
+FIXTURE = Path(__file__).parent / "fixtures" / "aapl_5min_synthetic.json"
+
+
+def test_stored_bars_are_tz_aware_and_identical_to_the_response(tmp_path):
+    store = tmp_path / "AAPL_5min.parquet"
+    returned = download(FixtureSource(FIXTURE), "AAPL", store)
+    stored = load_bars(store)
+    assert stored == returned
+    assert all(b.date.tzinfo is not None for b in stored)
+    raw = json.loads(FIXTURE.read_text())[0]
+    first = stored[0]
+    assert first.date == datetime(2025, 11, 28, 14, 30, tzinfo=timezone.utc)
+    assert (first.open, first.high, first.low, first.close, first.volume, first.average, first.barCount) == (
+        277.26, 277.9, 276.82, 277.47, 512340.0, 277.35, 3121) == tuple(raw[k] for k in list(raw)[1:])
+
+
+class Spy(FixtureSource):
+    def __init__(self, port=4002, accounts=("DU1234567",)):
+        super().__init__(FIXTURE, port=port, accounts=list(accounts))
+        self.fetched = False
+
+    def fetch_bars(self, *a, **k):
+        self.fetched = True
+        return super().fetch_bars(*a, **k)
+
+
+@pytest.mark.parametrize("port", [4001, 7496])
+def test_live_port_refused_before_any_data_request(tmp_path, port):
+    src = Spy(port=port)
+    with pytest.raises(SystemExit, match="REFUSED"):
+        download(src, "AAPL", tmp_path / "x.parquet")
+    assert not src.fetched and not (tmp_path / "x.parquet").exists()
+
+
+@pytest.mark.parametrize("accounts", [(), ("U1234567",), ("DU1", "U2")])
+def test_non_paper_account_refused_before_any_data_request(tmp_path, accounts):
+    src = Spy(accounts=accounts)
+    with pytest.raises(SystemExit, match="REFUSED"):
+        download(src, "AAPL", tmp_path / "x.parquet")
+    assert not src.fetched
+
+
+def test_recorded_response_replays_identically(tmp_path):
+    from barstore.download import dump_response
+    bars = FixtureSource(FIXTURE).fetch_bars("AAPL", "5 D", "5 mins")
+    dump_response(tmp_path / "rec.json", bars)
+    assert FixtureSource(tmp_path / "rec.json").fetch_bars("AAPL", "5 D", "5 mins") == bars
