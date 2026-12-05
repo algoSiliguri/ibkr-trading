@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> None:
     src = ib_source.IBSource(a.port, a.client_id)
     now = datetime.now(ET)  # after connecting, before the request: bars not ended by now are forming
     try:
-        bars = download(src, a.symbol, store)
+        bars = download(src, a.symbol, store, fetched_at=now)
     finally:
         src.close()
     if a.record:

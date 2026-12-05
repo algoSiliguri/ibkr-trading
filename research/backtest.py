@@ -6,11 +6,9 @@ Reads the bar store only; no broker connection.
 """
 
 import argparse
-from datetime import datetime
 from pathlib import Path
 
-from barstore.download import default_store, load_bars
-from barstore.report import ET
+from barstore.download import default_store, load_bars, load_fetched_at
 from research.signals import SignalScan, find_signals
 
 
@@ -40,8 +38,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--store", type=Path, default=None, help="default $IBKR_DATA_DIR/<symbol>_5min.parquet")
     a = p.parse_args(argv)
     store = a.store or default_store(a.symbol)
-    # Written after the fetch's request: a bar not ended by then was still forming when stored.
-    as_of = datetime.fromtimestamp(store.stat().st_mtime, ET)
+    # Taken before the fetch's request: a bar not ended by then was still forming when stored.
+    as_of = load_fetched_at(store)
+    if as_of is None:
+        raise SystemExit(f"REFUSED: {store} has no fetch time, so forming bars can't be told apart; "
+                         "re-run `uv run python -m barstore.fetch`")
     scan = find_signals(load_bars(store), as_of=as_of)
     print_scan(a.symbol, scan.sessions, scan)
 

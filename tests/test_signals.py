@@ -68,8 +68,10 @@ def test_long_and_short_on_one_day():
 
 def test_close_exactly_at_range_high_is_not_a_breakout():
     scan = find_signals(session({"09:45": ("100.5", "101.3", "100.4", "101"),     # close == high 101: no breakout
-                                 "09:50": ("101", "101.6", "101.1", "101.4"),     # so this is the breakout, not a retest
+                                 "09:50": ("101", "101.6", "101", "101.4"),       # so this is the breakout, not a retest
                                  "09:55": ("101.4", "101.4", "100", "100")}))     # back inside: failed
+    # With >= the 09:45 bar would break out and 09:50 (low 101 <= 101.2, close 101.4) would confirm it.
+    assert scan.ignored == () and scan.gaps == ()
     assert sig(scan, "long") == []
 
 
@@ -165,7 +167,7 @@ def test_command_prints_signals_skipped_days_and_gaps_from_the_store(tmp_path, c
     day2 = date(2025, 11, 25)
     save_bars(store, session({"09:45": ("100.5", "101.6", "100.4", "101.5"),
                               "09:50": ("101.5", "101.7", "101.1", "101.4")})
-              + session({}, day=day2, omit=("09:40",)))
+              + session({}, day=day2, omit=("09:40",)), fetched_at=at(day2, "17:00"))
     main(["--store", str(store)])
     out = capsys.readouterr().out
     assert "| 2025-11-24 | long | 101 | 99 | 09:45 | 09:50 |" in out
@@ -211,8 +213,33 @@ def test_command_lists_gaps_and_ignored_bars(tmp_path, capsys):
 
     store = tmp_path / "AAPL_5min.parquet"
     bars = session({"09:45": ("100.5", "101.6", "100.4", "101.5")}, omit=("09:50",))
-    save_bars(store, bars + [b for b in bars if b.date == at(DAY, "11:00")])  # 11:00 twice
+    save_bars(store, bars + [b for b in bars if b.date == at(DAY, "11:00")], fetched_at=at(DAY, "17:00"))  # 11:00 twice
     main(["--store", str(store)])
     out = capsys.readouterr().out
     assert "| 2025-11-24 | long | 09:45 | 09:50 | missing bar |" in out
     assert "| 2025-11-24 | 11:00 | 2 bars for one slot |" in out
+
+
+def test_command_judges_forming_bars_by_the_stored_fetch_time_not_file_mtime(tmp_path, capsys):
+    from barstore.download import save_bars
+    from research.backtest import main
+
+    store = tmp_path / "AAPL_5min.parquet"
+    bars = session({"09:45": ("100.5", "101.6", "100.4", "101.5"), "09:50": ("101.5", "101.7", "101.1", "101.4")})
+    save_bars(store, bars[:5], fetched_at=at(DAY, "09:54"))  # request at 09:54; file written now (mtime years later)
+    main(["--store", str(store)])
+    out = capsys.readouterr().out
+    assert "0 signals" in out
+    assert "| 2025-11-24 | long | 09:45 | 09:50 | bar still forming when stored |" in out
+
+
+def test_command_refuses_a_store_without_a_fetch_time(tmp_path):
+    import pytest
+
+    from barstore.download import save_bars
+    from research.backtest import main
+
+    store = tmp_path / "AAPL_5min.parquet"
+    save_bars(store, session({}))
+    with pytest.raises(SystemExit, match="fetch time"):
+        main(["--store", str(store)])
