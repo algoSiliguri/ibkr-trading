@@ -116,7 +116,40 @@ def test_failure_after_partial_save_still_reports_stored_coverage(tmp_path):
     out = backfill_pool(Dies(), ["AAA"], START, END, NOW, store_for=lambda s: tmp_path / f"{s}.parquet",
                         sleep=lambda s: None, clock=lambda: 0.0, chunk=1)
     assert out[0].error and out[0].sessions == 5 and out[0].bars >= 78
-    assert "stored 5 sessions" in out[0].line()
+    assert out[0].stored_sessions == 1  # five scheduled, one actually stored
+    assert "stored 1 of 5 sessions" in out[0].line()
+
+
+def test_failed_stock_over_five_percent_is_still_flagged():
+    s = StockSummary("S", sessions=100, stored_sessions=50, problem_sessions=50, error="timeout")
+    assert "FAILED" in s.line() and "50.0% of sessions affected" in s.line()
+
+
+def test_unreadable_store_after_success_fails_the_stock(tmp_path, monkeypatch):
+    run(tmp_path, Source(), ["AAA"])
+    monkeypatch.setattr(pb, "load_bars", lambda store: (_ for _ in ()).throw(OSError("corrupt")))
+    out = run(tmp_path, Source(), ["AAA"])
+    assert out[0].error and "coverage unverified" in out[0].error and "corrupt" in out[0].error
+
+
+def test_bars_excluded_before_a_later_failure_are_still_reported(tmp_path, capsys):
+    class Extra(Source):
+        def fetch_bars(self, symbol, *a, **k):
+            if self.calls:
+                raise RuntimeError("late boom")
+            bars = super().fetch_bars(symbol, *a, **k)
+            self.calls.append(symbol)
+            return bars
+
+    # first response holds bars for more sessions than requested: those are excluded, then the next request dies
+    backfill_pool(Extra(), ["AAA"], START, END, NOW, store_for=lambda s: tmp_path / f"{s}.parquet",
+                  sleep=lambda s: None, clock=lambda: 0.0, chunk=1)
+    assert "returned bars outside the requested sessions (not stored)" in capsys.readouterr().out
+
+
+def test_main_takes_no_pool_override():
+    with pytest.raises(SystemExit):
+        pb.main(["--pool", "x.json"])
 
 
 def test_main_runs_every_symbol_of_the_committed_pool(tmp_path, monkeypatch):

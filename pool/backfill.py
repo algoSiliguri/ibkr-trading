@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from barstore import ib_source
-from barstore.backfill import PACE, backfill
+from barstore.backfill import PACE, BackfillResult, backfill
 from barstore.download import BarSource, default_store, load_bars
 from barstore.fetch import ET, print_backfill_report
 from barstore.report import last_closed_session, session_report
@@ -27,7 +27,8 @@ GAP_LIMIT = 0.05  # call out a stock when more than this share of its sessions h
 @dataclass
 class StockSummary:
     symbol: str
-    sessions: int = 0
+    sessions: int = 0  # scheduled sessions in the period
+    stored_sessions: int = 0  # of those, sessions with at least one stored bar
     bars: int = 0
     problem_sessions: int = 0
     requests: int = 0
@@ -38,9 +39,10 @@ class StockSummary:
         return self.sessions > 0 and self.problem_sessions / self.sessions > GAP_LIMIT
 
     def line(self) -> str:
-        if self.error:
-            return f"{self.symbol}: FAILED ({self.error}); stored {self.sessions} sessions, {self.bars} bars, {self.problem_sessions} with problems"
         flag = f"  <-- {self.problem_sessions / self.sessions:.1%} of sessions affected, over {GAP_LIMIT:.0%}" if self.flagged else ""
+        if self.error:
+            return (f"{self.symbol}: FAILED ({self.error}); stored {self.stored_sessions} of {self.sessions} sessions, "
+                    f"{self.bars} bars, {self.problem_sessions} sessions with problems{flag}")
         return (f"{self.symbol}: {self.sessions} sessions, {self.bars} bars, {self.problem_sessions} sessions with gaps "
                 f"or bad bars, {self.requests} requests{flag}")
 
@@ -61,12 +63,12 @@ def backfill_pool(source: BarSource, symbols: list[str], start: date, end: date,
     for symbol in symbols:
         store = store_for(symbol)
         s = StockSummary(symbol)
-        result = None
+        result = BackfillResult()
         if last_request is not None:
             sleep(max(0.0, last_request + PACE - clock()))
         try:
-            result = backfill(source, symbol, store, start, end, fetched_at=now, clock=clock, sleep=sleep, **kwargs)
-            s.requests = result.requests
+            result = backfill(source, symbol, store, start, end, fetched_at=now, clock=clock, sleep=sleep,
+                              result=result, **kwargs)
             if result.requests:
                 last_request = clock()
             if result.errors:  # a timeout or rejected request returns no bars; never read it as "no data"
@@ -74,15 +76,17 @@ def backfill_pool(source: BarSource, symbols: list[str], start: date, end: date,
         except (Exception, SystemExit) as e:  # one stock's failure must not stop the others
             s.error = f"{type(e).__name__}: {e}"
             last_request = clock()
+        s.requests = result.requests
         try:  # coverage as stored, even after a failure
             bars = [b for b in (load_bars(store) if store.exists() else []) if start <= b.date.astimezone(ET).date() <= end]
             rows = session_report(bars, start, end, now=now)
             s.sessions, s.bars = len(rows), len(bars)
+            s.stored_sessions = sum(1 for r in rows if r.actual)
             s.problem_sessions = sum(1 for r in rows if r.problems)
-            if result:
-                print_backfill_report(symbol, bars, start, end, now, result)
-        except Exception as e:
-            print(f"# {symbol}: could not read store: {e}")
+            print_backfill_report(symbol, bars, start, end, now, result)
+        except Exception as e:  # never leave a stock looking clean when its coverage is unknown
+            msg = f"coverage unverified: could not read store: {type(e).__name__}: {e}"
+            s.error = f"{s.error}; {msg}" if s.error else msg
         if s.error:
             print(f"# {symbol} FAILED: {s.error}")
         print()
@@ -103,9 +107,8 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=4002, help="4002 = IB Gateway paper")
     p.add_argument("--client-id", type=int, default=18)
-    p.add_argument("--pool", type=Path, default=HERE / "top10.json")
     a = p.parse_args(argv)
-    symbols, start, end = load_pool(a.pool)
+    symbols, start, end = load_pool()
     src = ib_source.IBSource(a.port, a.client_id)
     try:
         summaries = backfill_pool(src, symbols, start, end, datetime.now(ET), sleep=lambda s: time.sleep(s))

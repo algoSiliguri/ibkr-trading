@@ -39,17 +39,17 @@ def _session(b: Bar) -> date:
 
 def backfill(source: BarSource, symbol: str, store: Path, start: date, end: date, chunk: int = 5,
              clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-             fetched_at: datetime | None = None) -> BackfillResult:
+             fetched_at: datetime | None = None, result: BackfillResult | None = None) -> BackfillResult:
     """`fetched_at` (aware): taken before the first request. Only sessions closed by then are requested, so every
     stored bar had ended by then; it is stored with the bars for the backtest. Default: now."""
     require_paper_port(source.port)
     require_paper_accounts(source.accounts())  # before any data request
     fetched_at = fetched_at or datetime.now(timezone.utc)
     with store_lock(store):
-        return _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at)
+        return _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at, result or BackfillResult())
 
 
-def _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at) -> BackfillResult:
+def _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at, result) -> BackfillResult:
     if store.exists():
         label = store_symbol(store)
         if label != symbol:
@@ -65,7 +65,6 @@ def _backfill(source, symbol, store, start, end, chunk, clock, sleep, fetched_at
     missing = [d for d in sorted(sched) if d not in have]
     if missing:
         source.qualify(symbol)  # before pacing starts, so pacing is measured at the historical requests
-    result = BackfillResult()
     last_start = None
     for i in range(0, len(missing), chunk):
         sessions = _runs(missing[i:i + chunk], sorted(sched))
