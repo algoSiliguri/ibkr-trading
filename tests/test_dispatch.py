@@ -1,6 +1,7 @@
 """The 5-minute dispatcher wakes Claude only for actionable work, from GitHub state alone."""
 
 import json
+import plistlib
 from pathlib import Path
 import subprocess
 import sys
@@ -315,7 +316,8 @@ def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
     env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin"}
     subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True)
     plist = tmp_path / "Library/LaunchAgents/com.algosiliguri.ibkr-dispatcher.plist"
-    subprocess.run(["plutil", "-lint", str(plist)], check=True, capture_output=True)
+    job = plistlib.loads(plist.read_bytes())  # parses only if well-formed; works off macOS too
+    assert job["StartInterval"] == 300 and job["ProgramArguments"][0] == "/usr/bin/python3"
     text = plist.read_text()
     assert "<integer>300</integer>" in text and "/usr/bin/python3" in text
     assert f"{tmp_path}/Developer/ibkr-data" in text  # runs never look under ~/Documents
@@ -379,3 +381,14 @@ def test_build_resumes_a_local_only_branch_without_a_worktree(tmp_path, monkeypa
     run("git", "branch", "20-signals-wip", "origin/main", cwd=co)
     path = dispatch.worktree_for(20, None, "Signals: opening range, breakout")
     assert path.name == "20-signals-wip"
+
+
+def test_auth_halt_records_the_failed_runs_token_not_a_newer_one(tmp_path, monkeypatch):
+    """A run that started with an old token fails after the owner saved a new one: the new token keeps working."""
+    fake_claude(tmp_path, monkeypatch, exit_message="Failed to authenticate: OAuth session expired")
+    monkeypatch.setattr(dispatch, "gh_write", lambda *a: None)
+    dispatch.start_claude(20, "Build issue #20.", tmp_path, TOKEN)
+    wait_for_exit(tmp_path)
+    monkeypatch.setattr(dispatch, "read_token", lambda: TOKEN + "new")  # owner re-authed before the sweep
+    sweep_locks([])
+    assert dispatch.halt_reason(TOKEN + "new", []) is None

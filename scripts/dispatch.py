@@ -185,7 +185,7 @@ def sweep_locks(log: List[str], dry_run: bool = False) -> Dict[int, dict]:
             if auth_failed(lock.get("log")):
                 log.append(f"AUTH FAILURE in run for #{lock['issue']}: Claude runs halted until a new token is saved")
                 if not dry_run:
-                    trip_halt(f"run for #{lock['issue']} failed to authenticate ({lock.get('log')})")
+                    trip_halt(f"run for #{lock['issue']} failed to authenticate ({lock.get('log')})", lock.get("token"))
                     if lock.get("marker"):  # the run never worked, so it doesn't count as a fix or build attempt
                         gh_write("api", "-X", "DELETE", f"repos/{REPO}/issues/comments/{lock['marker']}")
             if not dry_run:
@@ -222,8 +222,10 @@ def auth_failed(log_path: Optional[str]) -> bool:
         return bool(AUTH_ERROR.search(f.read().decode(errors="replace")))
 
 
-def trip_halt(reason: str):
-    HALT.write_text(json.dumps({"reason": reason, "token": fingerprint(read_token()), "at": time.time()}))
+def trip_halt(reason: str, token_fingerprint: Optional[str] = None):
+    """Halt on the token the failed run used, so a token saved since then isn't blocked."""
+    fp = token_fingerprint or fingerprint(read_token())
+    HALT.write_text(json.dumps({"reason": reason, "token": fp, "at": time.time()}))
 
 
 def halt_reason(token: Optional[str], log: List[str], dry_run: bool = False) -> Optional[str]:
@@ -365,7 +367,7 @@ def start_claude(issue: int, task: str, cwd: Path, token: str, marker: Optional[
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
         lock = {"pid": proc.pid, "lstart": started_at(proc.pid), "issue": issue, "started": time.time(), "task": task,
-                "log": str(log_path), "marker": marker}
+                "log": str(log_path), "marker": marker, "token": fingerprint(token)}
         (WORKTREES / ".locks" / f"{issue}.json").write_text(json.dumps(lock))
     except BaseException:
         os.killpg(proc.pid, signal.SIGKILL)  # never leave a run the next tick can't see
