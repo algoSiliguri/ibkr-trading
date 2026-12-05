@@ -1,0 +1,155 @@
+"""Each signal becomes a trade or a skipped signal (baseline rules, variant #1 in PRODUCT.md, ADR 0001).
+
+Pure function over bars. Entry at the open of the bar after the retest, stop at the range
+midpoint, target at 2 risk, time exit at the close of the session's last regular bar. Fills are
+pessimistic. Bars are read, never filled or changed; a trade that meets an unusable bar while
+open is excluded and listed as a gap.
+"""
+
+import tomllib
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import ROUND_FLOOR, Decimal
+from pathlib import Path
+
+from barstore.bars import Bar
+from barstore.report import BAR, ET, _bar_starts, _schedule
+from research.signals import Signal, _why_unusable
+
+COSTS_FILE = Path(__file__).with_name("costs.toml")
+
+
+@dataclass(frozen=True)
+class Costs:
+    risk_per_trade: Decimal
+    commission_per_share: Decimal
+    commission_min: Decimal
+    slippage_per_share: Decimal
+
+    def commission(self, shares: int) -> Decimal:
+        """One side."""
+        return max(self.commission_min, self.commission_per_share * shares)
+
+
+def load_costs(path: Path = COSTS_FILE) -> Costs:
+    raw = tomllib.loads(path.read_text())
+    return Costs(**{k: Decimal(raw[k]) for k in Costs.__dataclass_fields__})
+
+
+@dataclass(frozen=True)
+class Trade:
+    signal: Signal
+    entry_time: datetime  # entry bar start, ET
+    entry_price: Decimal  # fill, after slippage
+    shares: int
+    stop: Decimal
+    target: Decimal
+    risk: Decimal  # per share: abs(entry open - stop)
+    exit_time: datetime  # start of the bar the exit happened in, ET
+    exit_price: Decimal  # fill, after slippage
+    exit_reason: str  # "stop" | "target" | "time"
+    ambiguous: bool  # the exit bar reached both stop and target
+    commission: Decimal  # both sides
+
+    @property
+    def direction(self) -> str:
+        return self.signal.direction
+
+    @property
+    def risk_dollars(self) -> Decimal:
+        return self.shares * self.risk
+
+    @property
+    def net_pnl(self) -> Decimal:
+        sign = 1 if self.direction == "long" else -1
+        return sign * (self.exit_price - self.entry_price) * self.shares - self.commission
+
+    @property
+    def net_r(self) -> Decimal:
+        return self.net_pnl / self.risk_dollars
+
+
+@dataclass(frozen=True)
+class SkippedSignal:
+    signal: Signal
+    reason: str
+
+
+@dataclass(frozen=True)
+class TradeGap:
+    """A trade excluded from results because a bar was unusable while it was open."""
+    signal: Signal
+    missing: datetime  # start of the unusable bar, ET
+    reason: str
+
+
+@dataclass(frozen=True)
+class TradeRun:
+    trades: tuple[Trade, ...]
+    skipped_signals: tuple[SkippedSignal, ...]
+    gaps: tuple[TradeGap, ...]
+
+    @property
+    def ambiguous(self) -> int:
+        return sum(t.ambiguous for t in self.trades)
+
+
+def simulate_trades(bars: list[Bar], signals: tuple[Signal, ...] | list[Signal], costs: Costs,
+                    as_of: datetime | None = None) -> TradeRun:
+    """`as_of` (aware): when the bars were stored; a bar that had not ended by then is unusable."""
+    by_start: dict[datetime, list[Bar]] = {}
+    for b in bars:
+        by_start.setdefault(b.date.astimezone(ET), []).append(b)
+    schedule = _schedule(min(s.session for s in signals), max(s.session for s in signals)) if signals else {}
+    trades, skipped, gaps = [], [], []
+    for s in signals:
+        open_, close = schedule[s.session]
+        slots = [(t, by_start.get(t, [])) for t in _bar_starts(open_, close) if t >= s.retest + BAR]
+        out = _trade(s, [(t, slot, _why_unusable(slot, t, as_of)) for t, slot in slots], costs)
+        {Trade: trades, SkippedSignal: skipped, TradeGap: gaps}[type(out)].append(out)
+    return TradeRun(tuple(trades), tuple(skipped), tuple(gaps))
+
+
+def _trade(s: Signal, slots, costs: Costs) -> Trade | SkippedSignal | TradeGap:
+    entry_t, entry_slot, why = slots[0]
+    if why:
+        return SkippedSignal(s, f"entry bar at {entry_t:%H:%M}: {why}")
+    long = s.direction == "long"
+    sign = 1 if long else -1
+    stop = (s.opening_range.high + s.opening_range.low) / 2
+    entry_open = entry_slot[0].open
+    risk = sign * (entry_open - stop)
+    if risk <= 0:
+        return SkippedSignal(s, f"entry opens at or beyond the stop (open {_fmt(entry_open)}, stop {_fmt(stop)})")
+    shares = int((costs.risk_per_trade / risk).to_integral_value(ROUND_FLOOR))
+    if shares < 1:
+        return SkippedSignal(s, f"sizing gives {shares} shares (risk {_fmt(risk)} per share, "
+                                f"${_fmt(costs.risk_per_trade)} per trade)")
+    target = entry_open + sign * 2 * risk
+    slip = costs.slippage_per_share
+    past = (lambda p, level: p <= level) if long else (lambda p, level: p >= level)  # at or beyond, against a long
+    beyond = (lambda p, level: p >= level) if long else (lambda p, level: p <= level)  # at or beyond, for a long
+
+    def done(t, price, reason, ambiguous=False):
+        return Trade(s, entry_t, entry_open + sign * slip, shares, stop, target, risk,
+                     t, price - sign * slip, reason, ambiguous, 2 * costs.commission(shares))
+
+    for t, slot, why in slots:
+        if why:
+            return TradeGap(s, t, why)
+        b = slot[0]
+        adverse, favourable = (b.low, b.high) if long else (b.high, b.low)
+        if past(b.open, stop):
+            return done(t, b.open, "stop")
+        if beyond(b.open, target):
+            return done(t, target, "target")
+        if past(adverse, stop):
+            return done(t, stop, "stop", ambiguous=beyond(favourable, target))
+        if beyond(favourable, target):
+            return done(t, target, "target")
+    t, slot, _ = slots[-1]
+    return done(t, slot[0].close, "time")
+
+
+def _fmt(d: Decimal) -> str:
+    return f"{d.normalize():f}"

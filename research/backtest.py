@@ -1,4 +1,4 @@
-"""Run the baseline rules (variant #1) over the stored bars and print what they find.
+"""Run the baseline rules (variant #1) over the stored bars and print the signals and trades.
 
     uv run python -m research.backtest [--symbol AAPL] [--store PATH]
 
@@ -9,7 +9,9 @@ import argparse
 from pathlib import Path
 
 from barstore.download import default_store, load_store
+from barstore.report import BAR
 from research.signals import SignalScan, find_signals
+from research.trades import TradeRun, load_costs, simulate_trades
 
 
 def print_scan(symbol: str, sessions: int, scan: SignalScan) -> None:
@@ -32,6 +34,29 @@ def print_scan(symbol: str, sessions: int, scan: SignalScan) -> None:
         print(f"| {t.date()} | {t:%H:%M} | {why} |")
 
 
+def _p(d) -> str:
+    return f"{d.normalize():f}"
+
+
+def print_trades(run: TradeRun) -> None:
+    print(f"\n# Trades\n\n{len(run.trades)} trades, {len(run.skipped_signals)} skipped signals, "
+          f"{len(run.gaps)} trade gaps, {run.ambiguous} ambiguous bars\n")
+    print("Prices are fills after slippage; stop and target are levels. Net R is after commission and slippage.\n")
+    print("| session | direction | entry | entry price | stop | target | shares | exit | exit price | exit reason "
+          "| net R |\n|---|---|---|---|---|---|---|---|---|---|---|")
+    for t in run.trades:
+        reason = t.exit_reason + (" (ambiguous bar)" if t.ambiguous else "")
+        print(f"| {t.signal.session} | {t.direction} | {t.entry_time:%H:%M} | {_p(t.entry_price)} | {_p(t.stop)} "
+              f"| {_p(t.target)} | {t.shares} | {t.exit_time:%H:%M} | {_p(t.exit_price)} | {reason} | {t.net_r:.2f} |")
+    print("\n## Skipped signals\n\n| session | direction | reason |\n|---|---|---|")
+    for s in run.skipped_signals:
+        print(f"| {s.signal.session} | {s.signal.direction} | {s.reason} |")
+    print("\n## Trade gaps (trade excluded)\n\n| session | direction | entry bar | bar | reason |\n|---|---|---|---|---|")
+    for g in run.gaps:
+        print(f"| {g.signal.session} | {g.signal.direction} | {g.signal.retest + BAR:%H:%M} | {g.missing:%H:%M} "
+              f"| {g.reason} |")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--symbol", default="AAPL")
@@ -45,6 +70,7 @@ def main(argv: list[str] | None = None) -> None:
                          "re-run `uv run python -m barstore.fetch`")
     scan = find_signals(bars, as_of=as_of)
     print_scan(a.symbol, scan.sessions, scan)
+    print_trades(simulate_trades(bars, scan.signals, load_costs(), as_of=as_of))
 
 
 if __name__ == "__main__":
