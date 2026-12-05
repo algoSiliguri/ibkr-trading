@@ -8,8 +8,8 @@ on:
     branches: [main]
   schedule:
     - cron: "*/30 * * * *"
-  pull_request:   # a new head commit clears a stale merge-ready label at once
-    types: [synchronize]
+  pull_request:   # a new head commit or a description edit re-judges at once
+    types: [synchronize, edited]  # edited: the PR's top answer is part of the verdict
   workflow_run:
     workflows: [check]
     types: [completed]
