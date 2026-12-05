@@ -93,13 +93,10 @@ def run_symbol(symbol: str, variant, held_out: bool, store: Path | None, quiet: 
     if held_out and first.astimezone(ET).date() > start + timedelta(days=7):
         raise SystemExit(f"REFUSED: the store starts {first:%Y-%m-%d}, after the held-out period "
                          f"begins ({start}); a truncated run would use up the variant's one held-out run")
-    if period_start and first.astimezone(ET).date() > period_start + timedelta(days=7):
-        raise SystemExit(f"REFUSED: {symbol}: the store starts {first:%Y-%m-%d}, after the pool period begins "
-                         f"({period_start}); fetch the missing history first")
     if held_out:  # recorded before anything is shown: seeing the period counts as the run
         record_heldout_run(variant.id, symbol, start, datetime.now(ET))
-    # Cover the whole period, so sessions missing at its edges or in the middle are reported, not silently absent.
-    span = (start, last_day) if held_out else (first.astimezone(ET).date(), start - timedelta(days=1))
+    # Cover the whole period (a pool run starts at the pool's start, so missing leading history counts as gap days), so sessions missing at its edges or in the middle are reported, not silently absent.
+    span = (start, last_day) if held_out else (period_start or first.astimezone(ET).date(), start - timedelta(days=1))
     scan = find_signals(bars, as_of=as_of, tolerance=variant.tolerance, span=span)
     costs = load_costs(variant.id)
     base, sens = simulate_both(bars, scan, costs, as_of=as_of)

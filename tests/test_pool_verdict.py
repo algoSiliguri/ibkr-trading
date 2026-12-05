@@ -83,7 +83,7 @@ def test_pool_shape_has_verdict_and_per_stock_rows():
     json.dumps(pool)
     assert pool["long"]["verdict"] == "Edge" and pool["short"]["verdict"] == "No edge"
     assert [s["symbol"] for s in pool["short"]["per_stock"]] == ["AAA", "BBB"]
-    assert pool["short"]["per_stock"][0]["average_r"] == sum(LOSS[:100]) / 100
+    assert pool["short"]["per_stock"][0]["average_r"] == -1.0
     assert "Survivorship" in pool["survivorship_note"]
     assert [s["symbol"] for s in pool["long"]["per_stock"]] == ["AAA", "BBB"]
     assert pool["long"]["trades"] == 200
@@ -147,3 +147,14 @@ def test_empty_symbols_is_refused_before_anything_runs():
     for arg in ("", ",", " , "):
         with pytest.raises(SystemExit, match="empty"):
             main(["--symbols", arg, "--held-out"])
+
+
+def test_missing_leading_history_counts_as_gap_days_not_a_refusal():
+    from datetime import timedelta
+    from research.backtest import _gap_days
+    bars = session(LONG) + LATEST
+    start = DAY - timedelta(days=7)  # the pool starts a week before the store: 5 NYSE sessions missing
+    scan = find_signals(bars, span=(start, DAY))
+    run = simulate_trades(bars, scan.signals, COSTS)
+    gaps = _gap_days(scan, run)
+    assert gaps["short"] >= 5 and gaps["long"] >= 5
