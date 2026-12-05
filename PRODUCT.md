@@ -10,7 +10,7 @@ The product finds mechanical opening range breakout and retest signals. It track
 - **Universe:** start with one liquid US stock. Later, about 10–20 highly liquid US stocks.
 - **Data:** 5-minute bars are required. 1-minute bars are optional and only improve fill simulation. Use free data first. Pay for IBKR market data only after showing it is needed.
 - **Broker access:** read-only. No order code exists, and nothing executes orders, during research.
-- **UI:** shows signals, the journal and research results. No embedded charts; the owner checks charts in IBKR. A signal shows its supporting evidence, entry, stop, target, how long it stays valid, and risk, and it can be accepted or rejected in one interaction.
+- **UI:** shows signals, the journal and research results. No embedded price charts; the owner checks charts in IBKR. Research results are viewed as a self-contained HTML report rendered from a JSON report the headless engine writes; result charts (cumulative R, R distribution) are fine. A signal shows its supporting evidence, entry, stop, target, how long it stays valid, and risk, and it can be accepted or rejected in one interaction.
 - **Not wanted:** TradingView, local LLM inference, or a separate frontend/backend architecture before a UI is needed.
 
 ## Research integrity
@@ -29,10 +29,31 @@ Each step needs evidence before the next one starts.
 3. Automated paper trading for at least 2–3 months.
 4. Live trading: off until independently verified and explicitly approved by the owner. Real-money execution always stays under human control.
 
+## Strategy rules (baseline, variant #1)
+
+Settled with the owner on 2026-12-05. Terms are defined in `GLOSSARY.md`. Times are America/New_York; longs shown, shorts mirror.
+
+- **Opening range:** bars 09:30, 09:35, 09:40. A missing bar or zero width makes it a skipped day, reported.
+- **Breakout:** a bar starting at or after 09:45 with `close > range high` (strict).
+- **Retest:** a later bar with `low <= range high + 0.10 * range width` and `close > range high`. The 10% tolerance is fixed, not tuned. A close back inside the range before a retest ends that direction for the day.
+- **Entry cut-off:** the bar closing at 11:30 is the last that can be a retest.
+- **One signal per direction per day:** the first retest.
+- **Entry:** the open of the next bar, plus slippage. Skipped and reported if that bar is missing, if it opens at or beyond the stop, or if sizing gives under one share.
+- **Stop:** the range midpoint. **Risk** = `abs(entry open - stop)`; no minimum is assumed.
+- **Target:** entry open + 2 × risk (before slippage).
+- **Time exit:** the close of the session's last regular bar (16:00, or 13:00 on early closes), plus slippage.
+- **Fills:** stop and target are checked from the entry bar on. A bar reaching both counts as a stop; a bar opening beyond the stop fills at its open; a bar opening beyond the target fills at the target. Ambiguous bars are counted.
+- **Costs:** commission `max($0.35, $0.005 × shares)` per side; slippage $0.01/share per side, with a $0.02 sensitivity run.
+- **Sizing:** $100 risk per trade, `floor(100 / risk)` shares. Results in net R after costs.
+- **Gaps:** a missing bar during a pending setup or an open trade excludes that direction-day from metrics; it is listed in the report.
+
+## Research method
+
+- **Held-out period:** the last 6 months of stored history are not looked at while rules are developed, and are run once after the rules are frozen. For one stock this is a sanity check; larger-N validation comes from 10–20 stocks.
+- **Variant registry:** every rule variant is declared in a committed, append-only file with a one-line hypothesis before it runs. The report shows the count of variants tried.
+- **Evidence:** 95% bootstrap confidence intervals on net R (10,000 resamples, fixed seed). A direction with fewer than 100 trades is reported as an insufficient sample, with no verdict; that triggers expanding the universe, not loosening rules.
+- **Current scope:** readiness step 1 only. The journal and live shadow get their own spec.
+
 ## Open questions for the owner
 
-Strategy details not yet decided. Do not guess these in code; ask.
-
-- The exact retest definition: touch, close back inside, or a tolerance band.
-- Stop and target rules, and how long a signal stays valid (the cut-off time).
-- At most one signal per direction per day?
+None open. Add new ones here; do not guess them in code.
