@@ -79,3 +79,23 @@ def test_threads_query_is_well_formed():
     from scripts.merge_gate import threads_query
     q = threads_query("o", "r", 4)
     assert q.count("{") == q.count("}") and "pullRequest(number:4)" in q
+
+
+def test_more_review_threads_than_one_page_fails_closed():
+    from scripts.merge_gate import count_open_threads
+    page = {"data": {"repository": {"pullRequest": {"reviewThreads": {
+        "pageInfo": {"hasNextPage": True}, "nodes": [{"isResolved": True}] * 100}}}}}
+    open_threads, truncated = count_open_threads(page)
+    assert (open_threads, truncated) == (0, True)
+    assert not gate(facts(threads_truncated=True))["ready"]
+
+
+def test_threads_query_asks_for_page_info():
+    from scripts.merge_gate import threads_query
+    assert "hasNextPage" in threads_query("o", "r", 4)
+
+
+def test_closing_a_blocking_issue_refreshes_open_prs():
+    from pathlib import Path
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/merge-gate.yml").read_text()
+    assert "issues:" in workflow and "closed" in workflow and "gh pr list" in workflow

@@ -44,6 +44,8 @@ def gate(f):
         reasons.append(codex_msg)
     if f["open_threads"]:
         reasons.append(f"{f['open_threads']} review thread(s) unresolved")
+    if f.get("threads_truncated"):
+        reasons.append("more than 100 review threads: check them by hand")
     for n in f["open_blockers"]:
         reasons.append(f"merge #{n} first: its issue blocks this one")
     ready = not reasons
@@ -68,7 +70,13 @@ def gh(*args, data=None):
 
 def threads_query(owner, name, pr):
     return (f'{{repository(owner:"{owner}",name:"{name}"){{pullRequest(number:{pr})'
-            "{reviewThreads(first:100){nodes{isResolved}}}}}")
+            "{reviewThreads(first:100){pageInfo{hasNextPage}nodes{isResolved}}}}}")
+
+
+def count_open_threads(response):
+    """(open threads, truncated). Fails closed: a second page means we didn't see them all."""
+    threads = response["data"]["repository"]["pullRequest"]["reviewThreads"]
+    return sum(not t["isResolved"] for t in threads["nodes"]), threads["pageInfo"]["hasNextPage"]
 
 
 def collect(repo, pr):
@@ -79,7 +87,7 @@ def collect(repo, pr):
     comments = gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments")
     owner, name = repo.split("/")
     threads = gh("api", "graphql", "-f", f"query={threads_query(owner, name, pr)}")
-    open_threads = sum(not t["isResolved"] for t in threads["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"])
+    open_threads, truncated = count_open_threads(threads)
     blockers = []
     for issue in re.findall(r"(?i)\bcloses #(\d+)", p["body"] or ""):
         for b in gh("api", f"repos/{repo}/issues/{issue}/dependencies/blocked_by") or []:
@@ -90,7 +98,7 @@ def collect(repo, pr):
         "pr": pr, "head": head, "body": p["body"] or "",
         "checks": [{"name": r["name"], "status": r["status"], "conclusion": r["conclusion"]} for r in runs],
         "codex": list(verdict(head, latest_state(comments))),
-        "open_threads": open_threads, "open_blockers": blockers,
+        "open_threads": open_threads, "threads_truncated": truncated, "open_blockers": blockers,
         "other_ready": [i["number"] for i in ready_prs if "pull_request" in i and i["number"] != pr],
     }
 
