@@ -99,3 +99,9 @@ def test_closing_a_blocking_issue_refreshes_open_prs():
     from pathlib import Path
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/merge-gate.yml").read_text()
     assert "issues:" in workflow and "closed" in workflow and "gh pr list" in workflow
+
+
+def test_gate_can_be_refreshed_without_a_pr_event():
+    from pathlib import Path
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/merge-gate.yml").read_text()
+    assert "workflow_dispatch:" in workflow and "schedule:" in workflow

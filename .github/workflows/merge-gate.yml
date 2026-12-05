@@ -13,6 +13,13 @@ on:
     types: [submitted]
   issues:
     types: [closed, reopened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number (empty = all open PRs)
+        required: false
+  schedule:
+    - cron: "17 */3 * * *"   # safety net for changes no event reports (review threads resolved by hand)
   workflow_run:
     workflows: [check]
     types: [completed]
@@ -28,10 +35,11 @@ jobs:
     if: >-
       github.event_name == 'pull_request' || github.event_name == 'pull_request_review' ||
       github.event_name == 'workflow_run' || (github.event_name == 'issues' && !github.event.issue.pull_request) ||
+      github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
       (github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
     runs-on: ubuntu-latest
     concurrency:
-      group: gate-${{ github.event_name == 'issues' && 'all' || github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_sha }}
+      group: gate-${{ (github.event_name == 'issues' || github.event_name == 'schedule') && 'all' || github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,12 +48,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number || github.event.inputs.pr }}
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ ! -f scripts/merge_gate.py ]; then echo "merge gate not on the default branch yet"; exit 0; fi
           prs="$PR"
-          # A blocking issue closed or reopened: refresh every open PR, since any may depend on it.
-          if [ "$EVENT" = "issues" ]; then prs=$(gh pr list --repo "$REPO" --state open --json number --jq '.[].number'); fi
+          # A blocking issue closed or reopened, or a periodic/manual refresh: refresh every open PR.
+          if [ "$EVENT" = "issues" ] || { [ -z "$PR" ] && { [ "$EVENT" = "schedule" ] || [ "$EVENT" = "workflow_dispatch" ]; }; }; then prs=$(gh pr list --repo "$REPO" --state open --json number --jq '.[].number'); fi
           if [ -z "$prs" ]; then prs=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.state=="open") | .number'); fi
           for n in $prs; do PYTHONPATH=. python3 -m scripts.merge_gate "$n"; done
