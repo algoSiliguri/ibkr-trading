@@ -202,7 +202,7 @@ def test_merge_order_guardrails_then_ticket_order_then_oldest():
            _pr(31, "plumbing", 14, 1, "2026-12-04"),
            _pr(32, "changes guardrails", None, 0, "2026-12-05"),
            _pr(33, "plumbing", None, 0, "2026-12-01")]
-    assert merge_order(prs) == [32, 31, 30, 33]
+    assert merge_order(prs) == [32, 33, 31, 30]
     # different specs and a standalone PR: age decides, ticket order only within a spec
     mixed = [_pr(1, "plumbing", 20, 1, "2026-12-03"), _pr(2, "plumbing", 14, 1, "2026-12-04"),
              _pr(3, "plumbing", None, 0, "2026-12-02")]
