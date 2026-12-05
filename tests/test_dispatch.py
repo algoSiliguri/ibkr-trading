@@ -1,9 +1,12 @@
 """The 5-minute dispatcher wakes Claude only for actionable work, from GitHub state alone."""
 
+import json
 import subprocess
 import sys
+import time
 
-from scripts.dispatch import PR, Issue, ci_state, decide, depths, fix_rounds, lock_alive, slug
+import scripts.dispatch as dispatch
+from scripts.dispatch import PR, Issue, ci_state, decide, depths, fix_markers, lock_alive, slug, started_at, sweep_locks
 
 GREEN = [{"name": "test", "status": "completed", "conclusion": "success"}]
 RED = [{"name": "test", "status": "completed", "conclusion": "failure"}]
@@ -12,7 +15,7 @@ RUNNING = [{"name": "test", "status": "in_progress", "conclusion": None}]
 
 def pr(**kw):
     base = dict(number=30, issue=20, branch="20-signals", labels=set(), ci="passed",
-                codex=("success", "clean"), requested=True, rounds=0, locked=False)
+                codex=("success", "clean"), requested=True, rounds=0, tried_head=False, locked=False)
     return PR(**{**base, **kw})
 
 
@@ -34,14 +37,14 @@ def test_ci_state_from_head_check_runs():
     assert ci_state(GREEN + RED) == "failed"
 
 
-def test_fix_rounds_count_distinct_failing_heads_before_this_one():
-    runs = [{"name": "check", "head_sha": "a", "conclusion": "failure"},
-            {"name": "check", "head_sha": "a", "conclusion": "failure"},  # push and pull_request runs
-            {"name": "check", "head_sha": "b", "conclusion": "success"},
-            {"name": "check", "head_sha": "head", "conclusion": "failure"}]
-    codex = [{"commit_sha": "b", "has_unresolved_findings": True},
-             {"commit_sha": "c", "has_unresolved_findings": False}]
-    assert fix_rounds(runs, codex, head="head") == 2  # a (CI) and b (Codex); the current head isn't fixed yet
+def test_fix_rounds_are_the_dispatchers_marker_comments():
+    me, bot = {"login": "algoSiliguri"}, {"login": "chatgpt-codex-connector[bot]"}
+    comments = [{"user": me, "body": "<!-- dispatch-fix aaa -->\nDispatcher: started ..."},
+                {"user": me, "body": "@codex review"},
+                {"user": bot, "body": "<!-- dispatch-fix fake -->"},  # only the owner account's markers count
+                {"user": me, "body": "<!-- dispatch-fix bbb -->\nDispatcher: started ..."}]
+    assert fix_markers(comments, head="ccc") == (2, False)
+    assert fix_markers(comments, head="bbb") == (2, True)
 
 
 # --- When not to wake Claude ---------------------------------------------------------------
@@ -52,6 +55,12 @@ def test_no_wake_while_ci_runs():
 
 def test_no_wake_while_codex_has_not_answered_the_latest_request():
     assert kinds(decide([pr(codex=("pending", "stale"), requested=True)], [], True, 0)) == [("idle", None)]
+
+
+def test_red_ci_still_waits_for_codex_so_one_run_fixes_both():
+    assert kinds(decide([pr(ci="failed", codex=("pending", "x"), requested=True)], [], True, 0)) == [("idle", None)]
+    assert kinds(decide([pr(ci="failed", codex=("pending", "x"), requested=False)], [], True, 0)) == [
+        ("request_review", 30)]
 
 
 def test_no_wake_for_merge_ready_or_needs_owner_prs():
@@ -75,6 +84,10 @@ def test_failed_ci_on_head_wakes_a_fix():
 
 def test_codex_findings_on_head_wake_a_fix():
     assert kinds(decide([pr(codex=("failure", "findings"))], [], True, 0)) == [("fix", 30)]
+
+
+def test_a_fix_run_that_left_the_head_unchanged_stops_with_needs_owner():
+    assert kinds(decide([pr(ci="failed", tried_head=True)], [], True, 0)) == [("needs_owner", 30)]
 
 
 def test_third_round_done_stops_with_needs_owner():
@@ -127,19 +140,84 @@ def test_branch_slug():
     assert slug(8, "Backfill two years with pacing and resume") == "8-backfill-two-years-with"
 
 
-# --- Locks hold a PID, not a timeout ---------------------------------------------------------
+# --- Locks hold a PID and its start time, not a timeout ------------------------------------------
 
-def test_dead_pid_lock_is_not_alive(tmp_path):
-    p = subprocess.Popen([sys.executable, "-c", "pass"])
-    p.wait()
-    assert not lock_alive(p.pid, "python")
+def sleeper():
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
 
 
-def test_live_pid_lock_is_alive_only_for_the_expected_program():
-    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+def test_lock_is_alive_only_for_the_same_process():
+    p = sleeper()
     try:
-        assert lock_alive(p.pid, "python")
-        assert not lock_alive(p.pid, "claude")  # a reused PID running something else doesn't hold the lock
+        assert lock_alive({"pid": p.pid, "lstart": started_at(p.pid)})
+        assert not lock_alive({"pid": p.pid, "lstart": "Thu Jan  1 00:00:00 1970"})  # PID reused by another process
+    finally:
+        p.kill()
+        p.wait()
+    assert not lock_alive({"pid": p.pid, "lstart": "anything"})
+
+
+def write_lock(folder, issue, pid, lstart, started):
+    (folder / ".locks").mkdir(exist_ok=True)
+    (folder / ".locks" / f"{issue}.json").write_text(
+        json.dumps({"pid": pid, "lstart": lstart, "issue": issue, "started": started, "task": ""}))
+
+
+def test_sweep_frees_a_dead_run_and_keeps_a_live_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    live = sleeper()
+    try:
+        write_lock(tmp_path, 8, dead.pid, "gone", time.time())
+        write_lock(tmp_path, 20, live.pid, started_at(live.pid), time.time())
+        notes = []
+        assert set(sweep_locks(notes)) == {20}
+        assert not (tmp_path / ".locks" / "8.json").exists() and (tmp_path / ".locks" / "20.json").exists()
+        assert notes == ["run for #8 ended"]
+    finally:
+        live.kill()
+        live.wait()
+
+
+def test_overdue_run_is_signalled_but_keeps_its_lock_until_it_exits(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        write_lock(tmp_path, 20, p.pid, started_at(p.pid), time.time() - dispatch.RUN_LIMIT_S - 1)
+        notes = []
+        assert set(sweep_locks(notes)) == {20}  # still occupied this tick
+        assert notes == ["run for #20 over 90 min: sent SIGTERM"]
+        assert p.wait(timeout=5) == -15
+        assert set(sweep_locks([])) == set()    # freed once it has exited
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+def test_dry_run_sweep_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        write_lock(tmp_path, 8, 999999, "gone", time.time())
+        write_lock(tmp_path, 20, p.pid, started_at(p.pid), time.time() - dispatch.RUN_LIMIT_S - 1)
+        sweep_locks([], dry_run=True)
+        assert (tmp_path / ".locks" / "8.json").exists()
+        assert p.poll() is None  # not signalled
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_live_locks_reach_the_scheduler_as_occupied_worktrees(tmp_path, monkeypatch):
+    """A worktree with a live run is skipped; a ticket whose run ended is picked again."""
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        write_lock(tmp_path, 20, p.pid, started_at(p.pid), time.time())
+        live = sweep_locks([])
+        issues = [issue(number=20, depth=5, locked=20 in live), issue(number=8, depth=1, locked=8 in live)]
+        assert kinds(decide([], issues, True, len(live))) == [("build", 8)]
     finally:
         p.kill()
         p.wait()
