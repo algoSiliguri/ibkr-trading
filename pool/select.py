@@ -49,10 +49,14 @@ def load_symbols(path: Path = HERE / "sp100.csv") -> list[str]:
 def rank(daily: dict[str, list[Daily]], sessions: list[date]) -> list[Ranked]:
     """Highest average dollar volume first. A stock with missing sessions is averaged over the
     sessions it has (so gaps do not push it down) and carries its missing list for the report."""
+    want = set(sessions)
     out = []
     for sym, bars in daily.items():
-        by_day = {b.session: b for b in bars if b.session in set(sessions)
-                  and b.close is not None and b.volume is not None}
+        inside = [b for b in bars if b.session in want and b.close is not None and b.volume is not None]
+        dup = sorted({b.session for b in inside if sum(c.session == b.session for c in inside) > 1})
+        if dup:
+            raise SystemExit(f"FAILED: {sym} has duplicate daily bars for {', '.join(map(str, dup))}; nothing written")
+        by_day = {b.session: b for b in inside}
         missing = tuple(d for d in sessions if d not in by_day)
         dv = [b.close * b.volume for b in by_day.values()]
         out.append(Ranked(sym, sum(dv) / len(dv) if dv else None, len(dv), missing))
@@ -75,7 +79,7 @@ def write_top(ranked: list[Ranked], sessions: list[date], universe: int, path: P
     return doc
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, source=None, out: Path = HERE / "top10.json") -> None:
     from barstore import ib_source
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=4002)
@@ -83,14 +87,20 @@ def main(argv: list[str] | None = None) -> None:
     a = p.parse_args(argv)
     sessions = expected_sessions()
     symbols = load_symbols()
-    src = ib_source.IBSource(a.port, a.client_id)
+    src = source or ib_source.IBSource(a.port, a.client_id)
     try:
         daily = {s: src.fetch_daily(s, START, END) for s in symbols}
         errors = list(src.errors)
     finally:
         src.close()
+    if errors:  # a failed request could hide a top-10 stock; keep the committed pool untouched
+        for e in errors:
+            print(f"IBKR error: {e}")
+        raise SystemExit(f"FAILED: {len(errors)} IBKR errors; top10.json not written")
     ranked = rank(daily, sessions)
-    doc = write_top(ranked, sessions, len(symbols))
+    if sum(r.avg_dollar_volume is not None for r in ranked) < TOP_N:
+        raise SystemExit("FAILED: fewer than 10 stocks have daily bars; top10.json not written")
+    doc = write_top(ranked, sessions, len(symbols), out)
     print(f"{len(symbols)} symbols, {len(sessions)} sessions {sessions[0]} to {sessions[-1]}, {len(errors)} IBKR errors")
     for e in errors:
         print(f"IBKR error: {e}")

@@ -1,10 +1,12 @@
 """Pool ranking: hand-worked example and missing-bar reporting."""
 
 import json
+import pytest
+import pool.select as sel
 from datetime import date
 from decimal import Decimal as D
 
-from pool.select import Daily, rank, write_top, load_symbols
+from pool.select import Daily, expected_sessions, rank, write_top, load_symbols
 
 S = [date(2026, 1, 5), date(2026, 1, 6)]
 
@@ -50,3 +52,36 @@ def test_committed_list_names_source_and_date():
     head = (__import__("pathlib").Path("pool/sp100.csv").read_text().splitlines()[:2])
     assert "http" in head[0] and "as of 2026-09-21" in head[0] and "Published" in head[1]
     assert "AAPL" in load_symbols() and len(load_symbols()) == 101
+
+
+class FakeSource:
+    def __init__(self, n=12, errors=()):
+        self.n, self.errors = n, list(errors)
+
+    def fetch_daily(self, symbol, start, end):
+        i = int(symbol[1:]) if symbol[1:].isdigit() else 0
+        return [Daily(s, D(1), D(i + 1)) for s in expected_sessions()]
+
+    def close(self):
+        pass
+
+
+def test_main_writes_exactly_the_ten_highest(tmp_path, monkeypatch):
+    syms = [f"S{i}" for i in range(12)]
+    monkeypatch.setattr(sel, "load_symbols", lambda: syms)
+    out = tmp_path / "top10.json"
+    sel.main([], source=FakeSource(), out=out)
+    assert [r["symbol"] for r in json.loads(out.read_text())["top10"]] == [f"S{i}" for i in range(11, 1, -1)]
+
+
+def test_failed_request_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(sel, "load_symbols", lambda: [f"S{i}" for i in range(12)])
+    out = tmp_path / "top10.json"
+    with pytest.raises(SystemExit, match="FAILED"):
+        sel.main([], source=FakeSource(errors=["timeout"]), out=out)
+    assert not out.exists()
+
+
+def test_duplicate_daily_bars_are_reported_not_collapsed():
+    with pytest.raises(SystemExit, match="duplicate.*2026-01-05"):
+        rank({"A": [d(S[0], "1", "1"), d(S[0], "2", "1")]}, S)

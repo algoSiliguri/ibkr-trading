@@ -4,12 +4,15 @@ Refuses non-paper ports and client id 0 before connecting, and non-paper
 accounts right after the handshake, before any data method is reachable.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from ib_async import IB, BarData, StartupFetch, Stock
 
 from barstore.bars import Bar
 from barstore.guards import require_nonzero_client_id, require_paper_accounts, require_paper_port
+
+ET = ZoneInfo("America/New_York")
 
 
 def to_bar(b: BarData) -> Bar:
@@ -66,7 +69,7 @@ class IBSource:
         from pool.select import Daily
         self.qualify(symbol)
         raw = self.ib.reqHistoricalData(
-            self._contracts[symbol], endDateTime="", durationStr="3 Y",
+            self._contracts[symbol], endDateTime=datetime.combine(end + timedelta(days=1), time(0), ET), durationStr="3 Y",
             barSizeSetting="1 day", whatToShow="TRADES", useRTH=True, formatDate=1, timeout=60)
         days = [(b.date if type(b.date) is date else b.date.date(), b) for b in raw]
         return [Daily(d, b.close, b.volume) for d, b in days if start <= d <= end]
