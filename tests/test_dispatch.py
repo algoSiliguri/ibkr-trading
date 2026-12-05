@@ -322,3 +322,59 @@ def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
     installed = tmp_path / "Library/Application Support/ibkr-dispatcher"
     assert {f.name for f in installed.iterdir()} >= {"dispatch.py", "review_currency.py", "dispatch_prompt.md"}
     assert "bootstrap" in (tmp_path / "launchctl.calls").read_text()
+
+
+# --- Worktrees resume existing work and never reset it ---------------------------------------
+
+def repo_with_origin(tmp_path, monkeypatch):
+    """origin has main and a pushed 8-backfill-pacing branch; CHECKOUT is a clone of it."""
+    run = lambda *a, cwd=tmp_path: subprocess.run(a, cwd=cwd, check=True, capture_output=True, text=True).stdout
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    run("git", "init", "-q", "-b", "main", "seed")
+    seed = tmp_path / "seed"
+    run("git", "commit", "-q", "--allow-empty", "-m", "base", cwd=seed)
+    run("git", "checkout", "-q", "-b", "8-backfill-pacing", cwd=seed)
+    run("git", "commit", "-q", "--allow-empty", "-m", "pushed work", cwd=seed)
+    pushed = run("git", "rev-parse", "HEAD", cwd=seed).strip()
+    run("git", "checkout", "-q", "main", cwd=seed)
+    run("git", "clone", "-q", "--bare", str(seed), "origin.git")
+    run("git", "clone", "-q", str(tmp_path / "origin.git"), "checkout")
+    monkeypatch.setattr(dispatch, "CHECKOUT", tmp_path / "checkout")
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path / "wt")
+    return run, pushed
+
+
+def test_build_resumes_a_pushed_branch_for_the_issue(tmp_path, monkeypatch):
+    run, pushed = repo_with_origin(tmp_path, monkeypatch)
+    path = dispatch.worktree_for(8, None, "Backfill two years with pacing and resume")
+    assert path.name == "8-backfill-pacing"
+    assert run("git", "rev-parse", "HEAD", cwd=path).strip() == pushed
+
+
+def test_build_without_earlier_work_starts_from_main(tmp_path, monkeypatch):
+    run, _ = repo_with_origin(tmp_path, monkeypatch)
+    path = dispatch.worktree_for(20, None, "Signals: opening range, breakout")
+    assert path.name == "20-signals-opening-range-breakout"
+    assert run("git", "rev-parse", "HEAD", cwd=path) == run("git", "rev-parse", "origin/main", cwd=tmp_path / "checkout")
+
+
+def test_existing_local_branch_is_reused_not_reset(tmp_path, monkeypatch):
+    run, pushed = repo_with_origin(tmp_path, monkeypatch)
+    co = tmp_path / "checkout"
+    run("git", "branch", "8-backfill-pacing", "origin/8-backfill-pacing", cwd=co)
+    run("git", "worktree", "add", "-q", str(tmp_path / "tmpwt"), "8-backfill-pacing", cwd=co)
+    run("git", "commit", "-q", "--allow-empty", "-m", "unpublished", cwd=tmp_path / "tmpwt")
+    local = run("git", "rev-parse", "HEAD", cwd=tmp_path / "tmpwt").strip()
+    run("git", "worktree", "remove", str(tmp_path / "tmpwt"), cwd=co)
+    path = dispatch.worktree_for(30, "8-backfill-pacing", "")
+    assert run("git", "rev-parse", "HEAD", cwd=path).strip() == local != pushed
+
+
+def test_build_resumes_a_local_only_branch_without_a_worktree(tmp_path, monkeypatch):
+    run, _ = repo_with_origin(tmp_path, monkeypatch)
+    co = tmp_path / "checkout"
+    run("git", "branch", "20-signals-wip", "origin/main", cwd=co)
+    path = dispatch.worktree_for(20, None, "Signals: opening range, breakout")
+    assert path.name == "20-signals-wip"

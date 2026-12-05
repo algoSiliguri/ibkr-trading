@@ -38,8 +38,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_currency import CODEX, STATE, verdict  # noqa: E402  same judge as the merge gate
 
 REPO = os.environ.get("IBKR_REPO", "algoSiliguri/ibkr-trading")
-CHECKOUT = Path(os.environ.get("IBKR_CHECKOUT", Path.home() / "Documents" / "IBKR Trading"))
-WORKTREES = Path(os.environ.get("IBKR_WORKTREES", Path.home() / "Documents" / "ibkr-worktrees"))
+# The dispatcher's own clone, outside ~/Documents: macOS doesn't let launchd jobs read ~/Documents.
+CHECKOUT = Path(os.environ.get("IBKR_CHECKOUT", Path.home() / "Developer" / "ibkr-trading"))
+WORKTREES = Path(os.environ.get("IBKR_WORKTREES", Path.home() / "Developer" / "ibkr-worktrees"))
 LOGS = Path(os.environ.get("IBKR_DISPATCH_LOGS", Path.home() / "Library" / "Logs" / "ibkr-dispatcher"))
 PROMPT = Path(__file__).resolve().parent / "dispatch_prompt.md"
 OWNER = "algoSiliguri"
@@ -329,17 +330,19 @@ def worktrees_by_branch() -> Dict[str, Path]:
 
 
 def worktree_for(issue: int, branch: Optional[str], title: str) -> Path:
-    """The worktree checked out on the PR branch (fix) or on any <issue>-... branch (build); created if missing.
-    An existing local branch is reused as it is, never reset."""
+    """The worktree checked out on the PR branch (fix) or on the issue's earlier <issue>-... branch (build), local or
+    pushed; else a new branch from origin/main. An existing local branch is reused as it is, never reset."""
     have = worktrees_by_branch()
     if branch and branch in have:
         return have[branch]
+    git("fetch", "-q", "origin")
     if not branch:
         mine = [b for b in have if b.startswith(f"{issue}-")]
         if mine:
             return have[mine[0]]
-        branch = slug(issue, title)
-    git("fetch", "-q", "origin")
+        refs = git("for-each-ref", "--format=%(refname)", f"refs/remotes/origin/{issue}-*", f"refs/heads/{issue}-*")
+        earlier = [re.sub(r"^refs/(heads|remotes/origin)/", "", r) for r in refs.split()]
+        branch = sorted(set(earlier))[0] if earlier else slug(issue, title)
     path = WORKTREES / branch
     if git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False).strip():
         git("worktree", "add", "-q", str(path), branch)
