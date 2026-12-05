@@ -22,9 +22,10 @@ class IBSource:
         require_nonzero_client_id(client_id)
         self.port = port
         self.errors: list[str] = []
+        self.warnings: list[str] = []
+        self._contracts: dict[str, Stock] = {}
         self.ib = IB()
-        # reqId -1 is connection/farm status, not an error on a request.
-        self.ib.errorEvent += lambda req_id, code, msg, *_: req_id > 0 and self.errors.append(f"{code}: {msg}")
+        self.ib.errorEvent += self._on_error
         self.ib.connect("127.0.0.1", port, clientId=client_id, readonly=True, timeout=10, fetchFields=StartupFetch(0))
         try:
             require_paper_accounts(self.ib.managedAccounts())
@@ -32,13 +33,22 @@ class IBSource:
             self.ib.disconnect()
             raise
 
+    def _on_error(self, req_id: int, code: int, msg: str, *_) -> None:
+        if req_id <= 0:
+            return  # connection and data-farm status, not about a request
+        # 2100-2199 are IBKR warnings (e.g. 2188 seen on every free-data request); the request still ran.
+        (self.warnings if 2100 <= code <= 2199 else self.errors).append(f"{code}: {msg}")
+
     def accounts(self) -> list[str]:
         return self.ib.managedAccounts()
 
     def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]:
-        [contract] = self.ib.qualifyContracts(Stock(symbol, "SMART", "USD"))
-        if contract is None:
-            raise SystemExit(f"contract {symbol} did not qualify")
+        if symbol not in self._contracts:  # once, so callers pace the historical request itself
+            [contract] = self.ib.qualifyContracts(Stock(symbol, "SMART", "USD"))
+            if contract is None:
+                raise SystemExit(f"contract {symbol} did not qualify")
+            self._contracts[symbol] = contract
+        contract = self._contracts[symbol]
         raw = self.ib.reqHistoricalData(
             contract, endDateTime=end or "", durationStr=duration, barSizeSetting=bar_size,
             whatToShow="TRADES", useRTH=True, formatDate=2, timeout=60)

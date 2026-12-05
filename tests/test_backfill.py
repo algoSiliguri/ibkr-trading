@@ -53,7 +53,7 @@ def test_requests_start_at_least_10_seconds_apart(tmp_path, request_takes):
 def test_rerun_fetches_only_sessions_not_yet_stored(tmp_path):
     store = tmp_path / "s.parquet"
     all_bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
-    save_bars(store, all_bars[:156])  # 30 Nov and 1 Dec already stored
+    save_bars(store, all_bars[:156], "AAPL")  # 30 Nov and 1 Dec already stored
     clock = FakeClock()
     src = Recorder(clock)
     result = backfill(src, "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)
@@ -104,7 +104,48 @@ def test_backfill_summary_counts_sessions_problems_and_errors(tmp_path, capsys):
     result = BackfillResult(fetched=[date(2026, 12, 2)], empty=[date(2026, 12, 2)], errors=["162: no data"], requests=1)
     print_backfill_report("AAPL", bars, START, END, datetime(2026, 12, 5, 12, tzinfo=timezone.utc), result)
     out = capsys.readouterr().out
-    assert "5 sessions, 1 with problems, 1 requests, 1 IBKR errors" in out
+    assert "5 sessions, 1 with problems, 1 requests, 1 IBKR errors, 0 IBKR warnings" in out
     assert "| 2026-12-02 | 78 | 0 | count mismatch; missing 09:30" in out
     assert "2026-12-03" not in out  # clean sessions are counted, not listed
     assert "162: no data" in out
+
+
+def test_store_for_another_symbol_or_unlabelled_is_refused_before_any_request(tmp_path):
+    bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
+    for symbol in ("MSFT", None):
+        store = tmp_path / f"{symbol}.parquet"
+        save_bars(store, bars[:78], symbol)
+        before = store.read_bytes()
+        clock = FakeClock()
+        src = Recorder(clock)
+        with pytest.raises(SystemExit, match="REFUSED"):
+            backfill(src, "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)
+        assert src.calls == [] and store.read_bytes() == before
+
+
+def test_failed_write_leaves_previous_store_readable(tmp_path, monkeypatch):
+    import pyarrow.parquet as pq
+    store = tmp_path / "s.parquet"
+    bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
+    save_bars(store, bars[:78], "AAPL")
+
+    def boom(table, where, *a, **k):
+        Path(where).write_bytes(b"partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pq, "write_table", boom)
+    with pytest.raises(OSError):
+        save_bars(store, bars, "AAPL")
+    monkeypatch.undo()
+    assert load_bars(store) == bars[:78]
+
+
+def test_ibkr_warnings_are_counted_apart_from_errors(tmp_path, capsys):
+    from datetime import datetime, timezone
+    from barstore.backfill import BackfillResult
+    from barstore.fetch import print_backfill_report
+    bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
+    result = BackfillResult(fetched=[START], warnings=["2188: delayed"], requests=1)
+    print_backfill_report("AAPL", bars, START, END, datetime(2026, 12, 5, 12, tzinfo=timezone.utc), result)
+    out = capsys.readouterr().out
+    assert "0 IBKR errors, 1 IBKR warnings" in out and "IBKR warning: 2188: delayed" in out

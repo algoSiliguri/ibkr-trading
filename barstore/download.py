@@ -4,6 +4,7 @@ Stored bars are exactly what the source returned; nothing is filled or dropped.
 """
 
 import json
+import os
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -31,6 +32,7 @@ DECIMALS = FIELDS[1:7]
 class BarSource(Protocol):
     port: int
     errors: list[str]  # IBKR errors tied to a request, appended as they arrive
+    warnings: list[str]  # IBKR warnings (2100-2199) tied to a request
 
     def accounts(self) -> list[str]: ...
 
@@ -44,6 +46,7 @@ class FixtureSource:
         self.path, self.port = Path(path), port
         self._accounts = ["DU0000000"] if accounts is None else accounts
         self.errors: list[str] = []
+        self.warnings: list[str] = []
 
     def accounts(self) -> list[str]:
         return self._accounts
@@ -67,14 +70,26 @@ def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D")
     bars = source.fetch_bars(symbol, duration, "5 mins")
     if not bars:
         raise SystemExit(f"FAILED: no bars returned for {symbol}; existing store left untouched")
-    save_bars(store, bars)
+    save_bars(store, bars, symbol)
     return bars
 
 
-def save_bars(store: Path, bars: list[Bar]) -> None:
+def save_bars(store: Path, bars: list[Bar], symbol: str | None = None) -> None:
+    """Write via a temporary file and an atomic rename, so a failed write never damages the store."""
     store.parent.mkdir(parents=True, exist_ok=True)
     cols = {f: [getattr(b, f) for b in bars] for f in FIELDS}
-    pq.write_table(pa.table(cols, schema=SCHEMA), store)
+    schema = SCHEMA.with_metadata({"symbol": symbol}) if symbol else SCHEMA
+    tmp = store.with_name(store.name + ".tmp")
+    try:
+        pq.write_table(pa.table(cols, schema=schema), tmp)
+        os.replace(tmp, store)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def store_symbol(store: Path) -> str | None:
+    meta = pq.read_schema(store).metadata or {}
+    return meta.get(b"symbol", b"").decode() or None
 
 
 def load_bars(store: Path) -> list[Bar]:

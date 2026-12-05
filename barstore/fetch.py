@@ -33,7 +33,7 @@ def print_backfill_report(symbol: str, bars, start: date, end: date, now: dateti
     bad = [r for r in rows if r.problems]
     print(f"# {symbol} 5-minute RTH TRADES backfill {start} to {end}, {len(bars)} bars stored\n")
     print(f"{len(rows)} sessions, {len(bad)} with problems, {result.requests} requests, "
-          f"{len(result.errors)} IBKR errors; {len(result.fetched)} sessions requested this run, "
+          f"{len(result.errors)} IBKR errors, {len(result.warnings)} IBKR warnings; {len(result.fetched)} sessions requested this run, "
           f"{len(result.empty)} came back empty, {result.not_stored} returned bars outside the requested sessions "
           "(not stored)\n")
     if bad:
@@ -42,6 +42,8 @@ def print_backfill_report(symbol: str, bars, start: date, end: date, now: dateti
             print(f"| {r.session} | {r.expected} | {r.actual} | {describe_problems(r)} |")
     for e in result.errors:
         print(f"IBKR error: {e}")
+    for w in sorted(set(result.warnings)):
+        print(f"IBKR warning: {w} (x{result.warnings.count(w)})")
 
 
 def describe_problems(r) -> str:
@@ -55,6 +57,13 @@ def describe_problems(r) -> str:
     return "; ".join(parts)
 
 
+def positive_int(v: str) -> int:
+    n = int(v)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return n
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--symbol", default="AAPL")
@@ -62,7 +71,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--client-id", type=int, default=18)
     p.add_argument("--store", type=Path, default=None, help="default data/<symbol>_5min.parquet")
     p.add_argument("--record", type=Path, default=None, help="also save the raw response as a test fixture")
-    p.add_argument("--years", type=int, default=None, help="backfill this many years, skipping stored sessions")
+    p.add_argument("--years", type=positive_int, default=None, help="backfill this many years, skipping stored sessions")
     a = p.parse_args(argv)
     store = a.store or Path("data") / f"{a.symbol}_5min.parquet"
     if a.record and a.record.resolve() == store.resolve():
@@ -72,6 +81,9 @@ def main(argv: list[str] | None = None) -> None:
         if a.record:
             raise SystemExit("REFUSED: --record is for a single request, not a backfill")
         return run_backfill(a, store)
+    if store.exists():
+        raise SystemExit(f"REFUSED: {store} already holds bars; a 5-day fetch would replace them. "
+                         "Use --years to add sessions, or another --store")
 
     src = ib_source.IBSource(a.port, a.client_id)
     now = datetime.now(ET)  # after connecting, before the request: bars not ended by now are forming
