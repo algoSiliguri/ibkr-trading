@@ -12,6 +12,7 @@ from pathlib import Path
 
 from barstore.download import default_store, load_store
 from barstore.report import BAR, ET
+from research.html_report import render_html
 from research.signals import SignalScan, find_signals
 from research.report import SENSITIVITY_SLIPPAGE, build_report, render_markdown, simulate_both
 from research.trades import TradeRun, load_costs
@@ -65,7 +66,7 @@ def print_trades(run: TradeRun) -> None:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--symbol", default="AAPL")
-    p.add_argument("--out-dir", type=Path, default=Path("reports"), help="writes <symbol>_report.json and .md here")
+    p.add_argument("--out-dir", type=Path, default=Path("reports"), help="writes <symbol>_report.json, .md and .html here")
     p.add_argument("--variant", type=int, default=1, help="a variant declared in research/variants.toml")
     p.add_argument("--held-out", action="store_true",
                    help="run the held-out period instead of the development period; once per variant")
@@ -108,6 +109,7 @@ def main(argv: list[str] | None = None) -> None:
     tag = a.symbol + (f"_v{variant.id}" if variant.id != 1 else "") + ("_heldout" if a.held_out else "")
     (a.out_dir / f"{tag}_report.json").write_text(json.dumps(report, indent=2) + "\n")
     (a.out_dir / f"{tag}_report.md").write_text(md + "\n")
+    (a.out_dir / f"{tag}_report.html").write_text(render_html(report))
 
 
 if __name__ == "__main__":
