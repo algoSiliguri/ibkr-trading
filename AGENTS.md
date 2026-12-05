@@ -62,8 +62,8 @@ Any tool runs the same loop. GitHub is the only hand-off; nothing is relayed thr
 
 1. **Pick.** If you already have an open PR, finish it first: fix red CI, answer every unresolved review thread, push. Otherwise take the oldest open issue labelled `ready-for-agent` with no open blockers, no `needs-owner` label and no open PR. One ticket at a time. If none, stop.
 2. **Build.** Branch `<issue>-<slug>` from `main`. Work test-first (`tdd` skill) against the ticket's acceptance criteria. Run `uv run pytest`. A ticket that needs live IBKR data and finds IB Gateway down on 4002: comment on the issue, add `needs-owner` ("Gateway login needed"), stop.
-3. **Hand off.** Open the PR with `Closes #<issue>` using the PR template. The independent review (Codex) and CI start on their own. If Codex has not reviewed the current head commit 15 minutes after a push, comment `@codex review`.
-4. **Merge-ready** when the `check` and `review-currency` checks are green on the head commit and no review thread is open. Then request review from `algoSiliguri` and comment on the issue. The owner merges.
+3. **Hand off.** Open the PR with `Closes #<issue>` using the PR template. The independent review (Codex) and CI start on their own. Codex reviews on its own and the `codex-review` status on the head commit reports its verdict. If that status is still "stale" or missing 15 minutes after a push, comment `@codex review` once.
+4. **Merge-ready** when `check` and the `codex-review` status are green on the head commit and no review thread is open. Then request review from `algoSiliguri` and comment on the issue. The owner merges.
 
 Changes to checks, workflows, review rules, skills or the Safety section go in their own PR labelled `verification-change`, never mixed with product code.
 
