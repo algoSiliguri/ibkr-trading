@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from barstore.download import download, dump_response
+from barstore.download import default_store, download, dump_response
 from barstore import ib_source
 from barstore.report import recent_sessions, session_report
 
@@ -41,10 +41,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--symbol", default="AAPL")
     p.add_argument("--port", type=int, default=4002, help="4002 = IB Gateway paper")
     p.add_argument("--client-id", type=int, default=18)
-    p.add_argument("--store", type=Path, default=None, help="default data/<symbol>_5min.parquet")
+    p.add_argument("--store", type=Path, default=None, help="default $IBKR_DATA_DIR or ~/Documents/ibkr-data/<symbol>_5min.parquet")
     p.add_argument("--record", type=Path, default=None, help="also save the raw response as a test fixture")
     a = p.parse_args(argv)
-    store = a.store or Path("data") / f"{a.symbol}_5min.parquet"
+    store = a.store or default_store(a.symbol)
     if a.record and a.record.resolve() == store.resolve():
         raise SystemExit("REFUSED: --record would overwrite the Parquet store")
 
