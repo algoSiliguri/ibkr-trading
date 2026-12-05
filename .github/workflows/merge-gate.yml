@@ -1,8 +1,13 @@
 name: merge-gate
-# A PR is merge-ready when CI passed and Codex reviewed its head commit with nothing unresolved.
-# Runs on a push to the PR, when CI finishes, or when Codex comments. The gate's code comes from the default branch,
-# so a PR can't change the thing that judges it.
+# A PR is merge-ready when CI passed, Codex reviewed its head commit with nothing unresolved, and it doesn't conflict
+# with main. Runs on a push to the PR, when CI finishes, when Codex comments, for every open PR when main moves, and
+# every 30 minutes for every open PR (GitHub can take a while to work out whether a PR conflicts).
+# The gate's code comes from the default branch, so a PR can't change the thing that judges it.
 on:
+  push:           # main moved: any open PR may now conflict
+    branches: [main]
+  schedule:
+    - cron: "*/30 * * * *"
   pull_request:   # a new head commit clears a stale merge-ready label at once
     types: [synchronize]
   workflow_run:
@@ -17,14 +22,41 @@ permissions:
   statuses: write
   checks: read
 jobs:
-  gate:
-    name: gate
+  targets:
+    name: gate-targets
     if: >-
-      github.event_name == 'pull_request' || github.event_name == 'workflow_run' ||
+      github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'pull_request' ||
+      github.event_name == 'workflow_run' ||
       (github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
     runs-on: ubuntu-latest
-    concurrency:   # one gate run at a time per PR, so a late run can't overwrite a newer verdict
-      group: gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+    outputs:
+      prs: ${{ steps.list.outputs.prs }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          case "$EVENT" in
+            push|schedule) prs=$(gh pr list -R "$REPO" --state open --limit 1000 --json number --jq '[.[].number]') ;;
+            workflow_run) prs=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[] | select(.state=="open") | .number]') ;;
+            *) prs="[$PR]" ;;
+          esac
+          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+  gate:
+    name: gate   # fixed name: the gate leaves its own check runs out of "CI passed"
+    needs: targets
+    if: needs.targets.outputs.prs != '[]' && needs.targets.outputs.prs != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false   # one PR's failure doesn't stop the others being judged
+      matrix:
+        pr: ${{ fromJSON(needs.targets.outputs.prs) }}
+    concurrency:   # one gate run at a time per PR, whatever triggered it, so a late run can't overwrite a newer verdict
+      group: gate-${{ matrix.pr }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,10 +64,6 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ ! -f scripts/merge_gate.py ]; then echo "merge gate not on the default branch yet"; exit 0; fi
-          prs="$PR"
-          if [ -z "$prs" ]; then prs=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.state=="open") | .number'); fi
-          for n in $prs; do PYTHONPATH=. python3 -m scripts.merge_gate "$n"; done
+          PYTHONPATH=. python3 -m scripts.merge_gate "${{ matrix.pr }}"

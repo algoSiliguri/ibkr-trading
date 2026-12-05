@@ -4,8 +4,8 @@
     python3 scripts/dispatch.py --dry-run  # decide and log, change nothing (no comments, locks or signals)
 
 Rules (AGENTS.md "Agent loop"):
-- An agent PR (branch <issue>-..., issue labelled ready-for-agent) with failed CI or Codex findings on its head gets
-  a fix run. Each fix run is recorded as a marker comment on the PR; after 3, or when a fix run left the head
+- An agent PR (branch <issue>-..., issue labelled ready-for-agent) with failed CI or Codex findings on its head, or
+  a conflict with main (even if labelled merge-ready), gets a fix run. Each fix run is recorded as a marker comment on the PR; after 3, or when a fix run left the head
   unchanged, the PR is labelled needs-owner instead.
 - Nothing wakes for a PR whose CI is running, whose latest `@codex review` Codex hasn't answered, or that is
   labelled merge-ready or needs-owner. A head with no review request gets `@codex review` from this script.
@@ -52,7 +52,7 @@ TOKEN_SERVICE = "ibkr-dispatcher-claude"  # Keychain item holding the `claude se
 HALT = LOGS / "HALTED"
 AUTH_ERROR = re.compile(r"Failed to authenticate|Not logged in|OAuth .*(expired|revoked)|Invalid (API key|bearer token)"
                         r"|authentication_error|token.{0,20}expired", re.I)
-OWN_JOBS = {"gate"}
+OWN_JOBS = {"gate", "gate-targets"}
 
 
 @dataclass
@@ -67,6 +67,7 @@ class PR:
     rounds: int                # fix runs started on this PR (marker comments)
     tried_head: bool           # a fix run already started on this exact head
     locked: bool               # a live Claude run holds its worktree
+    conflicted: bool = False   # GitHub says it conflicts with main
 
 
 @dataclass
@@ -125,13 +126,17 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int)
     """-> list of (kind, number, reason). Kinds: request_review, needs_owner, fix, build, idle."""
     actions, fixes = [], []
     for p in prs:
-        if p.locked or {"merge-ready", "needs-owner"} & p.labels or p.ci in ("none", "running"):
+        if p.locked or "needs-owner" in p.labels:
             continue
-        if p.codex[0] == "pending":  # wait for Codex so its findings and red CI are fixed in one run
+        if p.conflicted:  # nothing else can move until it merges main; a merge-ready label may be stale
+            reason = "conflicts with main"
+        elif "merge-ready" in p.labels or p.ci in ("none", "running"):
+            continue
+        elif p.codex[0] == "pending":  # wait for Codex so its findings and red CI are fixed in one run
             if not p.requested:
                 actions.append(("request_review", p.number, p.codex[1]))
             continue
-        if p.ci == "failed":
+        elif p.ci == "failed":
             reason = "CI failed on the head commit"
         elif p.codex[0] == "failure":
             reason = "Codex left findings on the head commit"
@@ -279,7 +284,7 @@ def read_github(live: Dict[int, dict]):
     ready = {i["number"]: i for i in pages(f"repos/{REPO}/issues?state=open&labels=ready-for-agent&per_page=100")
              if "pull_request" not in i}
     prs = []
-    for p in gh_json("pr", "list", "-R", REPO, "--state", "open", "--json", "number,headRefName,headRefOid,labels"):
+    for p in gh_json("pr", "list", "-R", REPO, "--state", "open", "--json", "number,headRefName,headRefOid,labels,mergeable"):
         m = re.match(r"(\d+)-", p["headRefName"])
         if not m or int(m.group(1)) not in ready:
             continue  # not an agent PR
@@ -291,7 +296,8 @@ def read_github(live: Dict[int, dict]):
         requested = review_requested(comments, pages(f"repos/{REPO}/pulls/{n}/reviews?per_page=100"), committed)
         rounds, tried = fix_markers(comments, head)
         prs.append(PR(n, issue, p["headRefName"], {l["name"] for l in p["labels"]}, ci_state(checks),
-                      verdict(head, latest_codex_state(comments)), requested, rounds, tried, issue in live))
+                      verdict(head, latest_codex_state(comments)), requested, rounds, tried, issue in live,
+                      p["mergeable"] == "CONFLICTING"))
     with_pr = {p.issue for p in prs}
     issues = [Issue(n, {l["name"] for l in i["labels"]}, i["issue_dependencies_summary"]["blocked_by"],
                     n in with_pr, n in live, title=i["title"]) for n, i in ready.items()]
@@ -343,10 +349,10 @@ def worktrees_by_branch() -> Dict[str, Path]:
 def worktree_for(issue: int, branch: Optional[str], title: str) -> Path:
     """The worktree checked out on the PR branch (fix) or on the issue's earlier <issue>-... branch (build), local or
     pushed; else a new branch from origin/main. An existing local branch is reused as it is, never reset."""
+    git("fetch", "-q", "origin")  # always, so a fix merges the main GitHub compared against
     have = worktrees_by_branch()
     if branch and branch in have:
         return have[branch]
-    git("fetch", "-q", "origin")
     if not branch:
         mine = [b for b in have if b.startswith(f"{issue}-")]
         if mine:
@@ -440,7 +446,8 @@ def tick(dry_run: bool) -> str:
         actions, held = hold_claude_runs(actions, blocked)
         notes += held
     state = (f"runs={len(live)}/{MAX_RUNS} gateway={'up' if gw else 'down'} prs="
-             + (",".join(f"#{p.number}:ci-{p.ci}/codex-{p.codex[0]}/r{p.rounds}{'/locked' if p.locked else ''}"
+             + (",".join(f"#{p.number}:ci-{p.ci}/codex-{p.codex[0]}/r{p.rounds}{'/conflict' if p.conflicted else ''}"
+                         f"{'/locked' if p.locked else ''}"
                          for p in prs) or "-"))
     done = [f"would {a[0]} {a[1] or ''} {a[2]}".strip() if dry_run else act(a, prs, issues, token) for a in actions]
     return f"{state} | {'; '.join(notes + done)}"
