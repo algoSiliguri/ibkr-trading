@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from barstore.bars import Bar
 from research.signals import find_signals
+from tests.test_trades import LATEST
 
 ET = ZoneInfo("America/New_York")
 DAY = date(2025, 11, 24)  # a full NYSE session
@@ -168,7 +169,7 @@ def test_command_prints_signals_skipped_days_and_gaps_from_the_store(tmp_path, c
     day2 = date(2025, 11, 25)
     save_bars(store, session({"09:45": ("100.5", "101.6", "100.4", "101.5"),
                               "09:50": ("101.5", "101.7", "101.1", "101.4")})
-              + session({}, day=day2, omit=("09:40",)), fetched_at=at(day2, "17:00"))
+              + session({}, day=day2, omit=("09:40",)) + LATEST, fetched_at=at(day2, "17:00"))
     main(["--store", str(store), "--out-dir", str(tmp_path / "out")])
     out = capsys.readouterr().out
     assert "| 2025-11-24 | long | 101 | 99 | 09:45 | 09:50 |" in out
@@ -214,7 +215,7 @@ def test_command_lists_gaps_and_ignored_bars(tmp_path, capsys):
 
     store = tmp_path / "AAPL_5min.parquet"
     bars = session({"09:45": ("100.5", "101.6", "100.4", "101.5")}, omit=("09:50",))
-    save_bars(store, bars + [b for b in bars if b.date == at(DAY, "11:00")], fetched_at=at(DAY, "17:00"))  # 11:00 twice
+    save_bars(store, bars + [b for b in bars if b.date == at(DAY, "11:00")] + LATEST, fetched_at=at(DAY, "17:00"))  # 11:00 twice
     main(["--store", str(store), "--out-dir", str(tmp_path / "out")])
     out = capsys.readouterr().out
     assert "| 2025-11-24 | long | 09:45 | 09:50 | missing bar |" in out
@@ -227,7 +228,7 @@ def test_command_judges_forming_bars_by_the_stored_fetch_time_not_file_mtime(tmp
 
     store = tmp_path / "AAPL_5min.parquet"
     bars = session({"09:45": ("100.5", "101.6", "100.4", "101.5"), "09:50": ("101.5", "101.7", "101.1", "101.4")})
-    save_bars(store, bars[:5], fetched_at=at(DAY, "09:54"))  # request at 09:54; file written now (mtime years later)
+    save_bars(store, bars[:5] + LATEST, fetched_at=at(DAY, "09:54"))  # request at 09:54; file written now (mtime years later)
     main(["--store", str(store), "--out-dir", str(tmp_path / "out")])
     out = capsys.readouterr().out
     assert "0 signals" in out
@@ -255,9 +256,9 @@ def test_command_reads_bars_and_fetch_time_from_one_snapshot(tmp_path, capsys, m
 
     store = tmp_path / "AAPL_5min.parquet"
     day2 = date(2025, 11, 25)
-    save_bars(store, session({}), fetched_at=at(DAY, "17:00"))  # yesterday's store
+    save_bars(store, session({}) + LATEST, fetched_at=at(DAY, "17:00"))  # yesterday's store
     newer = tmp_path / "newer.parquet"
-    save_bars(newer, session({}) + session({"09:45": ("100.5", "101.6", "100.4", "101.5"),
+    save_bars(newer, LATEST + session({}) + session({"09:45": ("100.5", "101.6", "100.4", "101.5"),
                                             "09:50": ("101.5", "101.7", "101.1", "101.4")}, day=day2),
               fetched_at=at(day2, "17:00"))
     opens = []

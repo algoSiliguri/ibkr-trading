@@ -77,7 +77,7 @@ def _why_unusable(slot: list[Bar], start: datetime, as_of: datetime | None) -> s
     return None
 
 
-def find_signals(bars: list[Bar], as_of: datetime | None = None) -> SignalScan:
+def find_signals(bars: list[Bar], as_of: datetime | None = None, tolerance: Decimal = TOLERANCE) -> SignalScan:
     """Every signal, skipped day and gap for the NYSE sessions spanned by `bars`.
 
     `as_of` (aware): when the bars were stored; a bar that had not ended by then is unusable.
@@ -96,7 +96,7 @@ def find_signals(bars: list[Bar], as_of: datetime | None = None) -> SignalScan:
         slotted.update(t for t, _ in slots)
         slots = [(t, slot, _why_unusable(slot, t, as_of)) for t, slot in slots]
         ignored += [(t, why) for t, slot, why in slots if slot and why and t.time() <= LAST_RETEST]
-        s, sk, g = _scan_session(day, slots)
+        s, sk, g = _scan_session(day, slots, tolerance)
         signals += s
         skipped += sk
         gaps += g
@@ -104,7 +104,7 @@ def find_signals(bars: list[Bar], as_of: datetime | None = None) -> SignalScan:
     return SignalScan(tuple(signals), tuple(skipped), tuple(gaps), len(schedule), tuple(sorted(ignored)))
 
 
-def _scan_session(day: date, slots: list[tuple[datetime, list[Bar]]]):
+def _scan_session(day: date, slots: list[tuple[datetime, list[Bar]]], tolerance: Decimal = TOLERANCE):
     by_time = {t.time(): (slot, why) for t, slot, why in slots}
     or_bars = []
     for hhmm in OPENING_RANGE:
@@ -118,13 +118,13 @@ def _scan_session(day: date, slots: list[tuple[datetime, list[Bar]]]):
     window = [(t, slot, why) for t, slot, why in slots if FIRST_BREAKOUT <= t.time() <= LAST_RETEST]
     signals, gaps = [], []
     for direction in ("long", "short"):
-        out = _scan_direction(day, direction, rng, window)
+        out = _scan_direction(day, direction, rng, window, tolerance)
         (signals if isinstance(out, Signal) else gaps).extend([out] if out else [])
     return signals, [], gaps
 
 
-def _scan_direction(day, direction, rng: OpeningRange, window) -> Signal | Gap | None:
-    tol = TOLERANCE * rng.width
+def _scan_direction(day, direction, rng: OpeningRange, window, tolerance: Decimal = TOLERANCE) -> Signal | Gap | None:
+    tol = tolerance * rng.width
     long = direction == "long"
     beyond = (lambda c: c > rng.high) if long else (lambda c: c < rng.low)
     near = (lambda b: b.low <= rng.high + tol) if long else (lambda b: b.high >= rng.low - tol)

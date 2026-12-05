@@ -46,6 +46,10 @@ def session(given: dict, day: date = DAY, n: int = 78, omit: tuple = (), quiet=Q
     return bars
 
 
+LATEST = [Bar(at(date(2026, 6, 1), "09:30"), D(1), D(1), D(1), D(1), D(1), D(1), 1)]
+# A store's latest session fixes the held-out period (6 months back); this one keeps the test sessions in development.
+
+
 def run(bars, as_of=None):
     return simulate_trades(bars, find_signals(bars, as_of=as_of).signals, COSTS, as_of=as_of)
 
@@ -207,7 +211,7 @@ def test_command_prints_trades_from_the_store(tmp_path, capsys):
     store = tmp_path / "AAPL_5min.parquet"
     day2 = date(2025, 11, 25)
     save_bars(store, session({**LONG, "10:00": ("102", "104.6", "101.9", "104.2")})
-              + session(LONG, day=day2, omit=("09:55",)), fetched_at=at(day2, "17:00"))
+              + session(LONG, day=day2, omit=("09:55",)) + LATEST, fetched_at=at(day2, "17:00"))
     main(["--store", str(store), "--out-dir", str(tmp_path / "out")])
     out = capsys.readouterr().out
     assert "1 trades, 1 skipped signals, 0 trade gaps, 0 ambiguous bars" in out

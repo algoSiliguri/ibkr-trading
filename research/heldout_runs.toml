@@ -1,0 +1,2 @@
+# Held-out runs, one per variant and symbol, ever (ADR 0002). Appended by `research.backtest --held-out`; commit it.
+# Never edit or remove an entry: a held-out period that has been seen is no longer held out.
