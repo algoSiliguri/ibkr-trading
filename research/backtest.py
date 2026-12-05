@@ -1,17 +1,19 @@
 """Run the baseline rules (variant #1) over the stored bars and print the signals and trades.
 
-    uv run python -m research.backtest [--symbol AAPL] [--store PATH]
+    uv run python -m research.backtest [--symbol AAPL] [--store PATH] [--out-dir reports]
 
 Reads the bar store only; no broker connection.
 """
 
 import argparse
+import json
 from pathlib import Path
 
 from barstore.download import default_store, load_store
 from barstore.report import BAR
 from research.signals import SignalScan, find_signals
-from research.trades import TradeRun, load_costs, simulate_trades
+from research.report import SENSITIVITY_SLIPPAGE, build_report, render_markdown, simulate_both
+from research.trades import TradeRun, load_costs
 
 
 def print_scan(symbol: str, sessions: int, scan: SignalScan) -> None:
@@ -60,6 +62,7 @@ def print_trades(run: TradeRun) -> None:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--symbol", default="AAPL")
+    p.add_argument("--out-dir", type=Path, default=Path("reports"), help="writes <symbol>_report.json and .md here")
     p.add_argument("--store", type=Path, default=None, help="default $IBKR_DATA_DIR/<symbol>_5min.parquet")
     a = p.parse_args(argv)
     store = a.store or default_store(a.symbol)
@@ -70,7 +73,16 @@ def main(argv: list[str] | None = None) -> None:
                          "re-run `uv run python -m barstore.fetch`")
     scan = find_signals(bars, as_of=as_of)
     print_scan(a.symbol, scan.sessions, scan)
-    print_trades(simulate_trades(bars, scan.signals, load_costs(), as_of=as_of))
+    costs = load_costs()
+    base, sens = simulate_both(bars, scan, costs, as_of=as_of)
+    print_trades(base)
+    report = build_report(a.symbol, scan, base, sens, scan.sessions,
+                          slippage=(costs.slippage_per_share, SENSITIVITY_SLIPPAGE))
+    md = render_markdown(report)
+    print("\n" + md)
+    a.out_dir.mkdir(parents=True, exist_ok=True)
+    (a.out_dir / f"{a.symbol}_report.json").write_text(json.dumps(report, indent=2) + "\n")
+    (a.out_dir / f"{a.symbol}_report.md").write_text(md + "\n")
 
 
 if __name__ == "__main__":
