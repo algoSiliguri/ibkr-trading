@@ -70,13 +70,21 @@ class FixtureSource:
         return [b for b in bars if day(b) in days]
 
 
+def default_store(symbol: str) -> Path:
+    """One fixed folder outside the repo, so worktree cleanup can never delete bars: $IBKR_DATA_DIR, else ~/Developer/ibkr-data."""
+    folder = Path(os.environ.get("IBKR_DATA_DIR") or Path.home() / "Developer" / "ibkr-data").expanduser()
+    if not folder.is_absolute():
+        raise SystemExit(f"REFUSED: IBKR_DATA_DIR must be an absolute path, got {folder}")
+    return folder / f"{symbol}_5min.parquet"
+
+
 def download(source: BarSource, symbol: str, store: Path, duration: str = "5 D") -> list[Bar]:
     require_paper_port(source.port)
     require_paper_accounts(source.accounts())  # before any data request
     bars = source.fetch_bars(symbol, duration, "5 mins")
     if not bars:
         raise SystemExit(f"FAILED: no bars returned for {symbol}; existing store left untouched")
-    save_bars(store, bars)  # unlabelled: a 5-day snapshot may hold an unfinished session, so backfill won't resume it
+    save_bars(store, bars)  # unlabelled: backfill resumes it only if every session in it is complete
     return bars
 
 
@@ -85,14 +93,15 @@ def save_bars(store: Path, bars: list[Bar], symbol: str | None = None) -> None:
     store.parent.mkdir(parents=True, exist_ok=True)
     cols = {f: [getattr(b, f) for b in bars] for f in FIELDS}
     schema = SCHEMA.with_metadata({"symbol": symbol}) if symbol else SCHEMA
-    fd, name = tempfile.mkstemp(dir=store.parent, prefix=f".{store.name}.", suffix=".tmp")
+    # Write a temporary file beside the store, then rename: readers and other worktrees never see a half-written file.
+    fd, tmp = tempfile.mkstemp(dir=store.parent, prefix=f".{store.name}.", suffix=".tmp")
     os.close(fd)
-    tmp = Path(name)
     try:
         pq.write_table(pa.table(cols, schema=schema), tmp)
         os.replace(tmp, store)
-    finally:
-        tmp.unlink(missing_ok=True)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def store_symbol(store: Path) -> str | None:

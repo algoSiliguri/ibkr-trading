@@ -114,17 +114,30 @@ def test_backfill_summary_counts_sessions_problems_and_errors(tmp_path, capsys):
     assert "162: no data" in out
 
 
-def test_store_for_another_symbol_or_unlabelled_is_refused_before_any_request(tmp_path):
+def test_store_for_another_symbol_or_unlabelled_with_an_unfinished_session_is_refused_before_any_request(tmp_path):
     bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
-    for symbol in ("MSFT", None):
+    # 30 Nov complete, 1 Dec cut off mid-session: what a 5-day fetch during market hours stores.
+    for symbol, stored in (("MSFT", bars[:78]), (None, bars[:78 + 40])):
         store = tmp_path / f"{symbol}.parquet"
-        save_bars(store, bars[:78], symbol)
+        save_bars(store, stored, symbol)
         before = store.read_bytes()
         clock = FakeClock()
         src = Recorder(clock)
         with pytest.raises(SystemExit, match="REFUSED"):
             backfill(src, "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)
         assert src.calls == [] and store.read_bytes() == before
+
+
+def test_unlabelled_store_of_complete_sessions_is_resumed_and_labelled(tmp_path):
+    from barstore.download import store_symbol
+    store = tmp_path / "AAPL_5min.parquet"
+    bars = FixtureSource(REAL).fetch_bars("AAPL", "5 D", "5 mins")
+    save_bars(store, bars[:156])  # a 5-day fetch taken after the close: 30 Nov and 1 Dec, complete
+    clock = FakeClock()
+    src = Recorder(clock)
+    result = backfill(src, "AAPL", store, START, END, chunk=1, clock=clock.now, sleep=clock.sleep)
+    assert result.fetched == [date(2026, 12, 2), date(2026, 12, 3), date(2026, 12, 4)]
+    assert load_bars(store) == bars and store_symbol(store) == "AAPL"
 
 
 def test_failed_write_leaves_previous_store_readable(tmp_path, monkeypatch):
@@ -153,17 +166,6 @@ def test_ibkr_warnings_are_counted_apart_from_errors(tmp_path, capsys):
     print_backfill_report("AAPL", bars, START, END, datetime(2026, 12, 5, 12, tzinfo=timezone.utc), result)
     out = capsys.readouterr().out
     assert "0 IBKR errors, 1 IBKR warnings" in out and "IBKR warning: 2188: delayed" in out
-
-
-def test_five_day_store_is_not_resumed_so_an_intraday_snapshot_is_never_taken_as_complete(tmp_path):
-    from barstore.download import download
-    store = tmp_path / "AAPL_5min.parquet"
-    download(FixtureSource(REAL), "AAPL", store)
-    clock = FakeClock()
-    src = Recorder(clock)
-    with pytest.raises(SystemExit, match="REFUSED"):
-        backfill(src, "AAPL", store, START, END, clock=clock.now, sleep=clock.sleep)
-    assert src.calls == []
 
 
 def test_second_backfill_on_the_same_store_is_refused_while_one_runs(tmp_path):

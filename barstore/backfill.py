@@ -17,7 +17,7 @@ from typing import Callable
 from barstore.bars import Bar
 from barstore.download import ET, BarSource, load_bars, save_bars, store_symbol
 from barstore.guards import require_paper_accounts, require_paper_port
-from barstore.report import _schedule
+from barstore.report import _schedule, session_report
 
 PACE = 10.0  # seconds between request starts; IBKR allows 60 per 10 minutes
 
@@ -57,9 +57,14 @@ def store_lock(store: Path):
 
 
 def _backfill(source, symbol, store, start, end, chunk, clock, sleep) -> BackfillResult:
-    if store.exists() and store_symbol(store) != symbol:
-        raise SystemExit(f"REFUSED: {store} is labelled {store_symbol(store)!r}, not {symbol!r} "
-                         "(unlabelled = a 5-day fetch, which may hold an unfinished session); use another --store")
+    label = store_symbol(store) if store.exists() else symbol
+    if label is None:
+        unfinished = _unfinished_sessions(load_bars(store))
+        if unfinished:
+            raise SystemExit(f"REFUSED: {store} is unlabelled (a 5-day fetch) and {unfinished[0]} is incomplete "
+                             "(maybe fetched mid-session); use another --store")
+    elif label != symbol:
+        raise SystemExit(f"REFUSED: {store} is labelled {label!r}, not {symbol!r}; use another --store")
     source.qualify(symbol)  # before pacing starts, so pacing is measured at the historical requests
     stored = load_bars(store) if store.exists() else []
     have = {_session(b) for b in stored}
@@ -88,6 +93,14 @@ def _backfill(source, symbol, store, start, end, chunk, clock, sleep) -> Backfil
                 stored = sorted(stored + keep, key=lambda b: b.date)
                 save_bars(store, stored, symbol)  # after every request, so an interrupted run resumes
     return result
+
+
+def _unfinished_sessions(bars: list[Bar]) -> list[date]:
+    """Sessions in an unlabelled store that don't hold every bar exactly once: it may have been fetched mid-session."""
+    if not bars:
+        return []
+    days = sorted({_session(b) for b in bars})
+    return [r.session for r in session_report(bars, days[0], days[-1]) if r.problems and r.actual > 0]
 
 
 def _runs(days: list[date], calendar: list[date]) -> list[list[date]]:
