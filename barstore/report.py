@@ -1,4 +1,7 @@
-"""Per-session expected vs actual bar counts against the NYSE calendar."""
+"""Per-session bar counts and problems against the NYSE calendar.
+
+The report only lists problems; it never fills, drops or repairs a bar.
+"""
 
 from collections import Counter
 from dataclasses import dataclass
@@ -18,17 +21,52 @@ class SessionCount:
     session: date
     expected: int  # 0 when NYSE has no session that day
     actual: int
+    missing: tuple[datetime, ...] = ()  # expected bar start times (ET) with no bar
+    duplicates: tuple[datetime, ...] = ()  # bar start times returned more than once
+    bad_ohlc: tuple[datetime, ...] = ()  # high/low not bounding the bar, or a price missing
+    zero_volume: tuple[datetime, ...] = ()  # volume 0 or missing
+
+    @property
+    def problems(self) -> bool:
+        return self.expected != self.actual or any((self.missing, self.duplicates, self.bad_ohlc, self.zero_volume))
+
+
+def _schedule(start: date, end: date) -> dict[date, tuple[datetime, datetime]]:
+    sched = xc.get_calendar("XNYS").schedule.loc[str(start):str(end)]
+    return {ts.date(): (row.open.to_pydatetime(), row.close.to_pydatetime()) for ts, row in sched.iterrows()}
 
 
 def expected_bars(start: date, end: date) -> dict[date, int]:
-    sched = xc.get_calendar("XNYS").schedule.loc[str(start):str(end)]
-    return {ts.date(): (row.close - row.open) // BAR for ts, row in sched.iterrows()}
+    return {d: (close - open_) // BAR for d, (open_, close) in _schedule(start, end).items()}
+
+
+def _bar_starts(open_: datetime, close: datetime) -> list[datetime]:
+    return [(open_ + i * BAR).astimezone(ET) for i in range((close - open_) // BAR)]
+
+
+def _bad_ohlc(b: Bar) -> bool:
+    prices = (b.open, b.high, b.low, b.close)
+    if any(p is None for p in prices):
+        return True
+    return b.high < max(b.open, b.close, b.low) or b.low > min(b.open, b.close)
 
 
 def session_report(bars: list[Bar], start: date, end: date) -> list[SessionCount]:
-    actual = Counter(b.date.astimezone(ET).date() for b in bars)
-    expected = expected_bars(start, end)
-    return [SessionCount(d, expected.get(d, 0), actual.get(d, 0)) for d in sorted(expected.keys() | actual.keys())]
+    by_day: dict[date, list[Bar]] = {}
+    for b in bars:
+        by_day.setdefault(b.date.astimezone(ET).date(), []).append(b)
+    sched = _schedule(start, end)
+    rows = []
+    for d in sorted(sched.keys() | by_day.keys()):
+        day = by_day.get(d, [])
+        expected = _bar_starts(*sched[d]) if d in sched else []
+        times = Counter(b.date.astimezone(ET) for b in day)
+        missing = tuple(t for t in expected if t not in times)
+        duplicates = tuple(sorted(t for t, n in times.items() if n > 1))
+        bad_ohlc = tuple(sorted({b.date.astimezone(ET) for b in day if _bad_ohlc(b)}))
+        zero_volume = tuple(sorted({b.date.astimezone(ET) for b in day if not b.volume}))
+        rows.append(SessionCount(d, len(expected), len(day), missing, duplicates, bad_ohlc, zero_volume))
+    return rows
 
 
 def recent_sessions(now: datetime, n: int) -> list[date]:

@@ -1,4 +1,4 @@
-"""Fetch the last 5 sessions of 5-minute RTH bars and print session counts.
+"""Fetch the last 5 sessions of 5-minute RTH bars and print session counts and problems.
 
     uv run python -m barstore.fetch --symbol AAPL --port 4002 [--record tests/fixtures/x.json]
 
@@ -20,10 +20,18 @@ ET = ZoneInfo("America/New_York")
 def print_report(symbol: str, bars, now: datetime, sessions: int = 5) -> None:
     window = recent_sessions(now, sessions)  # from the calendar, so edge gaps show as 0
     print(f"# {symbol} 5-minute RTH TRADES ({now.astimezone(ET):%Y-%m-%d %H:%M} ET), {len(bars)} bars\n")
-    print("| session | expected | actual | flag |\n|---|---|---|---|")
+    print("| session | expected | actual | problems |\n|---|---|---|---|")
     for r in session_report(bars, window[0], window[-1]):
-        flag = "" if r.expected == r.actual else "MISMATCH"
-        print(f"| {r.session} | {r.expected} | {r.actual} | {flag} |")
+        print(f"| {r.session} | {r.expected} | {r.actual} | {describe_problems(r)} |")
+
+
+def describe_problems(r) -> str:
+    parts = [] if r.expected == r.actual else ["count mismatch"]
+    for label, times in (("missing", r.missing), ("duplicate", r.duplicates),
+                         ("bad OHLC", r.bad_ohlc), ("zero volume", r.zero_volume)):
+        if times:
+            parts.append(f"{label} {', '.join(f'{t:%H:%M}' for t in times)}")
+    return "; ".join(parts)
 
 
 def main(argv: list[str] | None = None) -> None:
