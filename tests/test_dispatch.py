@@ -1,0 +1,419 @@
+"""The 5-minute dispatcher wakes Claude only for actionable work, from GitHub state alone."""
+
+import json
+import plistlib
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+import scripts.dispatch as dispatch
+from scripts.dispatch import PR, Issue, ci_state, decide, depths, fix_markers, lock_alive, slug, started_at, sweep_locks
+
+GREEN = [{"name": "test", "status": "completed", "conclusion": "success"}]
+RED = [{"name": "test", "status": "completed", "conclusion": "failure"}]
+RUNNING = [{"name": "test", "status": "in_progress", "conclusion": None}]
+
+
+def pr(**kw):
+    base = dict(number=30, issue=20, branch="20-signals", labels=set(), ci="passed",
+                codex=("success", "clean"), requested=True, rounds=0, tried_head=False, locked=False)
+    return PR(**{**base, **kw})
+
+
+def issue(**kw):
+    base = dict(number=20, labels={"ready-for-agent"}, blocked_by=0, has_pr=False, locked=False, depth=0)
+    return Issue(**{**base, **kw})
+
+
+def kinds(actions):
+    return [(a[0], a[1]) for a in actions]
+
+
+# --- CI and Codex state -------------------------------------------------------------------
+
+def test_ci_state_from_head_check_runs():
+    assert ci_state([]) == "none"
+    assert ci_state(GREEN) == "passed"
+    assert ci_state(GREEN + RUNNING) == "running"
+    assert ci_state(GREEN + RED) == "failed"
+
+
+def test_fix_rounds_are_the_dispatchers_marker_comments():
+    me, bot = {"login": "algoSiliguri"}, {"login": "chatgpt-codex-connector[bot]"}
+    comments = [{"user": me, "body": "<!-- dispatch-fix aaa -->\nDispatcher: started ..."},
+                {"user": me, "body": "@codex review"},
+                {"user": bot, "body": "<!-- dispatch-fix fake -->"},  # only the owner account's markers count
+                {"user": me, "body": "<!-- dispatch-fix bbb -->\nDispatcher: started ..."}]
+    assert fix_markers(comments, head="ccc") == (2, False)
+    assert fix_markers(comments, head="bbb") == (2, True)
+
+
+# --- When not to wake Claude ---------------------------------------------------------------
+
+def test_no_wake_while_ci_runs():
+    assert kinds(decide([pr(ci="running", codex=("failure", "x"))], [], True, 0)) == [("idle", None)]
+
+
+def test_no_wake_while_codex_has_not_answered_the_latest_request():
+    assert kinds(decide([pr(codex=("pending", "stale"), requested=True)], [], True, 0)) == [("idle", None)]
+
+
+def test_red_ci_still_waits_for_codex_so_one_run_fixes_both():
+    assert kinds(decide([pr(ci="failed", codex=("pending", "x"), requested=True)], [], True, 0)) == [("idle", None)]
+    assert kinds(decide([pr(ci="failed", codex=("pending", "x"), requested=False)], [], True, 0)) == [
+        ("request_review", 30)]
+
+
+def test_no_wake_for_merge_ready_or_needs_owner_prs():
+    for label in ("merge-ready", "needs-owner"):
+        assert kinds(decide([pr(ci="failed", labels={label})], [], True, 0)) == [("idle", None)]
+
+
+def test_no_wake_for_a_pr_whose_worktree_is_running():
+    assert kinds(decide([pr(ci="failed", locked=True)], [], True, 1)) == [("idle", None)]
+
+
+def test_missing_review_request_is_posted_without_claude():
+    assert kinds(decide([pr(codex=("pending", "stale"), requested=False)], [], True, 0)) == [("request_review", 30)]
+
+
+# --- Fix rounds and the circuit breaker ----------------------------------------------------
+
+def test_failed_ci_on_head_wakes_a_fix():
+    assert kinds(decide([pr(ci="failed")], [], True, 0)) == [("fix", 30)]
+
+
+def test_codex_findings_on_head_wake_a_fix():
+    assert kinds(decide([pr(codex=("failure", "findings"))], [], True, 0)) == [("fix", 30)]
+
+
+def test_a_fix_run_that_left_the_head_unchanged_stops_with_needs_owner():
+    assert kinds(decide([pr(ci="failed", tried_head=True)], [], True, 0)) == [("needs_owner", 30)]
+
+
+def test_third_round_done_stops_with_needs_owner():
+    assert kinds(decide([pr(ci="failed", rounds=2)], [], True, 0)) == [("fix", 30)]
+    assert kinds(decide([pr(ci="failed", rounds=3)], [], True, 0)) == [("needs_owner", 30)]
+
+
+def test_fix_comes_before_a_new_build():
+    acts = decide([pr(ci="failed")], [issue(number=8)], True, 0)
+    assert kinds(acts) == [("fix", 30)]
+
+
+# --- Picking a ticket ----------------------------------------------------------------------
+
+def test_longest_downstream_chain_first_then_oldest():
+    issues = [issue(number=8, depth=1), issue(number=20, depth=5), issue(number=21, depth=5)]
+    assert kinds(decide([], issues, True, 0)) == [("build", 20)]
+
+
+def test_blocked_labelled_or_taken_issues_are_skipped():
+    issues = [issue(number=15, blocked_by=1), issue(number=16, labels={"ready-for-agent", "needs-owner"}),
+              issue(number=17, has_pr=True), issue(number=18, locked=True), issue(number=19, labels=set())]
+    assert kinds(decide([], issues, True, 0)) == [("idle", None)]
+
+
+def test_gateway_ticket_waits_for_port_4002():
+    gw = issue(number=8, labels={"ready-for-agent", "needs-gateway"}, depth=9)
+    assert kinds(decide([], [gw, issue(number=20, depth=1)], False, 0)) == [("build", 20)]
+    assert kinds(decide([], [gw, issue(number=20, depth=1)], True, 0)) == [("build", 8)]
+
+
+def test_at_most_two_active_prs_or_runs():
+    two = [pr(number=30, labels={"merge-ready"}), pr(number=31, issue=8, labels={"merge-ready"})]
+    assert kinds(decide(two, [issue()], True, 0)) == [("idle", None)]
+    assert kinds(decide([two[0]], [issue()], True, 1)) == [("idle", None)]  # one PR + one live build
+    assert kinds(decide([two[0]], [issue()], True, 0)) == [("build", 20)]
+
+
+def test_never_more_than_two_claude_runs():
+    assert kinds(decide([pr(ci="failed")], [], True, 2)) == [("idle", None)]
+
+
+def test_depths_follow_blocking_edges_among_open_issues():
+    blocking = {20: [15], 15: [16], 16: [17], 17: [18], 18: [19], 8: [19], 19: []}
+    d = depths(blocking)
+    assert (d[20], d[8], d[19]) == (5, 1, 0)
+
+
+def test_ticket_whose_builds_never_opened_a_pr_stops_with_needs_owner():
+    assert kinds(decide([], [issue(builds=1)], True, 0)) == [("build", 20)]
+    assert kinds(decide([], [issue(builds=2)], True, 0)) == [("issue_needs_owner", 20)]
+
+
+def test_branch_slug():
+    assert slug(8, "Backfill two years with pacing and resume") == "8-backfill-two-years-with"
+
+
+# --- Locks hold a PID and its start time, not a timeout ------------------------------------------
+
+def sleeper():
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+
+
+def test_lock_is_alive_only_for_the_same_process():
+    p = sleeper()
+    try:
+        assert lock_alive({"pid": p.pid, "lstart": started_at(p.pid)})
+        assert not lock_alive({"pid": p.pid, "lstart": "Thu Jan  1 00:00:00 1970"})  # PID reused by another process
+    finally:
+        p.kill()
+        p.wait()
+    assert not lock_alive({"pid": p.pid, "lstart": "anything"})
+
+
+def write_lock(folder, issue, pid, lstart, started):
+    (folder / ".locks").mkdir(exist_ok=True)
+    (folder / ".locks" / f"{issue}.json").write_text(
+        json.dumps({"pid": pid, "lstart": lstart, "issue": issue, "started": started, "task": ""}))
+
+
+def test_sweep_frees_a_dead_run_and_keeps_a_live_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    live = sleeper()
+    try:
+        write_lock(tmp_path, 8, dead.pid, "gone", time.time())
+        write_lock(tmp_path, 20, live.pid, started_at(live.pid), time.time())
+        notes = []
+        assert set(sweep_locks(notes)) == {20}
+        assert not (tmp_path / ".locks" / "8.json").exists() and (tmp_path / ".locks" / "20.json").exists()
+        assert notes == ["run for #8 ended"]
+    finally:
+        live.kill()
+        live.wait()
+
+
+def test_overdue_run_is_signalled_but_keeps_its_lock_until_it_exits(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        write_lock(tmp_path, 20, p.pid, started_at(p.pid), time.time() - dispatch.RUN_LIMIT_S - 1)
+        notes = []
+        assert set(sweep_locks(notes)) == {20}  # still occupied this tick
+        assert notes == ["run for #20 over 90 min: sent SIGTERM"]
+        assert p.wait(timeout=5) == -15
+        assert set(sweep_locks([])) == set()    # freed once it has exited
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+def test_dry_run_sweep_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        write_lock(tmp_path, 8, 999999, "gone", time.time())
+        write_lock(tmp_path, 20, p.pid, started_at(p.pid), time.time() - dispatch.RUN_LIMIT_S - 1)
+        sweep_locks([], dry_run=True)
+        assert (tmp_path / ".locks" / "8.json").exists()
+        assert p.poll() is None  # not signalled
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_live_locks_reach_the_scheduler_as_occupied_worktrees(tmp_path, monkeypatch):
+    """A worktree with a live run is skipped; a ticket whose run ended is picked again."""
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        write_lock(tmp_path, 20, p.pid, started_at(p.pid), time.time())
+        live = sweep_locks([])
+        issues = [issue(number=20, depth=5, locked=20 in live), issue(number=8, depth=1, locked=8 in live)]
+        assert kinds(decide([], issues, True, len(live))) == [("build", 8)]
+    finally:
+        p.kill()
+        p.wait()
+
+
+# --- Token, halt and launch path ---------------------------------------------------------------
+
+TOKEN = "sk-ant-oat01-TESTTOKEN"
+
+
+def fake_claude(tmp_path, monkeypatch, exit_message=""):
+    """A `claude` on PATH that records its arguments and whether it got the token from its environment."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "claude").write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$@" > "{tmp_path}/argv"\n'
+        f'[ "$CLAUDE_CODE_OAUTH_TOKEN" = "{TOKEN}" ] && echo yes > "{tmp_path}/env_ok"\n'
+        f'echo "{exit_message}"\n')
+    (bin_dir / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path / "wt")
+    monkeypatch.setattr(dispatch, "LOGS", tmp_path / "logs")
+    monkeypatch.setattr(dispatch, "HALT", tmp_path / "logs" / "HALTED")
+    (tmp_path / "wt").mkdir()
+    (tmp_path / "logs").mkdir()
+
+
+def wait_for_exit(tmp_path):
+    lock = json.loads((tmp_path / "wt" / ".locks" / "20.json").read_text())
+    for _ in range(100):
+        if not lock_alive(lock):
+            return lock
+        time.sleep(0.05)
+    raise AssertionError("fake claude did not exit")
+
+
+def test_token_reaches_claude_only_through_its_environment(tmp_path, monkeypatch):
+    fake_claude(tmp_path, monkeypatch, exit_message="done")
+    dispatch.start_claude(20, "Build issue #20.", tmp_path, TOKEN)
+    lock = wait_for_exit(tmp_path)
+    assert (tmp_path / "env_ok").read_text().strip() == "yes"
+    assert TOKEN not in (tmp_path / "argv").read_text()
+    assert "--permission-mode" in (tmp_path / "argv").read_text()
+    assert TOKEN not in (tmp_path / "wt" / ".locks" / "20.json").read_text()
+    assert TOKEN not in Path(lock["log"]).read_text()
+
+
+def test_auth_failure_trips_the_halt_and_withdraws_the_attempt_marker(tmp_path, monkeypatch):
+    fake_claude(tmp_path, monkeypatch, exit_message="Failed to authenticate: OAuth session expired")
+    monkeypatch.setattr(dispatch, "read_token", lambda: TOKEN)
+    deleted = []
+    monkeypatch.setattr(dispatch, "gh_write", lambda *a: deleted.append(a))
+    dispatch.start_claude(20, "Build issue #20.", tmp_path, TOKEN, marker=555)
+    wait_for_exit(tmp_path)
+    notes = []
+    assert sweep_locks(notes) == {}
+    assert dispatch.HALT.exists() and TOKEN not in dispatch.HALT.read_text()
+    assert any("AUTH FAILURE" in n for n in notes)
+    assert deleted == [("api", "-X", "DELETE", "repos/algoSiliguri/ibkr-trading/issues/comments/555")]
+
+
+def test_halt_holds_runs_until_a_different_token_is_saved(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "HALT", tmp_path / "HALTED")
+    monkeypatch.setattr(dispatch, "read_token", lambda: TOKEN)
+    assert dispatch.halt_reason(None, []).startswith("no token")
+    assert dispatch.halt_reason(TOKEN, []) is None
+    dispatch.trip_halt("run for #20 failed to authenticate")
+    assert dispatch.halt_reason(TOKEN, []).startswith("HALTED")       # same token: still halted
+    notes = []
+    assert dispatch.halt_reason(TOKEN + "new", notes) is None          # re-auth: halt clears itself
+    assert notes == ["new token found: halt cleared"] and not dispatch.HALT.exists()
+
+
+def test_held_runs_still_let_github_only_actions_through():
+    actions = [("request_review", 31, ""), ("fix", 30, "CI failed")]
+    rest, notes = dispatch.hold_claude_runs(actions, "HALTED: x")
+    assert rest == [("request_review", 31, "")]
+    assert notes == ["held fix #30: HALTED: x"]
+    assert dispatch.hold_claude_runs([("build", 20, "")], "no token")[0] == [("idle", None, "")]
+
+
+def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "launchctl").write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/launchctl.calls"\n')
+    (bin_dir / "launchctl").chmod(0o755)
+    script = Path(dispatch.__file__).parent / "install_dispatcher.sh"
+    env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin"}
+    subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True)
+    plist = tmp_path / "Library/LaunchAgents/com.algosiliguri.ibkr-dispatcher.plist"
+    job = plistlib.loads(plist.read_bytes())  # parses only if well-formed; works off macOS too
+    assert job["StartInterval"] == 300 and job["ProgramArguments"][0] == "/usr/bin/python3"
+    text = plist.read_text()
+    assert "<integer>300</integer>" in text and "/usr/bin/python3" in text
+    assert f"{tmp_path}/Developer/ibkr-data" in text  # runs never look under ~/Documents
+    assert "TOKEN" not in text.upper()
+    installed = tmp_path / "Library/Application Support/ibkr-dispatcher"
+    assert {f.name for f in installed.iterdir()} >= {"dispatch.py", "review_currency.py", "dispatch_prompt.md"}
+    assert "bootstrap" in (tmp_path / "launchctl.calls").read_text()
+
+
+# --- Worktrees resume existing work and never reset it ---------------------------------------
+
+def repo_with_origin(tmp_path, monkeypatch):
+    """origin has main and a pushed 8-backfill-pacing branch; CHECKOUT is a clone of it."""
+    run = lambda *a, cwd=tmp_path: subprocess.run(a, cwd=cwd, check=True, capture_output=True, text=True).stdout
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    run("git", "init", "-q", "-b", "main", "seed")
+    seed = tmp_path / "seed"
+    run("git", "commit", "-q", "--allow-empty", "-m", "base", cwd=seed)
+    run("git", "checkout", "-q", "-b", "8-backfill-pacing", cwd=seed)
+    run("git", "commit", "-q", "--allow-empty", "-m", "pushed work", cwd=seed)
+    pushed = run("git", "rev-parse", "HEAD", cwd=seed).strip()
+    run("git", "checkout", "-q", "main", cwd=seed)
+    run("git", "clone", "-q", "--bare", str(seed), "origin.git")
+    run("git", "clone", "-q", str(tmp_path / "origin.git"), "checkout")
+    monkeypatch.setattr(dispatch, "CHECKOUT", tmp_path / "checkout")
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path / "wt")
+    return run, pushed
+
+
+def test_build_resumes_a_pushed_branch_for_the_issue(tmp_path, monkeypatch):
+    run, pushed = repo_with_origin(tmp_path, monkeypatch)
+    path = dispatch.worktree_for(8, None, "Backfill two years with pacing and resume")
+    assert path.name == "8-backfill-pacing"
+    assert run("git", "rev-parse", "HEAD", cwd=path).strip() == pushed
+
+
+def test_build_without_earlier_work_starts_from_main(tmp_path, monkeypatch):
+    run, _ = repo_with_origin(tmp_path, monkeypatch)
+    path = dispatch.worktree_for(20, None, "Signals: opening range, breakout")
+    assert path.name == "20-signals-opening-range-breakout"
+    assert run("git", "rev-parse", "HEAD", cwd=path) == run("git", "rev-parse", "origin/main", cwd=tmp_path / "checkout")
+
+
+def test_existing_local_branch_is_reused_not_reset(tmp_path, monkeypatch):
+    run, pushed = repo_with_origin(tmp_path, monkeypatch)
+    co = tmp_path / "checkout"
+    run("git", "branch", "8-backfill-pacing", "origin/8-backfill-pacing", cwd=co)
+    run("git", "worktree", "add", "-q", str(tmp_path / "tmpwt"), "8-backfill-pacing", cwd=co)
+    run("git", "commit", "-q", "--allow-empty", "-m", "unpublished", cwd=tmp_path / "tmpwt")
+    local = run("git", "rev-parse", "HEAD", cwd=tmp_path / "tmpwt").strip()
+    run("git", "worktree", "remove", str(tmp_path / "tmpwt"), cwd=co)
+    path = dispatch.worktree_for(30, "8-backfill-pacing", "")
+    assert run("git", "rev-parse", "HEAD", cwd=path).strip() == local != pushed
+
+
+def test_build_resumes_a_local_only_branch_without_a_worktree(tmp_path, monkeypatch):
+    run, _ = repo_with_origin(tmp_path, monkeypatch)
+    co = tmp_path / "checkout"
+    run("git", "branch", "20-signals-wip", "origin/main", cwd=co)
+    path = dispatch.worktree_for(20, None, "Signals: opening range, breakout")
+    assert path.name == "20-signals-wip"
+
+
+def test_auth_halt_records_the_failed_runs_token_not_a_newer_one(tmp_path, monkeypatch):
+    """A run that started with an old token fails after the owner saved a new one: the new token keeps working."""
+    fake_claude(tmp_path, monkeypatch, exit_message="Failed to authenticate: OAuth session expired")
+    monkeypatch.setattr(dispatch, "gh_write", lambda *a: None)
+    dispatch.start_claude(20, "Build issue #20.", tmp_path, TOKEN)
+    wait_for_exit(tmp_path)
+    monkeypatch.setattr(dispatch, "read_token", lambda: TOKEN + "new")  # owner re-authed before the sweep
+    sweep_locks([])
+    assert dispatch.halt_reason(TOKEN + "new", []) is None
+
+
+# --- Which review request belongs to the head ------------------------------------------------
+
+ME, BOT = {"login": "algoSiliguri"}, {"login": "chatgpt-codex-connector[bot]"}
+
+
+def test_request_posted_right_after_the_push_counts_even_before_ci_starts():
+    comments = [{"user": ME, "body": "@codex review", "created_at": "2026-12-05T12:00:05Z"}]
+    assert dispatch.review_requested(comments, [], head_committed="2026-12-05T12:00:00Z")
+
+
+def test_request_already_answered_by_codex_does_not_count_for_a_newer_head():
+    """Commit made before the old request but pushed after Codex answered it: the head still needs a request."""
+    comments = [{"user": ME, "body": "@codex review", "created_at": "2026-12-05T12:10:00Z"},
+                {"user": BOT, "body": "<!-- codex-review-receipt:v1 -->\nDidn't find any major issues",
+                 "created_at": "2026-12-05T12:12:00Z"}]
+    assert not dispatch.review_requested(comments, [], head_committed="2026-12-05T12:05:00Z")
+    reviews = [{"user": BOT, "body": "<!-- codex-review-receipt:v1 -->", "submitted_at": "2026-12-05T12:12:00Z"}]
+    assert not dispatch.review_requested(comments[:1], reviews, head_committed="2026-12-05T12:05:00Z")
+
+
+def test_only_the_owners_requests_count():
+    comments = [{"user": {"login": "github-actions[bot]"}, "body": "@codex review", "created_at": "2026-12-05T12:01Z"}]
+    assert not dispatch.review_requested(comments, [], head_committed="2026-12-05T12:00:00Z")
