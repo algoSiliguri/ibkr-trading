@@ -93,8 +93,10 @@ class TradeRun:
 
 
 def simulate_trades(bars: list[Bar], signals: tuple[Signal, ...] | list[Signal], costs: Costs,
-                    as_of: datetime | None = None) -> TradeRun:
-    """`as_of` (aware): when the bars were stored; a bar that had not ended by then is unusable."""
+                    as_of: datetime | None = None, ambiguous_as_target: bool = False) -> TradeRun:
+    """`as_of` (aware): when the bars were stored; a bar that had not ended by then is unusable.
+    `ambiguous_as_target`: the pool verdict's check (PRODUCT.md "Decision rules"); a bar reaching both
+    stop and target fills at the target instead of the stop."""
     by_start: dict[datetime, list[Bar]] = {}
     for b in bars:
         by_start.setdefault(b.date.astimezone(ET), []).append(b)
@@ -103,12 +105,12 @@ def simulate_trades(bars: list[Bar], signals: tuple[Signal, ...] | list[Signal],
     for s in signals:
         open_, close = schedule[s.session]
         slots = [(t, by_start.get(t, [])) for t in _bar_starts(open_, close) if t >= s.retest + BAR]
-        out = _trade(s, [(t, slot, _why_unusable(slot, t, as_of)) for t, slot in slots], costs)
+        out = _trade(s, [(t, slot, _why_unusable(slot, t, as_of)) for t, slot in slots], costs, ambiguous_as_target)
         {Trade: trades, SkippedSignal: skipped, TradeGap: gaps}[type(out)].append(out)
     return TradeRun(tuple(trades), tuple(skipped), tuple(gaps))
 
 
-def _trade(s: Signal, slots, costs: Costs) -> Trade | SkippedSignal | TradeGap:
+def _trade(s: Signal, slots, costs: Costs, ambiguous_as_target: bool = False) -> Trade | SkippedSignal | TradeGap:
     entry_t, entry_slot, why = slots[0]
     if why:
         return SkippedSignal(s, f"entry bar at {entry_t:%H:%M}: {why}")
@@ -138,6 +140,8 @@ def _trade(s: Signal, slots, costs: Costs) -> Trade | SkippedSignal | TradeGap:
         b = slot[0]
         adverse, favourable = (b.low, b.high) if long else (b.high, b.low)
         hits_stop, hits_target = past(adverse, stop), beyond(favourable, target)
+        if hits_stop and hits_target and ambiguous_as_target:
+            return done(t, target, "target", ambiguous=True)
         if hits_stop:  # also when the bar reaches the target: ambiguous, resolved as a stop (ADR 0001)
             return done(t, b.open if past(b.open, stop) else stop, "stop", ambiguous=hits_target)
         if hits_target:  # a bar opening beyond the target still fills only at the target
