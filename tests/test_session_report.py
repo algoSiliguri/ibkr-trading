@@ -180,3 +180,18 @@ def test_printout_lists_each_problem_with_its_bar_time(capsys):
     bars[6] = bar(10, 0, v=0)
     print_report("AAPL", bars, datetime(2025, 11, 24, 17, 0, tzinfo=ET), sessions=1)
     assert "| 2025-11-24 | 78 | 77 | count mismatch; missing 12:50; zero volume 10:00 |" in capsys.readouterr().out
+
+
+def test_open_session_expects_only_bars_that_have_ended():
+    # At 10:00 ET the bars 09:30..09:55 (6) have ended; 10:00 onward is not yet due.
+    now = datetime(2025, 11, 24, 10, 0, tzinfo=ET)
+    [row] = session_report(bars_for(MON, 6), MON, MON, now=now)
+    assert (row.expected, row.actual, row.missing, row.in_progress, row.problems) == (6, 6, (), True, False)
+
+
+def test_open_session_still_reports_a_missing_ended_bar():
+    now = datetime(2025, 11, 24, 10, 2, tzinfo=ET)
+    bars = bars_for(MON, 6)
+    del bars[2]  # 09:40
+    [row] = session_report(bars, MON, MON, now=now)
+    assert row.missing == (datetime(2025, 11, 24, 9, 40, tzinfo=ET),)

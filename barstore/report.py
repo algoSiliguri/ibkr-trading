@@ -25,6 +25,7 @@ class SessionCount:
     duplicates: tuple[datetime, ...] = ()  # bar start times returned more than once
     bad_ohlc: tuple[datetime, ...] = ()  # high/low not bounding the bar, or a price missing
     zero_volume: tuple[datetime, ...] = ()  # volume 0 or missing
+    in_progress: bool = False  # session still open at the report's as-of time
 
     @property
     def problems(self) -> bool:
@@ -51,7 +52,8 @@ def _bad_ohlc(b: Bar) -> bool:
     return b.high < max(b.open, b.close, b.low) or b.low > min(b.open, b.close)
 
 
-def session_report(bars: list[Bar], start: date, end: date) -> list[SessionCount]:
+def session_report(bars: list[Bar], start: date, end: date, now: datetime | None = None) -> list[SessionCount]:
+    """`now` (aware): only bars that have ended by then are expected; later ones are not yet due."""
     by_day: dict[date, list[Bar]] = {}
     for b in bars:
         by_day.setdefault(b.date.astimezone(ET).date(), []).append(b)
@@ -60,12 +62,16 @@ def session_report(bars: list[Bar], start: date, end: date) -> list[SessionCount
     for d in sorted(sched.keys() | by_day.keys()):
         day = by_day.get(d, [])
         expected = _bar_starts(*sched[d]) if d in sched else []
+        in_progress = now is not None and d in sched and sched[d][1] > now
+        if now is not None:
+            expected = [t for t in expected if t + BAR <= now]
         times = Counter(b.date.astimezone(ET) for b in day)
         missing = tuple(t for t in expected if t not in times)
         duplicates = tuple(sorted(t for t, n in times.items() if n > 1))
         bad_ohlc = tuple(sorted({b.date.astimezone(ET) for b in day if _bad_ohlc(b)}))
         zero_volume = tuple(sorted({b.date.astimezone(ET) for b in day if not b.volume}))
-        rows.append(SessionCount(d, len(expected), len(day), missing, duplicates, bad_ohlc, zero_volume))
+        rows.append(SessionCount(d, len(expected), len(day), missing, duplicates, bad_ohlc, zero_volume,
+                                 in_progress))
     return rows
 
 

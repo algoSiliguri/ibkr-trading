@@ -21,12 +21,14 @@ def print_report(symbol: str, bars, now: datetime, sessions: int = 5) -> None:
     window = recent_sessions(now, sessions)  # from the calendar, so edge gaps show as 0
     print(f"# {symbol} 5-minute RTH TRADES ({now.astimezone(ET):%Y-%m-%d %H:%M} ET), {len(bars)} bars\n")
     print("| session | expected | actual | problems |\n|---|---|---|---|")
-    for r in session_report(bars, window[0], window[-1]):
+    for r in session_report(bars, window[0], window[-1], now=now):
         print(f"| {r.session} | {r.expected} | {r.actual} | {describe_problems(r)} |")
 
 
 def describe_problems(r) -> str:
-    parts = [] if r.expected == r.actual else ["count mismatch"]
+    parts = ["in progress"] if r.in_progress else []
+    if r.expected != r.actual:
+        parts.append("count mismatch")
     for label, times in (("missing", r.missing), ("duplicate", r.duplicates),
                          ("bad OHLC", r.bad_ohlc), ("zero volume", r.zero_volume)):
         if times:
