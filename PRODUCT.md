@@ -51,7 +51,7 @@ Settled with the owner on 2026-12-05. Terms are defined in `GLOSSARY.md`. Times 
 
 - **Held-out period:** the last 6 months of stored history are not looked at while rules are developed, and are run once after the rules are frozen. For one stock this is a sanity check; larger-N validation comes from 10–20 stocks.
 - **Variant registry:** every rule variant is declared in a committed, append-only file with a one-line hypothesis before it runs. The report shows the count of variants tried.
-- **Evidence:** 95% bootstrap confidence intervals on net R (10,000 resamples, fixed seed). A direction with fewer than 100 trades is reported as an insufficient sample, with no verdict; that triggers expanding the universe, not loosening rules.
+- **Evidence:** 95% bootstrap confidence intervals on average net R per trade (10,000 resamples, fixed seed). The bootstrap resamples whole sessions, not single trades, because trades in different stocks on the same day are correlated. For each direction, the resample pool is the sessions with at least one trade in that direction, across every stock being evaluated; sessions with no trade are left out. Each resample draws that many sessions with replacement, keeps all their trades, and takes average net R as total net R over total trades. Every interval is reported with its trade count and its count of distinct sessions. Settled with the owner on 2026-12-05 (#55). A direction with fewer than 100 trades is reported as an insufficient sample, with no verdict; that triggers expanding the universe, not loosening rules.
 - **Current scope:** readiness step 1 only. The journal and live shadow get their own spec.
 
 ## Decision rules (step 1 verdict)
