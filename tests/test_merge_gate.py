@@ -1,5 +1,6 @@
 """A PR is merge-ready only when CI passed and Codex reviewed its head commit with nothing unresolved."""
 
+import json
 from pathlib import Path
 
 from scripts.merge_gate import gate
@@ -84,6 +85,7 @@ class FakeGitHub:
         if args[:2] == ("api", "repos/o/r/pulls/31"):
             m = self.mergeable.pop(0) if len(self.mergeable) > 1 else self.mergeable[0]
             return {"state": "open", "draft": False, "head": {"sha": "abc"}, "mergeable": m,
+                    "body": "Closes #15", "created_at": "2026-12-04T00:00:00Z",
                     "labels": [{"name": n} for n in self.labels]}
         if "check-runs" in path:
             return [{"check_runs": GREEN}]
@@ -91,6 +93,16 @@ class FakeGitHub:
             state = '<!-- codex-review-state:v1 {"code_review": {"commit_sha": "abc", "status": "completed", ' \
                     '"has_unresolved_findings": false}} -->'
             return [[{"user": {"login": "chatgpt-codex-connector[bot]"}, "body": state}]]
+        if path.endswith("/pulls/31/files"):
+            return [[{"filename": "scripts/merge_gate.py"}]]
+        if path.endswith("/issues/15"):
+            return TICKET
+        if path.endswith("/issues/15/parent"):
+            return SPEC
+        if path.endswith("/issues/14/sub_issues"):
+            return [SIBLINGS]
+        if "labels=merge-ready" in path:
+            return [[]]
         return None
 
     def deleted_label(self):
@@ -127,3 +139,132 @@ def test_gate_keeps_merge_ready_for_a_clean_mergeable_pr(monkeypatch):
     monkeypatch.setattr(mg, "gh", fake)
     mg.main("o/r", 31)
     assert not fake.deleted_label()
+
+
+def test_real_ping_flow_posts_lineage_and_risk(monkeypatch):
+    import scripts.merge_gate as mg
+
+    posted = {}
+
+    class Recording(FakeGitHub):
+        def __call__(self, *a, data=None):
+            if data and "--input" in a and a[-3].endswith("/comments"):
+                posted["body"] = json.loads(data)["body"]
+            return super().__call__(*a, data=data)
+
+    monkeypatch.setattr(mg, "gh", Recording([True], labels=()))
+    mg.main("o/r", 31)
+    assert "ticket 2 of 3" in posted["body"] and "changes guardrails" in posted["body"]
+
+
+# --- ping content -----------------------------------------------------------------------------------------------
+from scripts.merge_gate import closing_issue, lineage, merge_order, ping_body, risk  # noqa: E402
+
+SPEC = {"number": 14, "title": "Spec: AAPL baseline backtest with report (readiness step 1)"}
+TICKET = {"number": 15, "title": "Trades carry entry, stop, target",
+          "body": "## Parent\n\n#14\n\n## What to build\n\nEach signal becomes a trade with entry, stop and target. "
+                  "More detail follows.\n\n## Acceptance criteria\n- [ ] x"}
+SIBLINGS = [{"number": 13}, {"number": 15}, {"number": 16}]
+
+
+def test_lineage_full_line_for_a_sub_issue_of_a_spec():
+    assert lineage(TICKET, SPEC, SIBLINGS) == (
+        "Step 1 › Spec #14 Spec: AAPL baseline backtest with report (readiness step 1) › ticket 2 of 3 › "
+        "After this: Each signal becomes a trade with entry, stop and target.")
+
+
+def test_lineage_without_a_parent_spec_falls_back_to_the_title():
+    assert lineage(TICKET, None, []) == "No spec: Trades carry entry, stop, target"
+
+
+def test_closing_issue_is_read_from_the_pr_body():
+    assert closing_issue("Does things.\n\nCloses #40") == 40
+    assert closing_issue("no link") is None
+
+
+def test_each_risk_class_and_highest_wins():
+    assert risk(["scripts/merge_gate.py"]) == "changes guardrails"
+    assert risk([".github/workflows/x.yml"]) == "changes guardrails"
+    assert risk(["research/report.py"]) == "changes results"
+    assert risk(["barstore/store.py"]) == "changes results"
+    assert risk(["README.md", "src/foo.py"]) == "plumbing"
+    assert risk(["src/foo.py"]) == "plumbing"
+    assert risk(["src/foo.py", "research/a.py"]) == "changes results"
+    assert risk(["research/a.py", "AGENTS.md", "src/foo.py"]) == "changes guardrails"
+
+
+def _pr(n, risk_, spec, ticket, created):
+    return {"number": n, "risk": risk_, "spec": spec, "ticket": ticket, "created": created}
+
+
+def test_merge_order_guardrails_then_ticket_order_then_oldest():
+    prs = [_pr(30, "plumbing", 14, 3, "2026-12-03"),
+           _pr(31, "plumbing", 14, 1, "2026-12-04"),
+           _pr(32, "changes guardrails", None, 0, "2026-12-05"),
+           _pr(33, "plumbing", None, 0, "2026-12-01")]
+    assert merge_order(prs) == [32, 31, 30, 33]
+    # different specs and a standalone PR: age decides, ticket order only within a spec
+    mixed = [_pr(1, "plumbing", 20, 1, "2026-12-03"), _pr(2, "plumbing", 14, 1, "2026-12-04"),
+             _pr(3, "plumbing", None, 0, "2026-12-02")]
+    assert merge_order(mixed) == [3, 1, 2]
+    assert merge_order([_pr(5, "plumbing", None, 0, "2026-12-02"), _pr(4, "plumbing", None, 0, "2026-12-01")]) == [4, 5]
+
+
+def test_ping_names_lineage_risk_and_order():
+    body = ping_body("abcdef1234", 7, "LINE", "changes results", [8, 7])
+    assert "<!-- merge-ready-ping abcdef1234 -->" in body and "LINE" in body
+    assert "changes results" in body and "run the Try it command" in body and "Merge #8 first" in body
+    assert "Merge order" not in ping_body("abcdef1234", 7, "LINE", "plumbing", [7])
+
+
+def test_a_rename_out_of_guardrails_still_changes_guardrails(monkeypatch):
+    import scripts.merge_gate as mg
+
+    class Fake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            if a[-1].endswith("/pulls/31/files"):
+                return [[{"filename": "docs/ci.yml", "previous_filename": ".github/workflows/ci.yml"}]]
+            return super().__call__(*a, data=data)
+
+    monkeypatch.setattr(mg, "gh", Fake([True]))
+    assert mg.info("o/r", 31)["risk"] == "changes guardrails"
+
+
+def test_no_parent_is_a_404_and_gives_the_fallback_line_but_other_errors_fail(monkeypatch):
+    import subprocess
+
+    import scripts.merge_gate as mg
+
+    def err(text):
+        return subprocess.CalledProcessError(1, "gh", stderr=text)
+
+    class Fake(FakeGitHub):
+        failure = "gh: Not Found (HTTP 404)"
+
+        def __call__(self, *a, data=None):
+            if a[-1].endswith("/issues/15/parent"):
+                raise err(self.failure)
+            return super().__call__(*a, data=data)
+
+    fake = Fake([True])
+    monkeypatch.setattr(mg, "gh", fake)
+    assert mg.info("o/r", 31)["line"] == "No spec: Trades carry entry, stop, target"
+    fake.failure = "HTTP 500"
+    import pytest
+    with pytest.raises(subprocess.CalledProcessError):
+        mg.info("o/r", 31)
+
+
+def test_missing_closing_issue_does_not_stop_the_ping(monkeypatch):
+    import subprocess
+
+    import scripts.merge_gate as mg
+
+    class Fake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            if a[-1].endswith("/issues/15"):
+                raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 404")
+            return super().__call__(*a, data=data)
+
+    monkeypatch.setattr(mg, "gh", Fake([True]))
+    assert mg.info("o/r", 31)["line"].startswith("No spec:")
