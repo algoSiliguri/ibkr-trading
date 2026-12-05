@@ -171,3 +171,48 @@ def test_command_prints_signals_skipped_days_and_gaps_from_the_store(tmp_path, c
     assert "| 2025-11-24 | long | 101 | 99 | 09:45 | 09:50 |" in out
     assert "| 2025-11-25 | opening range missing bar at 09:40 |" in out
     assert "2 sessions, 1 signals (1 long, 0 short), 1 skipped days, 0 gaps" in out
+
+
+def ignored(scan):
+    return [(f"{t:%H:%M}", why) for t, why in scan.ignored]
+
+
+def test_duplicate_bars_before_a_breakout_are_listed_not_silently_skipped():
+    bars = session({"09:45": ("100.5", "101.6", "100.4", "101.5"), "09:50": ("101.5", "101.7", "101.1", "101.4")})
+    bars.insert(3, bars[3])  # 09:45 twice
+    scan = find_signals(bars)
+    assert ignored(scan) == [("09:45", "2 bars for one slot")]
+
+
+def test_bar_with_no_nyse_slot_is_listed():
+    bars = session({}) + [Bar(at(DAY, "09:46"), D(100), D(100), D(100), D(100), D(1), D(100), 1)]
+    assert ignored(find_signals(bars)) == [("09:46", "no NYSE slot")]
+
+
+def test_inconsistent_ohlc_cannot_confirm_a_retest():
+    scan = find_signals(session({"09:45": ("100.5", "101.6", "100.4", "101.5"),
+                                 "09:50": ("101.5", "101.7", "101.6", "101.4")}))  # low 101.6 above close 101.4
+    assert scan.signals == ()
+    assert [(g.direction, f"{g.missing:%H:%M}", g.reason) for g in scan.gaps] == [
+        ("long", "09:50", "bar with inconsistent OHLC")]
+
+
+def test_bar_still_forming_when_stored_cannot_confirm_a_retest():
+    bars = session({"09:45": ("100.5", "101.6", "100.4", "101.5"), "09:50": ("101.5", "101.7", "101.1", "101.4")})
+    scan = find_signals(bars[:5], as_of=at(DAY, "09:52"))  # 09:30-09:50 stored at 09:52
+    assert scan.signals == ()
+    assert [(g.direction, f"{g.missing:%H:%M}", g.reason) for g in scan.gaps] == [
+        ("long", "09:50", "bar still forming when stored")]
+
+
+def test_command_lists_gaps_and_ignored_bars(tmp_path, capsys):
+    from barstore.download import save_bars
+    from research.backtest import main
+
+    store = tmp_path / "AAPL_5min.parquet"
+    bars = session({"09:45": ("100.5", "101.6", "100.4", "101.5")}, omit=("09:50",))
+    save_bars(store, bars + [b for b in bars if b.date == at(DAY, "11:00")])  # 11:00 twice
+    main(["--store", str(store)])
+    out = capsys.readouterr().out
+    assert "| 2025-11-24 | long | 09:45 | 09:50 | missing bar |" in out
+    assert "| 2025-11-24 | 11:00 | 2 bars for one slot |" in out

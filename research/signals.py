@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from barstore.bars import Bar
-from barstore.report import ET, _bar_starts, _schedule
+from barstore.report import BAR, ET, _bad_ohlc, _bar_starts, _schedule
 
 OPENING_RANGE = (time(9, 30), time(9, 35), time(9, 40))
 FIRST_BREAKOUT = time(9, 45)
@@ -58,56 +58,64 @@ class SignalScan:
     skipped_days: tuple[SkippedDay, ...]
     gaps: tuple[Gap, ...]
     sessions: int = 0  # NYSE sessions scanned
+    # Input bars not used: unusable ones from 09:30 to the cut-off, and any with no NYSE slot. (bar start ET, why)
+    ignored: tuple[tuple[datetime, str], ...] = ()
 
 
-def _usable(slot: list[Bar]) -> Bar | None:
-    """The one bar in a slot, or None if it is missing, duplicated or has no OHLC value."""
-    if len(slot) != 1:
-        return None
-    b = slot[0]
-    return None if None in (b.open, b.high, b.low, b.close) else b
-
-
-def _why_unusable(slot: list[Bar]) -> str:
+def _why_unusable(slot: list[Bar], start: datetime, as_of: datetime | None) -> str | None:
+    """None if the slot holds exactly one complete, consistent bar; otherwise why not."""
     if not slot:
         return "missing bar"
     if len(slot) > 1:
         return f"{len(slot)} bars for one slot"
-    return "bar with no OHLC value"
+    if None in (slot[0].open, slot[0].high, slot[0].low, slot[0].close):
+        return "bar with no OHLC value"
+    if _bad_ohlc(slot[0]):
+        return "bar with inconsistent OHLC"
+    if as_of is not None and start + BAR > as_of:
+        return "bar still forming when stored"
+    return None
 
 
-def find_signals(bars: list[Bar]) -> SignalScan:
-    """Every signal, skipped day and gap for the NYSE sessions spanned by `bars`."""
+def find_signals(bars: list[Bar], as_of: datetime | None = None) -> SignalScan:
+    """Every signal, skipped day and gap for the NYSE sessions spanned by `bars`.
+
+    `as_of` (aware): when the bars were stored; a bar that had not ended by then is unusable.
+    """
     if not bars:
         return SignalScan((), (), ())
     by_start: dict[datetime, list[Bar]] = {}
     for b in bars:
         by_start.setdefault(b.date.astimezone(ET), []).append(b)
     days = sorted({t.date() for t in by_start})
-    signals, skipped, gaps = [], [], []
+    signals, skipped, gaps, ignored = [], [], [], []
     schedule = _schedule(days[0], days[-1])
+    slotted = set()
     for day, (open_, close) in sorted(schedule.items()):
         slots = [(t, by_start.get(t, [])) for t in _bar_starts(open_, close)]
+        slotted.update(t for t, _ in slots)
+        slots = [(t, slot, _why_unusable(slot, t, as_of)) for t, slot in slots]
+        ignored += [(t, why) for t, slot, why in slots if slot and why and t.time() <= LAST_RETEST]
         s, sk, g = _scan_session(day, slots)
         signals += s
         skipped += sk
         gaps += g
-    return SignalScan(tuple(signals), tuple(skipped), tuple(gaps), len(schedule))
+    ignored += [(t, "no NYSE slot") for t in by_start if t not in slotted]
+    return SignalScan(tuple(signals), tuple(skipped), tuple(gaps), len(schedule), tuple(sorted(ignored)))
 
 
 def _scan_session(day: date, slots: list[tuple[datetime, list[Bar]]]):
-    by_time = {t.time(): (t, slot) for t, slot in slots}
+    by_time = {t.time(): (slot, why) for t, slot, why in slots}
     or_bars = []
     for hhmm in OPENING_RANGE:
-        t, slot = by_time.get(hhmm, (datetime.combine(day, hhmm, ET), []))
-        b = _usable(slot)
-        if b is None:
-            return [], [SkippedDay(day, f"opening range {_why_unusable(slot)} at {t:%H:%M}")], []
-        or_bars.append(b)
+        slot, why = by_time[hhmm]
+        if why:
+            return [], [SkippedDay(day, f"opening range {why} at {hhmm:%H:%M}")], []
+        or_bars.append(slot[0])
     rng = OpeningRange(max(b.high for b in or_bars), min(b.low for b in or_bars))
     if rng.width == 0:
         return [], [SkippedDay(day, f"zero range width (high = low = {rng.high})")], []
-    window = [(t, slot) for t, slot in slots if FIRST_BREAKOUT <= t.time() <= LAST_RETEST]
+    window = [(t, slot, why) for t, slot, why in slots if FIRST_BREAKOUT <= t.time() <= LAST_RETEST]
     signals, gaps = [], []
     for direction in ("long", "short"):
         out = _scan_direction(day, direction, rng, window)
@@ -121,14 +129,14 @@ def _scan_direction(day, direction, rng: OpeningRange, window) -> Signal | Gap |
     beyond = (lambda c: c > rng.high) if long else (lambda c: c < rng.low)
     near = (lambda b: b.low <= rng.high + tol) if long else (lambda b: b.high >= rng.low - tol)
     breakout = None
-    for t, slot in window:
-        b = _usable(slot)
+    for t, slot, why in window:
+        b = None if why else slot[0]
         if breakout is None:
             if b is not None and beyond(b.close):
                 breakout = t
             continue
         if b is None:
-            return Gap(day, direction, breakout, t, _why_unusable(slot))
+            return Gap(day, direction, breakout, t, why)
         if not beyond(b.close):
             return None  # failed breakout: a close back inside the range ends this direction
         if near(b):

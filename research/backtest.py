@@ -6,9 +6,11 @@ Reads the bar store only; no broker connection.
 """
 
 import argparse
+from datetime import datetime
 from pathlib import Path
 
 from barstore.download import default_store, load_bars
+from barstore.report import ET
 from research.signals import SignalScan, find_signals
 
 
@@ -27,6 +29,9 @@ def print_scan(symbol: str, sessions: int, scan: SignalScan) -> None:
     print("\n## Gaps (direction-day excluded)\n\n| session | direction | breakout | bar | reason |\n|---|---|---|---|---|")
     for g in scan.gaps:
         print(f"| {g.session} | {g.direction} | {g.breakout:%H:%M} | {g.missing:%H:%M} | {g.reason} |")
+    print("\n## Bars not used (unusable up to the 11:30 cut-off, or no NYSE slot)\n\n| session | bar | reason |\n|---|---|---|")
+    for t, why in scan.ignored:
+        print(f"| {t.date()} | {t:%H:%M} | {why} |")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -34,7 +39,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--symbol", default="AAPL")
     p.add_argument("--store", type=Path, default=None, help="default $IBKR_DATA_DIR/<symbol>_5min.parquet")
     a = p.parse_args(argv)
-    scan = find_signals(load_bars(a.store or default_store(a.symbol)))
+    store = a.store or default_store(a.symbol)
+    # Written after the fetch's request: a bar not ended by then was still forming when stored.
+    as_of = datetime.fromtimestamp(store.stat().st_mtime, ET)
+    scan = find_signals(load_bars(store), as_of=as_of)
     print_scan(a.symbol, scan.sessions, scan)
 
 
