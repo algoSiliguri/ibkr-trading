@@ -128,6 +128,10 @@ def test_command_writes_both_runs_to_markdown_and_json(tmp_path, capsys):
     assert rep["baseline"]["trade_rows"][0]["entry_time"] == "2025-11-24T09:55:00-05:00"
     assert "| long | 1 | 0.31 [0.31, 0.31]" in md.split("## Sensitivity")[0]
     assert "| long | 1 | 0.30 [0.30, 0.30]" in md.split("## Sensitivity")[1]
+    html = (tmp_path / "out" / "AAPL_report.html").read_text()
+    base_html, sens_html = html.split('<section id="sensitivity">')
+    assert "<td>0.31</td>" in base_html and "<td>0.30</td>" not in base_html
+    assert "<td>0.30</td>" in sens_html and "$0.02/share" in sens_html
     assert "Sensitivity: slippage" not in capsys.readouterr().out.split("## Sensitivity")[0]
 
 
