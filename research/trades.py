@@ -14,6 +14,8 @@ from barstore.bars import Bar
 from barstore.report import BAR, ET, _bar_starts, _schedule
 from research.signals import Signal, _why_unusable
 
+TARGET_R = 2  # target distance in multiples of risk
+
 
 @dataclass(frozen=True)
 class Costs:
@@ -125,7 +127,7 @@ def _trade(s: Signal, slots, costs: Costs, ambiguous_as_target: bool = False) ->
     if shares < 1:
         return SkippedSignal(s, f"sizing gives {shares} shares (risk {_fmt(risk)} per share, "
                                 f"${_fmt(costs.risk_per_trade)} per trade)")
-    target = entry_open + sign * 2 * risk
+    target = entry_open + sign * TARGET_R * risk
     slip = costs.slippage_per_share
     past = (lambda p, level: p <= level) if long else (lambda p, level: p >= level)  # at or beyond, against a long
     beyond = (lambda p, level: p >= level) if long else (lambda p, level: p <= level)  # at or beyond, for a long
