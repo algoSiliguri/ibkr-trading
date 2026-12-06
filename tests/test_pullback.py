@@ -359,8 +359,35 @@ def test_a_position_that_exits_at_the_open_frees_its_slot_for_an_entry_at_that_o
     first = several(T_MON, [3]).trades[0]  # entry Tue 10, exits Fri 13 close
     later = several(T_WED, [2]).trades[0]  # entry Thu 12: first is still open
     assert as_traded([first, later], max_open=1).skipped[0][0] is later
-    by_target = replace(first, exit_reason="target", exit_session=later.entry_session)
+    opening = et(later.entry_session, 9, 30)
+    by_target = replace(first, exit_reason="target", exit_session=later.entry_session, exit_time=opening)
     assert as_traded([by_target, later], max_open=1).skipped == ()  # exits at that day's open
+    by_gap_stop = replace(first, exit_reason="stop", exit_session=later.entry_session, exit_time=opening)
+    assert as_traded([by_gap_stop, later], max_open=1).skipped == ()  # a stop filled at the open frees it too
+    by_close_stop = replace(by_gap_stop, exit_time=et(later.entry_session, 16))
+    assert as_traded([by_close_stop, later], max_open=1).skipped[0][0] is later
+
+
+def test_a_gap_holds_its_slot_only_through_its_last_possible_exit_session():
+    m = [Market(T_MON, dip=d) for d in (3, 1)]
+    actual = {f"S{i}": x.bars() for i, x in enumerate(m)}
+    actual["S0"] = [b for b in actual["S0"] if b.date.astimezone(ET).date() != m[0].day(2)]
+    sc = find_signals(actual, actual, members, COSTS, span=(T_MON, T_MON))
+    r = simulate_trades(actual, sc.signals, COSTS)
+    gap, held = r.gaps[0], r.trades[0]
+    assert gap.last_exit_session == m[0].day(4)  # entry Tue 10: the 4th session is Fri 13
+    before = replace(held, entry_session=gap.last_exit_session)
+    after = replace(held, entry_session=gap.last_exit_session + timedelta(days=3))
+    assert as_traded([held, before], [gap], max_open=2).skipped[0][0] is before
+    assert as_traded([after], [gap], max_open=1).skipped == ()
+
+
+def test_an_entry_day_bar_with_a_usable_open_but_a_bad_later_field_is_a_gap_not_a_skip():
+    m = Market(T_MON)
+    bars = [replace(b, close=None) if b.date.astimezone(ET).date() == m.day(1) else b for b in m.actual()["XYZ"]]
+    sc = scan(m)
+    r = simulate_trades({"XYZ": bars}, sc.signals, COSTS)
+    assert r.skipped_signals == () and [(g.missing, g.entry_session) for g in r.gaps] == [(m.day(1), m.day(1))]
 
 
 def test_a_trade_with_a_later_data_gap_still_holds_its_as_traded_slot():

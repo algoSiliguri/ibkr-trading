@@ -15,7 +15,7 @@ session's close counts toward the next session for the 5-session lookback.
 
 from bisect import bisect_left
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_FLOOR, Decimal
 from fractions import Fraction
 from typing import Callable, Mapping, Sequence
@@ -156,6 +156,7 @@ class TradeGap:
     missing: date
     reason: str
     entry_session: date | None = None  # when the position would have opened
+    last_exit_session: date | None = None  # the latest session it could have exited (time or Friday rule)
 
 
 @dataclass(frozen=True)
@@ -353,7 +354,8 @@ def simulate_trades(actual: Mapping[str, Sequence[Bar]], signals: Sequence[Signa
     for s in signals:
         out = _trade(cal, by_day.get(s.symbol, {}), s, costs, (filings or {}).get(s.symbol, ()))
         if isinstance(out, TradeGap):
-            out = replace(out, entry_session=cal.days[cal.index(s.session) + 1])
+            ti = cal.index(s.session)
+            out = replace(out, entry_session=cal.days[ti + 1], last_exit_session=cal.days[_last_exit_index(cal, ti)])
         {Trade: trades, SkippedSignal: skipped, TradeGap: gaps}[type(out)].append(out)
     return TradeRun(tuple(trades), tuple(skipped), tuple(gaps))
 
@@ -368,9 +370,11 @@ def _trade(cal: Calendar, bars: Mapping[date, list[Bar]], s: Signal, costs: Cost
         return SkippedSignal(s, f"entry day {cal.days[entry]} is a {cal.days[entry]:%A}: entries are Monday to Thursday")
     if why := event_skip_reason(cal, ti, filings):
         return SkippedSignal(s, why)
-    bar, why = _slot(bars, cal.days[entry])
-    if why:
-        return SkippedSignal(s, f"entry bar {cal.days[entry]}: {why}")
+    got = bars.get(cal.days[entry], [])  # only the open is known at entry: later fields are checked while holding
+    if len(got) != 1 or got[0].open is None or got[0].open <= 0:
+        return SkippedSignal(s, f"entry bar {cal.days[entry]}: "
+                                f"{'no bar' if not got else 'duplicate bars' if len(got) > 1 else 'no usable open'}")
+    bar = got[0]
     if bar.open >= s.average:
         return SkippedSignal(s, f"entry open {_fmt(bar.open)} is at or above the 5-day average {_fmt(s.average)}: "
                                 "target already reached")
@@ -408,28 +412,35 @@ def _trade(cal: Calendar, bars: Mapping[date, list[Bar]], s: Signal, costs: Cost
     raise AssertionError("unreachable: the last exit day always exits")
 
 
+def _holds(x: Trade | TradeGap, day: date) -> bool:
+    """Whether a taken position still uses a slot at `day`'s open. An exit at the open frees it; a gap keeps it
+    until the close of its last possible exit session."""
+    if isinstance(x, TradeGap):
+        return x.last_exit_session is None or x.last_exit_session >= day
+    return x.exit_session > day or (x.exit_session == day and x.exit_time.astimezone(ET).time() > time(9, 30))
+
+
 def as_traded(trades: Sequence[Trade], gaps: Sequence[TradeGap] = (), max_new: int = MAX_NEW_PER_DAY,
               max_open: int = MAX_OPEN) -> AsTraded:
     """Beside the verdict run: at most `max_new` new entries a day (lowest RSI first) and `max_open` open positions.
     Slots are given out from what was known at each entry, so a trade that later turns out to have a data gap still
-    holds its slot (open from its entry, exit unknown) and never lets a lower-ranked trade take its place."""
+    holds its slot (open from its entry until its last possible exit session) and never lets a lower-ranked trade take its place."""
     candidates = [(t.signal.rsi, t.signal.symbol, t.entry_session, t) for t in trades]
     candidates += [(g.signal.rsi, g.signal.symbol, g.entry_session, g) for g in gaps if g.entry_session]
-    taken: list[tuple[date, Trade | None]] = []  # (entry session, the trade; None for a gap: exit unknown)
+    taken: list[tuple[date, Trade | TradeGap]] = []
     out: list[Trade] = []
     skipped: list[tuple[Trade, str]] = []
     for day in sorted({c[2] for c in candidates}):
         new = 0
         for _, _, _, c in sorted((c for c in candidates if c[2] == day), key=lambda c: c[:2]):
-            open_now = sum(1 for e, x in taken if e < day and (x is None or x.exit_session > day
-                                                                     or (x.exit_session == day and x.exit_reason != "target")))
+            open_now = sum(1 for e, x in taken if e < day and _holds(x, day))
             reason = None
             if new >= max_new:
                 reason = f"as-traded: {max_new} new entries already taken on {day}"
             elif open_now + new >= max_open:
                 reason = f"as-traded: {open_now + new} positions already open on {day}"
             if reason is None:
-                taken.append((day, c if isinstance(c, Trade) else None))
+                taken.append((day, c))
                 new += 1
                 if isinstance(c, Trade):
                     out.append(c)
