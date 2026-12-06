@@ -46,6 +46,9 @@ def test_every_session_direction_day_signal_and_bar_is_accounted_for(variant, s)
     or_slots = slots(day)[:len(OPENING_RANGE)]
     if any(t not in by_time or t in unusable for t in or_slots):
         assert day in skipped
+    else:  # all three bars usable: skipped exactly when the range has zero width
+        or_bars = [b for b in bars if b.date.astimezone(ET) in or_slots]
+        assert (day in skipped) == (max(b.high for b in or_bars) == min(b.low for b in or_bars))
     # Every doubled or bad bar up to the retest cut-off is listed as ignored, not silently used or dropped.
     # ... exactly once each, and nothing else is: a usable on-grid bar is never listed.
     expected = {t for t in unusable if t.time() <= LAST_RETEST and t in set(slots(day))}
@@ -56,7 +59,12 @@ def test_every_session_direction_day_signal_and_bar_is_accounted_for(variant, s)
     assert all(n == 1 for n in per_day.values()), per_day  # one of signal, gap or nothing
     assert not any(d in skipped for d, _ in per_day)  # a skipped session has no direction-days
 
+    # Every exclusion names its session and a reason.
+    assert all(isinstance(x, tuple) for x in (scan.signals, scan.skipped_days, scan.gaps, scan.ignored))
+    assert all(d.reason for d in scan.skipped_days) and all(g.session == day and g.reason for g in scan.gaps)
+
     run = simulate_trades(bars, scan.signals, costs(variant))
+    assert all(x.reason for x in run.skipped_signals) and all(g.reason for g in run.gaps)
     outcomes = Counter([*(t.signal for t in run.trades), *(x.signal for x in run.skipped_signals),
                         *(g.signal for g in run.gaps)])
     assert outcomes == Counter(scan.signals)  # each signal exactly once
@@ -91,9 +99,15 @@ FIRST, LAST = DAYS  # Monday 2025-11-24 and Friday 2025-11-28
 BETWEEN = (date(2025, 11, 25), date(2025, 11, 26))  # NYSE sessions with no bars here; 2025-11-27 is Thanksgiving
 
 
-@given(first=sessions(defects=False, day=FIRST), last=sessions(defects=False, day=LAST))
-def test_a_session_with_no_bars_inside_the_span_is_counted_and_reported_as_skipped(variant, first, last):
+@given(first=sessions(day=FIRST), last=sessions(day=LAST))
+def test_a_multi_day_span_keeps_every_day_and_reports_the_sessions_with_no_bars(variant, first, last):
+    """Sessions are independent: scanning the span gives each day's own results, nothing lost or merged, and the
+    sessions in between with no bars are counted and reported as skipped."""
     scan = find_signals(first[1] + last[1], tolerance=variant.tolerance, span=(FIRST, LAST))
     assert scan.sessions == 4  # 24, 25, 26 and 28 November 2025: a calendar fact, not computed here
-    skipped = {d.session for d in scan.skipped_days}
-    assert set(BETWEEN) <= skipped and not {s.session for s in scan.signals} & set(BETWEEN)
+    assert sorted(d.session for d in scan.skipped_days if d.session in BETWEEN) == list(BETWEEN)
+    days = [find_signals(b, tolerance=variant.tolerance, span=(d, d)) for d, b in (first, last)]
+    assert scan.signals == days[0].signals + days[1].signals
+    assert scan.gaps == days[0].gaps + days[1].gaps
+    assert [d for d in scan.skipped_days if d.session not in BETWEEN] == [*days[0].skipped_days, *days[1].skipped_days]
+    assert scan.ignored == tuple(sorted(days[0].ignored + days[1].ignored))

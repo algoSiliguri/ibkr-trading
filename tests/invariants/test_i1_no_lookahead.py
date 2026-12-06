@@ -25,8 +25,8 @@ def test_signals_and_gaps_before_a_cut_do_not_change_when_later_bars_are_removed
     cut_scan = find_signals(before(bars, t), tolerance=variant.tolerance, span=(day, day))
     if t <= times[len(OPENING_RANGE) - 1] or not before(bars, t):
         # The opening range is not complete before t, or nothing at all came before it: nothing can be decided yet.
-        # (An empty input reports no sessions even with a span; that is the scanner's contract for no data, #FOLLOWUP.)
-        assert not cut_scan.signals and not cut_scan.gaps
+        # (An empty input reports no sessions even with a span; tracked in #79.)
+        assert (cut_scan.signals, cut_scan.gaps) == ((), ())
         return
     assert set(cut_scan.signals) == {x for x in full.signals if x.retest < t}
     assert {g for g in cut_scan.gaps if g.missing < t} == {g for g in full.gaps if g.missing < t}
@@ -55,9 +55,11 @@ def test_whatever_a_prefix_of_the_day_decides_stays_decided_when_later_bars_arri
         prefix = before(bars, t)
         p_scan = find_signals(prefix, tolerance=variant.tolerance, span=(day, day))
         p_run = simulate_trades(prefix, p_scan.signals, costs(variant))
-        assert set(p_run.trades) <= set(f_run.trades)
-        assert {g for g in p_run.gaps if g.missing < t} <= set(f_run.gaps)
-        assert {x for x in p_run.skipped_signals if x.signal.retest + BAR < t} <= set(f_run.skipped_signals)
+        # What the prefix settled equals what the full day settled before t: nothing added, dropped or changed.
+        assert set(p_run.trades) == {x for x in f_run.trades if x.exit_time < t}
+        assert {g for g in p_run.gaps if g.missing < t} == {g for g in f_run.gaps if g.missing < t}
+        assert {x for x in p_run.skipped_signals if x.signal.retest + BAR < t} == {
+            x for x in f_run.skipped_signals if x.signal.retest + BAR < t}
 
 
 @given(s=sessions(), cut=st.integers(0, 200))
@@ -78,3 +80,23 @@ def test_a_trade_is_decided_only_by_bars_up_to_its_exit(variant, s, cut):
             assert len(cut_run.skipped_signals) == 1 and not cut_run.gaps
         else:
             assert [g.missing for g in cut_run.gaps] == [t] and not cut_run.skipped_signals
+
+
+@given(s=sessions(), cut=st.integers(0, 200))
+def test_a_bar_not_finished_when_the_bars_were_stored_is_never_used(variant, s, cut):
+    """`as_of` (when the bars were stored) acts as a cut: a bar that had not ended by then decides nothing, exactly
+    as if it were absent (only the reason it is unusable differs)."""
+    day, bars = s
+    t = slots(day)[cut % len(slots(day))]
+    prefix = before(bars, t)
+    stored = find_signals(bars, as_of=t, tolerance=variant.tolerance, span=(day, day))
+    cut_scan = find_signals(prefix, tolerance=variant.tolerance, span=(day, day))
+    assert set(stored.signals) == set(cut_scan.signals)
+    assert {(g.direction, g.breakout, g.missing) for g in stored.gaps} == {
+        (g.direction, g.breakout, g.missing) for g in cut_scan.gaps}
+    if prefix:  # an empty prefix reports no sessions at all (#79)
+        assert [d.session for d in stored.skipped_days] == [d.session for d in cut_scan.skipped_days]
+    s_run = simulate_trades(bars, stored.signals, costs(variant), as_of=t)
+    c_run = simulate_trades(prefix, cut_scan.signals, costs(variant))
+    assert set(s_run.trades) == set(c_run.trades)
+    assert {(g.signal, g.missing) for g in s_run.gaps} == {(g.signal, g.missing) for g in c_run.gaps}

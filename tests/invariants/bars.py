@@ -6,12 +6,15 @@ calendar and `barstore.report`, rule settings from the variant registry.
 """
 
 from datetime import UTC, date, timedelta
+from zoneinfo import ZoneInfo
+
+import exchange_calendars as xc
 from decimal import Decimal
 
 from hypothesis import strategies as st
 
 from barstore.bars import Bar
-from barstore.report import BAR, _bar_starts, _schedule
+from barstore.report import BAR
 from research.trades import load_costs
 from research.variants import load_registry
 
@@ -25,8 +28,19 @@ def costs(variant):
     return load_costs(variant.id)
 
 
+NEW_YORK = ZoneInfo("America/New_York")
+_NYSE = xc.get_calendar("XNYS")
+
+
 def slots(day: date):
-    return _bar_starts(*_schedule(day, day)[day])
+    """Every 5-minute bar start of the NYSE session on `day`, New York time, built here from the exchange calendar
+    rather than with the helpers the code under test uses, so a shared off-by-one can't hide."""
+    open_, close = (_NYSE.session_open(day).tz_convert(NEW_YORK).to_pydatetime(),
+                    _NYSE.session_close(day).tz_convert(NEW_YORK).to_pydatetime())
+    out = [open_]
+    while out[-1] + BAR < close:
+        out.append(out[-1] + BAR)
+    return out
 
 
 def bar(t, o, h, low, c) -> Bar:
