@@ -1,0 +1,10 @@
+# Gaps and errors in the committed source tables, each fixed here by name, with the evidence. A correction is added
+# only when the source contradicts itself or an official notice. Ticker changes live in ticker_changes.csv.
+# action add: a change the source lacks. in_table says whether constituents.csv already reflects it (no = the
+#   snapshot is older than the change, so today's list is adjusted too).
+# action redate: the source gives the announcement date; effective is what the change row says, new_effective the real one.
+action,effective,added,removed,new_effective,in_table,evidence
+add,2024-07-08,SW,WRK,,yes,"WestRock merged into Smurfit Westrock, which joined the S&P 500 on 2024-07-08 (Smurfit Westrock Q2 2024 results); changes.csv has no row; WestRock was an S&P 500 member in 2019 (SPY holdings, Jan 2019)."
+add,2026-12-02,SN,AES,,no,"S&P DJI notice 2026-11-23: SharkNinja set to join the S&P 500, replacing AES. Source tables end before it."
+add,2026-12-04,RKT,TECH,,no,"S&P DJI notice 2026-12-01: Rocket Companies set to join the S&P 500, replacing Bio-Techne (TECH). Source tables end before it."
+redate,2026-10-30,OKTA,KVUE,2026-11-04,yes,"S&P DJI notice 2026-10-30 is the announcement; Okta joins at the open of 2026-11-04, which is also constituents.csv's date added."
