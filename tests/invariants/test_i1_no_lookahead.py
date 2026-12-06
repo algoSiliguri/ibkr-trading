@@ -25,9 +25,7 @@ def test_signals_and_gaps_before_a_cut_do_not_change_when_later_bars_are_removed
     t = times[cut % len(times)]
     full = find_signals(bars, tolerance=variant.tolerance, span=(day, day))
     cut_scan = find_signals(before(bars, t), tolerance=variant.tolerance, span=(day, day))
-    if t <= times[len(OPENING_RANGE) - 1] or not before(bars, t):
-        # The opening range is not complete before t, or nothing at all came before it: nothing can be decided yet.
-        # (An empty input reports no sessions even with a span; tracked in #79.)
+    if t <= times[len(OPENING_RANGE) - 1]:  # the opening range is not complete before t: nothing is decided yet
         assert (cut_scan.signals, cut_scan.gaps) == ((), ())
         return
     assert set(cut_scan.signals) == {x for x in full.signals if x.retest < t}
@@ -96,8 +94,7 @@ def test_a_bar_not_finished_when_the_bars_were_stored_is_never_used(variant, s, 
     assert set(stored.signals) == set(cut_scan.signals)
     assert {(g.direction, g.breakout, g.missing) for g in stored.gaps} == {
         (g.direction, g.breakout, g.missing) for g in cut_scan.gaps}
-    if prefix:  # an empty prefix reports no sessions at all (#79)
-        assert [d.session for d in stored.skipped_days] == [d.session for d in cut_scan.skipped_days]
+    assert [d.session for d in stored.skipped_days] == [d.session for d in cut_scan.skipped_days]
     s_run = simulate_trades(bars, stored.signals, costs(variant), as_of=t)
     c_run = simulate_trades(prefix, cut_scan.signals, costs(variant))
     assert set(s_run.trades) == set(c_run.trades)
