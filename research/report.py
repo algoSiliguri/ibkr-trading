@@ -37,15 +37,20 @@ def metrics(r: list[float]) -> dict:
             "max_drawdown_r": dd}
 
 
-def bootstrap(r: list[float], resamples: int = RESAMPLES, seed: int = SEED) -> dict:
-    """95% percentile interval per metric. Expectancy, win rate and reward-to-risk resample trades
-    individually; maximum drawdown resamples circular blocks of sqrt(n) trades."""
+def bootstrap(r: list[float], resamples: int = RESAMPLES, seed: int = SEED, days: list | None = None) -> dict:
+    """95% percentile interval per metric. Expectancy, win rate and reward-to-risk resample whole sessions
+    (`days[i]` is the session of trade `r[i]`; omitted, every trade is its own session), keeping all their
+    trades; maximum drawdown resamples circular blocks of sqrt(n) trades."""
     rng = random.Random(seed)
     n = len(r)
+    by: dict = {}
+    for i, x in enumerate(r):
+        by.setdefault(i if days is None else days[i], []).append(x)
+    groups = list(by.values())
     block = max(1, math.isqrt(n))  # drawdown depends on order: resample contiguous blocks to keep loss streaks
     draws = {k: [] for k in METRICS}
     for _ in range(resamples):
-        iid = metrics(rng.choices(r, k=n))
+        iid = metrics([x for g in rng.choices(groups, k=len(groups)) for x in g])
         starts = [rng.randrange(n) for _ in range(-(-n // block))]
         blocked = [r[(s + j) % n] for s in starts for j in range(block)][:n]
         m = {**iid, "max_drawdown_r": metrics(blocked)["max_drawdown_r"]}
@@ -66,8 +71,9 @@ def _interval(v: list[float]):
 def _direction(trades: list, resamples: int) -> dict:
     r = [float(t.net_r) for t in trades]
     m = metrics(r)
-    ci = bootstrap(r, resamples) if r else dict.fromkeys(METRICS)
-    out = {"trades": m["trades"]}
+    days = [t.signal.session for t in trades]
+    ci = bootstrap(r, resamples, days=days) if r else dict.fromkeys(METRICS)
+    out = {"trades": m["trades"], "sessions": len(set(days))}
     for k in METRICS:
         out[k] = m[k]
         out[f"{k}_ci"] = list(ci[k]) if ci[k] else None
@@ -130,18 +136,18 @@ def simulate_both(bars, scan: SignalScan, costs: Costs, as_of=None) -> tuple[Tra
 def render_markdown(rep: dict) -> str:
     out = [f"# {rep['symbol']} report, variant #{rep['variant']} "
            f"({rep['variants_tried']} variant{'s' if rep['variants_tried'] != 1 else ''} tried, {rep['period']} period)\n",
-           f"{rep['sessions']} sessions. Net R after commission and slippage. Intervals: 95% bootstrap, "
+           f"{rep['sessions']} sessions. Net R after commission and slippage. Intervals: 95% bootstrap (whole sessions; maximum drawdown: blocks of trades), "
            f"{rep['bootstrap']['resamples']:,} resamples, seed {rep['bootstrap']['seed']}. "
            f"A direction with fewer than {rep['min_trades']} trades is an Insufficient sample: no verdict.\n"]
     for key, title in (("baseline", "Baseline"), ("sensitivity", "Sensitivity")):
         run = rep[key]
         out.append(f"## {title}: slippage ${Decimal(run['slippage_per_share']):.2f}/share per side\n")
-        out.append("| direction | trades | expectancy R [95% CI] | win rate [95% CI] | reward-to-risk [95% CI] "
-                   "| max drawdown R [95% CI] | sample | verdict |\n|---|---|---|---|---|---|---|---|")
+        out.append("| direction | trades | sessions | expectancy R [95% CI] | win rate [95% CI] | reward-to-risk [95% CI] "
+                   "| max drawdown R [95% CI] | sample | verdict |\n|---|---|---|---|---|---|---|---|---|")
         for d in ("long", "short"):
             m = run[d]
             cell = lambda k, pct=False: _cell(m[k], m[f"{k}_ci"], pct)
-            out.append(f"| {d} | {m['trades']} | {cell('expectancy_r')} | {cell('win_rate', True)} "
+            out.append(f"| {d} | {m['trades']} | {m['sessions']} | {cell('expectancy_r')} | {cell('win_rate', True)} "
                        f"| {cell('reward_to_risk')} | {cell('max_drawdown_r')} | {m['sample']} "
                        f"| {m['verdict'] or 'none'} |")
         c = run["counts"]

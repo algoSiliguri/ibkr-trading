@@ -11,14 +11,14 @@ ROW = {"session": "2025-03-03", "direction": "long", "entry_time": "2025-03-03T0
 
 
 def _dir(trades, sample, verdict=None):
-    return {"trades": trades, "expectancy_r": 0.3129, "expectancy_r_ci": [-0.5, 1.25], "win_rate": 0.6,
+    return {"trades": trades, "sessions": trades - 1 if trades > 1 else trades, "expectancy_r": 0.3129, "expectancy_r_ci": [-0.5, 1.25], "win_rate": 0.6,
             "win_rate_ci": [0.2, 0.9], "reward_to_risk": 1.17, "reward_to_risk_ci": [0.4, 2.5],
             "max_drawdown_r": 2.0, "max_drawdown_r_ci": [1.0, 3.5], "expectancy_ci": [-0.5, 1.25],
             "sample": sample, "verdict": verdict}
 
 
 def _run(slip, long_sample="Insufficient sample"):
-    short = {"trades": 0, **dict.fromkeys(("expectancy_r", "win_rate", "reward_to_risk", "max_drawdown_r"))}
+    short = {"trades": 0, "sessions": 0, **dict.fromkeys(("expectancy_r", "win_rate", "reward_to_risk", "max_drawdown_r"))}
     for k in ("expectancy_r", "win_rate", "reward_to_risk", "max_drawdown_r"):
         short[f"{k}_ci"] = None
     short.update(expectancy_ci=None, sample="Insufficient sample", verdict=None)
@@ -49,7 +49,7 @@ def test_page_makes_no_external_requests():
 def test_values_match_the_json():
     html = render_html(REP)
     for text in ("0.31 [-0.50, 1.25]", "60.0% [20.0%, 90.0%]", "1.17 [0.40, 2.50]", "2.00 [1.00, 3.50]",
-                 "3 variants tried", "<td>0.31</td>", "exit bar start", "78 sessions", "$0.01/share", "$0.02/share", "101.51", "104.5", "66",
+                 "3 variants tried", "<td>0.31</td>", "exit bar start", "78 sessions", "1 in 1 sessions", "$0.01/share", "$0.02/share", "101.51", "104.5", "66",
                  "2025-03-03T09:55:00-05:00", "sized under one share", "bar missing", "2025-03-06T10:05:00-05:00"):
         assert text in html, text
     assert "missing opening range bar &lt;x&gt;" in html  # escaped, not injected

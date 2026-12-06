@@ -46,7 +46,9 @@ def test_bootstrap_constant_sample_is_a_point():
 
 
 class _T:
-    def __init__(self, i): self.net_r = D(1 if i % 2 else -1)
+    def __init__(self, i):
+        self.net_r = D(1 if i % 2 else -1)
+        self.signal = type("S", (), {"session": i})()
 
 
 def _direction(n):
@@ -126,8 +128,8 @@ def test_command_writes_both_runs_to_markdown_and_json(tmp_path, capsys):
     assert rep["baseline"]["long"]["expectancy_r"] == pytest.approx(30.98 / 99)
     assert rep["sensitivity"]["long"]["expectancy_r"] == pytest.approx(29.66 / 99)
     assert rep["baseline"]["trade_rows"][0]["entry_time"] == "2025-11-24T09:55:00-05:00"
-    assert "| long | 1 | 0.31 [0.31, 0.31]" in md.split("## Sensitivity")[0]
-    assert "| long | 1 | 0.30 [0.30, 0.30]" in md.split("## Sensitivity")[1]
+    assert "| long | 1 | 1 | 0.31 [0.31, 0.31]" in md.split("## Sensitivity")[0]
+    assert "| long | 1 | 1 | 0.30 [0.30, 0.30]" in md.split("## Sensitivity")[1]
     html = (tmp_path / "out" / "AAPL_report.html").read_text()
     base_html, sens_html = html.split('<section id="sensitivity">')
     assert "<td>0.31</td>" in base_html and "<td>0.30</td>" not in base_html
@@ -141,3 +143,38 @@ def test_drawdown_interval_keeps_loss_streaks_and_undefined_ratio_has_no_interva
     assert hi >= 40
     rare = [2.0] * 99 + [-1.0]  # ~37% of resamples draw no loss: reward-to-risk undefined
     assert bootstrap(rare, resamples=300)["reward_to_risk"] is None
+
+
+def test_bootstrap_resamples_whole_sessions_and_widens_interval():
+    r = [x for i in range(100) for x in ([1.0, 1.0] if i % 2 else [-1.0, -1.0])]
+    days = [i // 2 for i in range(200)]
+    s = bootstrap(r, 1000, days=days)["expectancy_r"]
+    t = bootstrap(r, 1000)["expectancy_r"]
+    assert s[1] - s[0] > 1.2 * (t[1] - t[0])
+
+
+def test_one_trade_per_session_matches_pre_change_per_trade_intervals():
+    r = [1.0, -1.0, 2.0, -0.5, 0.3, -1.0, 1.5, -1.0, 0.8, -1.0]
+    # Pinned from the per-trade bootstrap before this change (500 resamples, default seed).
+    assert bootstrap(r, 500, days=list(range(10))) == {
+        "expectancy_r": (-0.55, 0.74), "win_rate": (0.2, 0.8),
+        "reward_to_risk": (0.6333333333333334, 2.1212121212121215), "max_drawdown_r": (1.0, 3.7)}
+
+
+def test_unequal_sessions_weight_by_trades():
+    from research.pool_verdict import session_bootstrap
+    # Session a: 3 trades of +1; session b: 1 trade of -1. Only draws are (a,a)=1, (a,b)=0.5, (b,b)=-1 (total/trades).
+    lo, hi = session_bootstrap([1.0, 1.0, 1.0, -1.0], ["a", "a", "a", "b"], 400)
+    assert (lo, hi) == (-1.0, 1.0)
+
+
+def test_direction_reports_distinct_sessions_and_pool_leaves_out_no_trade_sessions():
+    from research.pool_verdict import session_bootstrap
+    # Sessions with no trade never appear in `days`, so they cannot be drawn: 2 sessions, 3 trades.
+    lo, hi = session_bootstrap([1.0, 1.0, -1.0], ["d1", "d1", "d2"], 200)
+    assert (lo, hi) == (-1.0, 1.0)  # only d1 (avg 1) and d2 (avg -1) can be drawn: no zero-trade session
+    from research.report import _direction
+    from types import SimpleNamespace as NS
+    t = lambda d, r: NS(net_r=r, signal=NS(session=d))
+    out = _direction([t("d1", 1), t("d1", 1), t("d2", -1)], 50)
+    assert (out["trades"], out["sessions"]) == (3, 2)

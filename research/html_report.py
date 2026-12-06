@@ -46,7 +46,7 @@ def _cards(run: dict, min_trades: int) -> str:
         m = run[d]
         flag = (f'<span class="warn">Insufficient sample: {m["trades"]} of {min_trades} trades, no verdict</span>'
                 if m["sample"] == "Insufficient sample" else f'<span class="ok">{_e(m["sample"])}</span>')
-        rows = [("Trades", str(m["trades"])), ("Expectancy (R)", _val(m, "expectancy_r")),
+        rows = [("Trades", f'{m["trades"]} in {m.get("sessions", m["trades"])} sessions'), ("Expectancy (R)", _val(m, "expectancy_r")),
                 ("Win rate", _val(m, "win_rate", True)), ("Reward-to-risk", _val(m, "reward_to_risk")),
                 ("Max drawdown (R)", _val(m, "max_drawdown_r")), ("Interval result", m["verdict"] or "none (no strategy verdict)")]
         dl = "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in rows)
