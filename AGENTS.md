@@ -26,6 +26,7 @@ Continue from the issue and PR comments. A session that changed something (a pus
 
 - Work from an issue. Use branch `<issue>-<slug>` and open a PR with `Closes #<issue>`.
 - The PR shows evidence for each acceptance criterion: test names, command output, observed data.
+- The last ticket of every spec includes a whole-outcome demo: one command, its real output, and what it means against the spec's goal. That PR answers "Look at this".
 - Agents never merge and never push to `main`. The owner merges.
 - Trivial changes don't need a separate review.
 
