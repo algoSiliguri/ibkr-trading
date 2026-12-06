@@ -231,7 +231,8 @@ def test_entry_opening_at_the_stop_is_skipped_and_one_cent_above_trades(variant,
     """PRODUCT.md "Entry": skipped and reported "if that bar ... opens at or beyond the stop"."""
     day, high, low, _, stop, _ = data.draw(trade_setups(variant))
     at_stop = _run(variant, day, high, low, stop)
-    assert at_stop.trades == () and len(at_stop.skipped_signals) == 1 and at_stop.skipped_signals[0].reason
+    assert at_stop.trades == () and [(x.signal.direction, bool(x.reason)) for x in at_stop.skipped_signals] == [
+        ("long", True)]
     assert _trade(variant, day, high, low, stop + CENT) is not None
 
 
@@ -244,4 +245,30 @@ def test_one_share_at_exactly_the_risk_budget_and_skipped_one_cent_above(variant
     one = _trade(variant, day, high, low, stop + budget)
     assert one is not None and one.shares == 1
     over = _run(variant, day, high, low, stop + budget + CENT)
-    assert over.trades == () and len(over.skipped_signals) == 1 and over.skipped_signals[0].reason
+    assert over.trades == () and [(x.signal.direction, bool(x.reason)) for x in over.skipped_signals] == [
+        ("long", True)]
+
+
+@given(r=ranges())
+def test_an_unusable_entry_bar_skips_the_signal_with_a_reason(variant, r):
+    """PRODUCT.md "Entry": "Skipped and reported if that bar is missing"; an inconsistent bar is unusable too."""
+    day, high, low = r
+    b = at(day, FIRST_BREAKOUT)
+    retest = (high + CENT, high + CENT, high, high + CENT)
+    bars = build(day, high, low, {b: up(high + CENT), b + BAR: retest, b + 2 * BAR: (high, high - CENT, high, high)},
+                 after=high)
+    scan = find_signals(bars, tolerance=variant.tolerance)
+    run = simulate_trades(bars, [x for x in scan.signals if x.direction == "long"], costs(variant))
+    assert run.trades == () and [(x.signal.direction, bool(x.reason)) for x in run.skipped_signals] == [("long", True)]
+
+
+@given(r=ranges())
+def test_an_unusable_bar_at_the_last_retest_time_is_listed_and_the_next_is_not(variant, r):
+    """The scanner lists unusable bars from the open to the retest cut-off (`SignalScan.ignored`), the cut-off bar
+    included; later bars are out of its scope (a trade that meets one reports a gap instead)."""
+    day, high, low = r
+    last = at(day, LAST_RETEST)
+    for t, listed in ((last, True), (last + BAR, False)):
+        mid = (high + low) / 2
+        bars = build(day, high, low, {t: (mid, low, high, mid)})  # high below low
+        assert (t in {x for x, _ in find_signals(bars, tolerance=variant.tolerance).ignored}) == listed
