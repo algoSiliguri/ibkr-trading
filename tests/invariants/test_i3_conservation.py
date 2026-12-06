@@ -1,0 +1,69 @@
+"""I3 Conservation: every session, direction-day, signal and bar is accounted for exactly once, nothing silently lost.
+
+PRODUCT.md "Research integrity": "Every eligible mechanical signal is recorded"; "Data is never fabricated,
+forward-filled or repaired silently. Gaps are reported." AGENTS.md: timestamps stay timezone-aware,
+America/New_York for sessions. So each scheduled session is skipped or scanned; each scanned direction-day is one
+of signal, gap or nothing; each signal is one of trade, skipped signal or trade gap; every input bar with no NYSE
+slot is listed; every time out is aware New York time.
+"""
+
+from collections import Counter
+from datetime import datetime
+
+import pytest
+from hypothesis import event, given
+from hypothesis import strategies as st
+
+from barstore.report import ET, _schedule
+from research.signals import find_signals
+from research.trades import simulate_trades
+from tests.invariants.bars import VARIANTS, costs, sessions, slots
+
+pytestmark = pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"variant{v.id}")
+
+
+def _new_york(t: datetime) -> bool:
+    return t.tzinfo is not None and t.utcoffset() == t.astimezone(ET).utcoffset() and getattr(t.tzinfo, "key", None) == ET.key
+
+
+@given(s=sessions())
+def test_every_session_direction_day_signal_and_bar_is_accounted_for(variant, s):
+    day, bars = s
+    scan = find_signals(bars, tolerance=variant.tolerance, span=(day, day))
+    scheduled = set(_schedule(day, day))
+    assert scan.sessions == len(scheduled)
+    skipped = Counter(d.session for d in scan.skipped_days)
+    assert all(n == 1 for n in skipped.values()) and set(skipped) <= scheduled
+
+    per_day = Counter((x.session, x.direction) for x in [*scan.signals, *scan.gaps])
+    assert all(n == 1 for n in per_day.values()), per_day  # one of signal, gap or nothing
+    assert not any(d in skipped for d, _ in per_day)  # a skipped session has no direction-days
+
+    run = simulate_trades(bars, scan.signals, costs(variant))
+    outcomes = Counter([*(t.signal for t in run.trades), *(x.signal for x in run.skipped_signals),
+                        *(g.signal for g in run.gaps)])
+    assert outcomes == Counter(scan.signals)  # each signal exactly once
+    event(f"signals: {min(len(scan.signals), 2)}")
+
+    on_grid = set(slots(day))
+    off_grid = {b.date.astimezone(ET) for b in bars if b.date.astimezone(ET) not in on_grid}
+    assert {t for t, why in scan.ignored if why == "no NYSE slot"} == off_grid
+    assert {t for t, _ in scan.ignored} <= {b.date.astimezone(ET) for b in bars}  # nothing ignored that wasn't given
+
+    times = [t for t, _ in scan.ignored]
+    times += [x for s in scan.signals for x in (s.breakout, s.retest)] + [g.missing for g in scan.gaps]
+    times += [x for t in run.trades for x in (t.entry_time, t.exit_time)] + [g.missing for g in run.gaps]
+    assert all(_new_york(t) for t in times)
+
+
+@given(s=sessions(defects=False), pick=st.integers(0, 200))
+def test_a_bar_missing_during_a_pending_setup_turns_the_signal_into_a_reported_gap(variant, s, pick):
+    """PRODUCT.md "Gaps: a missing bar during a pending setup ... excludes that direction-day ...; it is listed"."""
+    day, bars = s
+    for sig in find_signals(bars, tolerance=variant.tolerance, span=(day, day)).signals:
+        pending = [t for t in slots(day) if sig.breakout < t <= sig.retest]
+        t = pending[pick % len(pending)]
+        holed = find_signals([b for b in bars if b.date != t], tolerance=variant.tolerance, span=(day, day))
+        mine = [g for g in holed.gaps if g.direction == sig.direction]
+        assert [(g.breakout, g.missing) for g in mine] == [(sig.breakout, t)]
+        assert not [x for x in holed.signals if x.direction == sig.direction]
