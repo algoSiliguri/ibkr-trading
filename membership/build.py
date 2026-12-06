@@ -11,7 +11,7 @@ Convention: a change is effective from the open of its Effective Date. A member 
 Output membership.csv columns: symbol, added, removed. Blank added = already a member on START; blank removed
 = still a member. Two share classes of one company (GOOG, GOOGL) are two members, as in the index's own count.
 ticker_changes.csv maps a company's old tickers to its latest, so one company is one symbol;
-corrections.csv fixes the source's own gaps by name.
+corrections.csv fixes the source's own gaps and wrong dates by name.
 """
 
 import csv
@@ -53,12 +53,30 @@ def load_changes(path: Path = SOURCE / "changes.csv") -> list[Change]:
     return out
 
 
-def load_corrections(path: Path = HERE / "corrections.csv") -> tuple[list[Change], list[str]]:
-    """(extra removals as Changes, symbols to treat as current members although the constituents table omits them)."""
+def load_corrections(path: Path = HERE / "corrections.csv") -> tuple[list[Change], list[Change]]:
+    """(changes the source lacks, redates as (Change as in source, Change as it should be))."""
     rows = list(csv.DictReader(ln for ln in path.read_text().splitlines() if not ln.startswith("#")))
-    removals = [Change(date.fromisoformat(r["effective"]), "", r["symbol"], f"correction: {r['evidence'][:60]}")
-                for r in rows if r["action"] == "remove"]
-    return removals, [r["symbol"] for r in rows if r["action"] == "keep"]
+    adds = [Change(date.fromisoformat(r["effective"]), r["added"], r["removed"], "correction") for r in rows if r["action"] == "add"]
+    redates = [(Change(date.fromisoformat(r["effective"]), r["added"], r["removed"], ""),
+                Change(date.fromisoformat(r["new_effective"]), r["added"], r["removed"], "")) for r in rows if r["action"] == "redate"]
+    return adds, redates
+
+
+def corrected_inputs(constituents: list[str] | None = None) -> tuple[list[str], list[Change]]:
+    """Today's list and the change list with corrections.csv applied. A correction whose target is missing stops the build."""
+    cons = constituents if constituents is not None else [s for s, _ in load_constituents()]
+    changes = load_changes()
+    rows = list(csv.DictReader(ln for ln in (HERE / "corrections.csv").read_text().splitlines() if not ln.startswith("#")))
+    adds, redates = load_corrections()
+    for old, new in redates:
+        hits = [i for i, c in enumerate(changes) if (c.effective, c.added, c.removed) == (old.effective, old.added, old.removed)]
+        if len(hits) != 1:
+            raise SystemExit(f"FAILED: redate target {old.added}/{old.removed} {old.effective} matches {len(hits)} source rows")
+        changes[hits[0]] = Change(new.effective, new.added, new.removed, changes[hits[0]].reason)
+    for r in rows:
+        if r["action"] == "add" and r["in_table"] == "no":
+            cons = [s for s in cons if s != r["removed"]] + [r["added"]]
+    return cons, changes + adds
 
 
 def load_ticker_changes(path: Path = HERE / "ticker_changes.csv") -> dict[str, str]:
@@ -99,7 +117,7 @@ def build(current: list[str], changes: list[Change], start: date = START,
     if problems:
         raise SystemExit("FAILED: changes that do not fit today's list; nothing written\n" + "\n".join(problems))
     spells: dict[str, list[list[date | None]]] = {s: [[None, None]] for s in members}
-    for c in sorted(later, key=lambda c: c.effective):  # replay forward
+    for c in reversed(later):  # replay forward: the exact inverse of the rollback, so same-day changes stay in order
         if c.removed:
             spells[c.removed][-1][1] = c.effective
         if c.added:
@@ -128,8 +146,8 @@ def read(path: Path = HERE / "membership.csv"):
 
 
 def main() -> None:
-    removals, keep = load_corrections()
-    spells = build([s for s, _ in load_constituents()] + keep, load_changes() + removals, renames=load_ticker_changes())
+    cons, changes = corrected_inputs()
+    spells = build(cons, changes, renames=load_ticker_changes())
     header = (f"Rebuilt by membership/build.py from membership/source/. Start of window {START}.\n"
               f"Constituents: {source_info(SOURCE / 'constituents.csv')}\nChanges: {source_info(SOURCE / 'changes.csv')}")
     write(spells, header=header)

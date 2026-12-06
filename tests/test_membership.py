@@ -71,9 +71,9 @@ def test_member_count_is_about_500_on_every_session(spells):
 
 def test_every_change_in_the_window_appears_in_the_file_once(spells):
     renames = build.load_ticker_changes()
-    ch = build.apply_renames(build.load_changes(), renames)
-    removals, _ = build.load_corrections()
-    for c in (c for c in ch + removals if c.effective > build.START):
+    cons, corrected = build.corrected_inputs()
+    ch = build.apply_renames(corrected, renames)
+    for c in (c for c in ch if c.effective > build.START):
         if c.added:
             assert sum(1 for s, a, _ in spells if s == c.added and a == c.effective) == 1, c
         if c.removed:
@@ -81,9 +81,8 @@ def test_every_change_in_the_window_appears_in_the_file_once(spells):
 
 
 def test_committed_membership_matches_a_fresh_build(spells):
-    removals, keep = build.load_corrections()
-    fresh = build.build([s for s, _ in build.load_constituents()] + keep,
-                        build.load_changes() + removals, renames=build.load_ticker_changes())
+    cons, changes = build.corrected_inputs()
+    fresh = build.build(cons, changes, renames=build.load_ticker_changes())
     assert fresh == spells
 
 
@@ -116,3 +115,49 @@ def test_report_counts_not_servable_member_days_per_year():
     text = resolve.report_text(sp, {"A": {"status": "servable", "reason": ""},
                                     "B": {"status": "not servable", "reason": "acquired: x"}}, days)
     assert "| 2019 | 5 | 2 | 40.00% |" in text
+
+
+def test_acquisition_noun_counts_as_acquired():
+    assert resolve.exit_reason("Acquisition of Activision Blizzard by Microsoft.") == "acquired"
+
+
+def test_a_reused_ticker_is_not_accepted_on_one_shared_word():
+    assert not resolve.same_company("Anadarko Petroleum", "ARKO PETROLEUM CORP", "APC")
+    assert resolve.same_company("Aimco", "APARTMENT INVT & MGMT CO -A", "AIV")
+
+
+def test_corrections_cover_the_days_after_the_source_snapshots(spells):
+    assert "AES" in build.is_member(spells, D("2026-12-01")) and "SN" not in build.is_member(spells, D("2026-12-01"))
+    assert "SN" in build.is_member(spells, D("2026-12-02")) and "AES" not in build.is_member(spells, D("2026-12-02"))
+    assert "RKT" in build.is_member(spells, D("2026-12-04")) and "TECH" not in build.is_member(spells, D("2026-12-04"))
+    # Okta joins at the open of 2026-11-04, not on the announcement date
+    assert "KVUE" in build.is_member(spells, D("2026-11-03")) and "OKTA" not in build.is_member(spells, D("2026-11-03"))
+    assert "OKTA" in build.is_member(spells, D("2026-11-04")) and "KVUE" not in build.is_member(spells, D("2026-11-04"))
+    # WestRock until the Smurfit Westrock merger; EchoStar counted once, from its admission
+    assert "WRK" in build.is_member(spells, D("2019-01-02")) and "SW" not in build.is_member(spells, D("2024-07-05"))
+    assert "SW" in build.is_member(spells, D("2024-07-08"))
+    assert [x for x in spells if x[0] in ("ECHO", "SATS")] == [("ECHO", D("2026-03-23"), None)]
+    assert "HWM" in build.is_member(spells, D("2019-01-02"))  # Arconic, renamed Howmet
+
+
+def test_same_day_changes_that_chain_replay_in_order():
+    ch = [build.Change(D("2020-03-02"), "C", "B", ""), build.Change(D("2020-03-02"), "B", "A", "")]
+    sp = build.build(["C"], ch, start=D("2019-01-02"))
+    assert sorted(sp) == [("A", None, D("2020-03-02")), ("B", D("2020-03-02"), D("2020-03-02")), ("C", D("2020-03-02"), None)]
+
+
+def test_contract_lookup_asks_for_contract_details_and_never_bars():
+    class Detail:
+        longName = "ALPHA INC"
+        contract = type("C", (), {"conId": 7})()
+
+    class FakeIB:
+        def reqContractDetails(self, c):
+            return [Detail()]
+
+        def __getattr__(self, name):
+            if "Historical" in name or "Bars" in name or "MktData" in name:
+                raise AssertionError(f"bar/market-data request {name}")
+            raise AttributeError(name)
+
+    assert resolve.contract_lookup(FakeIB())("AAA") == [(7, "ALPHA INC")]

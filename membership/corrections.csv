@@ -1,5 +1,10 @@
-# Gaps in the committed source tables, each fixed here by name so the build stays explainable. A correction is only
-# added when the source contradicts itself; the evidence column says where the fix comes from.
-# action: keep = a member the constituents table omits. (remove = a missing "Removed" row, effective date given; none needed so far.)
-symbol,action,effective,evidence
-SATS,keep,,"Added 2026-03-23 in changes.csv (S&P DJI release of 2026-03-06 cited by Wikipedia), no removal row, yet missing from constituents.csv. Treated as a current member; if wrong, member-days after 2026-03-23 are overcounted by one symbol."
+# Gaps and errors in the committed source tables, each fixed here by name, with the evidence. A correction is added
+# only when the source contradicts itself or an official notice. Ticker changes live in ticker_changes.csv.
+# action add: a change the source lacks. in_table says whether constituents.csv already reflects it (no = the
+#   snapshot is older than the change, so today's list is adjusted too).
+# action redate: the source gives the announcement date; effective is what the change row says, new_effective the real one.
+action,effective,added,removed,new_effective,in_table,evidence
+add,2024-07-08,SW,WRK,,yes,"WestRock merged into Smurfit Westrock, which joined the S&P 500 on 2024-07-08 (Smurfit Westrock Q2 2024 results); changes.csv has no row; WestRock was an S&P 500 member in 2019 (SPY holdings, Jan 2019)."
+add,2026-12-02,SN,AES,,no,"S&P DJI notice 2026-11-23: SharkNinja set to join the S&P 500, replacing AES. Source tables end before it."
+add,2026-12-04,RKT,TECH,,no,"S&P DJI notice 2026-12-01: Rocket Companies set to join the S&P 500, replacing Bio-Techne (TECH). Source tables end before it."
+redate,2026-10-30,OKTA,KVUE,2026-11-04,yes,"S&P DJI notice 2026-10-30 is the announcement; Okta joins at the open of 2026-11-04, which is also constituents.csv's date added."

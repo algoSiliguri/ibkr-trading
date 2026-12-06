@@ -5,3 +5,8 @@ WLTW,WTW,2022-01-10,"changes.csv, row of 2022-01-10: Willis Towers Watson change
 BMS,AMCR,2019-06-11,"changes.csv, row of 2019-06-11: BMS changed to AMCR post merger with Amcor."
 DWDP,DD,2019-06-03,"changes.csv, row of 2019-06-03: DWDP changed to DD after spinning off Corteva."
 CDAY,DAY,2024-02-05,"Not in changes.csv, which adds CDAY (Ceridian) on 2021-09-20 and removes DAY (Dayforce) on 2026-02-09. Ceridian renamed itself Dayforce and moved from CDAY to DAY in Feb 2024 (Wikipedia 'Dayforce'). The removal row is the only exit."
+ARNC,HWM,2020-04-01,"changes.csv, row of 2020-04-01: Arconic separated into two companies and Howmet remained in the index; Arconic Inc. renamed itself Howmet Aerospace (ticker ARNC to HWM, Howmet filing, Feb 2020)."
+SATS,ECHO,2026-03-23,"EchoStar changed its ticker from SATS to ECHO; S&P DJI notice 2026-03-06 and constituents.csv describe one security. changes.csv adds it on 2026-03-23."
+GPS,GAP,,"Gap Inc. renamed its ticker from GPS to GAP (Gap FY2024 annual report). Former member; IBKR serves history under the current symbol."
+FBHS,FBIN,,"Fortune Brands Home & Security became Fortune Brands Innovations, ticker FBIN (FBIN FY2024 annual report)."
+ADS,BFH,,"Alliance Data Systems became Bread Financial, ticker BFH (BFH FY2023 annual report)."

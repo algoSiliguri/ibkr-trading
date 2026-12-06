@@ -30,15 +30,26 @@ def tokens(name: str) -> set[str]:
     return {t for t in re.findall(r"[a-z0-9]+", name.lower()) if len(t) >= 2 and t not in _STOP}
 
 
-def same_company(wiki_name: str, ib_name: str) -> bool:
-    """Loose name check, to catch a ticker that IBKR now gives to another company. A miss is listed, not trusted."""
+# Former legal names that share no word with the name the source gives (Aimco's filings: Apartment Investment and
+# Management Company). Only for symbols whose identity was checked by hand.
+ISSUER_ALIASES = {"AIV": "Apartment Investment", "BFH": "Bread Financial"}  # BFH: Alliance Data renamed
+
+
+def same_company(wiki_name: str, ib_name: str, symbol: str = "") -> bool:
+    """Name check, to catch a ticker that IBKR now gives to another company: the first distinctive word of the
+    source's name must appear in IBKR's name. A miss is listed as not servable, never trusted."""
     squashed = re.sub(r"[^a-z0-9]", "", ib_name.lower())
-    return any(t in squashed for t in tokens(wiki_name))
+    for name in (wiki_name, ISSUER_ALIASES.get(symbol, "")):
+        words = re.findall(r"[a-z0-9]+", name.lower())
+        first = next((w for w in words if len(w) >= 2 and w not in _STOP), None)
+        if first and first in squashed:
+            return True
+    return False
 
 
 def exit_reason(reason: str) -> str:
     r = reason.lower()
-    if re.search(r"acquir|merg|buyout|taken private|purchase|split-off", r):
+    if re.search(r"acquir|acquisition|merg|buyout|taken private|purchase|split-off", r):
         return "acquired"
     if re.search(r"bankrupt|receivership|delist", r):
         return "delisted"
@@ -62,10 +73,10 @@ def names_and_reasons() -> tuple[dict[str, str], dict[str, str]]:
     return names, reasons
 
 
-def resolve(symbols: list[str], lookup, names: dict[str, str], reasons: dict[str, str], current: set[str], suspect: frozenset[str] = frozenset()):
+def resolve(symbols: list[str], lookup, names: dict[str, str], reasons: dict[str, str], current: set[str]):
     """lookup(symbol) -> list of (conId, ib_name). Returns rows (symbol, status, conId, ib_name, reason).
     A symbol on today's list is the same company IBKR lists today; the name check applies to the others (a ticker
-    since reused) and to `suspect` symbols that we only assume are current."""
+    since reused)."""
     out = []
     for s in symbols:
         found = lookup(s)
@@ -74,7 +85,7 @@ def resolve(symbols: list[str], lookup, names: dict[str, str], reasons: dict[str
             out.append((s, "not servable", "", "", f"{why}: IBKR has no contract for {s}"))
         elif len({c for c, _ in found}) > 1:
             out.append((s, "not servable", "", found[0][1], "unknown: several IBKR contracts match the symbol"))
-        elif not same_company(names.get(s, ""), found[0][1]) and (s not in current or s in suspect):
+        elif not same_company(names.get(s, ""), found[0][1], s) and s not in current:
             out.append((s, "not servable", "", found[0][1],
                         f"{why}: IBKR's {s} is '{found[0][1]}', not '{names.get(s, '?')}' (reused ticker)"))
         else:
@@ -82,18 +93,22 @@ def resolve(symbols: list[str], lookup, names: dict[str, str], reasons: dict[str
     return out
 
 
-def ib_lookup(port: int):
+def contract_lookup(ib):
+    """Lookup over a connected IB: contract details only, never bars."""
     from ib_async import Stock
 
+    def lookup(symbol: str):
+        details = ib.reqContractDetails(Stock(symbol.replace(".", " "), "SMART", "USD"))
+        return [(d.contract.conId, d.longName or "") for d in details]
+
+    return lookup
+
+
+def ib_lookup(port: int):
     from barstore.ib_source import IBSource
 
     src = IBSource(port=port, client_id=19)
-
-    def lookup(symbol: str):
-        details = src.ib.reqContractDetails(Stock(symbol.replace(".", " "), "SMART", "USD"))
-        return [(d.contract.conId, d.longName or "") for d in details]
-
-    return lookup, src
+    return contract_lookup(src.ib), src
 
 
 def write_contracts(rows, path: Path = HERE / "contracts.csv", header: str = "") -> None:
@@ -162,10 +177,10 @@ def main() -> None:
     spells = build.read()
     if not a.report:
         names, reasons = names_and_reasons()
-        current = {s for s, _ in build.load_constituents()}
+        current = set(build.corrected_inputs()[0])
         lookup, src = ib_lookup(a.port)
         try:
-            rows = resolve(sorted({s for s, _, _ in spells}), lookup, names, reasons, current, frozenset(build.load_corrections()[1]))
+            rows = resolve(sorted({s for s, _, _ in spells}), lookup, names, reasons, current)
             other = [e for e in src.errors if not e.startswith("200:")]  # 200 = no such contract: a result, not a failure
             if other:
                 raise SystemExit("FAILED: IBKR errors during lookup; nothing written\n" + "\n".join(other[:10]))
