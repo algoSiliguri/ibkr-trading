@@ -39,6 +39,7 @@ from typing import Dict, List, Optional, Set, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_currency import CODEX, STATE, verdict  # noqa: E402  same judge as the merge gate
 import hub  # noqa: E402
+import notify  # noqa: E402
 
 REPO = os.environ.get("IBKR_REPO", "algoSiliguri/ibkr-trading")
 # The dispatcher's own clone, outside ~/Documents: macOS doesn't let launchd jobs read ~/Documents.
@@ -575,7 +576,8 @@ def update_hub(status: dict, live: Dict[int, dict]):
     now = time.time()
     runs = [{"issue": l["issue"], "task": "fix" if l["task"].startswith("Fix") else "build",
              "minutes": int((now - l["started"]) // 60)} for l in live.values()]
-    page, last, reports = hub.build(lambda *a: git(*a), items, runs)
+    rows = hub.load_reports(git=lambda *a: git(*a))
+    page, last, reports = hub.build(None, items, runs, rows=rows)
     (LOGS / hub.LINK_DIR).mkdir(parents=True, exist_ok=True)
     for name, text in reports.items():
         (LOGS / hub.LINK_DIR / name).write_text(text)
@@ -583,6 +585,10 @@ def update_hub(status: dict, live: Dict[int, dict]):
     tmp.write_text(page)
     os.replace(tmp, LOGS / "hub.html")
     status.update(needs_owner=len(items), last_verdict=last, hub=str(LOGS / "hub.html"), hub_error=None)
+    try:  # a notification failure never fails the hub refresh
+        notify.notify_new(LOGS / "notified.json", items, rows, (LOGS / "hub.html").resolve().as_uri(), send=notify.send)
+    except Exception as e:
+        status["notify_error"] = f"{type(e).__name__}: {e}"
 
 
 def read_locks() -> Dict[int, dict]:

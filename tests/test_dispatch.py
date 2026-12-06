@@ -324,6 +324,8 @@ def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
     bin_dir.mkdir()
     (bin_dir / "launchctl").write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/launchctl.calls"\n')
     (bin_dir / "launchctl").chmod(0o755)
+    (bin_dir / "terminal-notifier").write_text("#!/bin/sh\n")  # present, so brew never runs
+    (bin_dir / "terminal-notifier").chmod(0o755)
     script = Path(dispatch.__file__).parent / "install_dispatcher.sh"
     env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin", "IBKR_SKIP_SWIFTBAR": "1"}
     subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True)
@@ -346,6 +348,7 @@ def _swiftbar_env(tmp_path, configured=None):
     read = f'echo "{configured}"' if configured else "exit 1"
     stubs = {
         "launchctl": "exit 0",
+        "terminal-notifier": "exit 0",
         "brew": f'echo "brew $@" >> "{calls}"',
         "open": f'echo "open $@" >> "{calls}"',
         "defaults": f'if [ "$1" = read ]; then {read}; else echo "defaults $@" >> "{calls}"; fi',
