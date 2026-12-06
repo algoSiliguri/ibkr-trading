@@ -144,10 +144,10 @@ def render(rows, needs_owner, runs, generated_at, now):
     return "\n".join(out)
 
 
-def build(git, needs_owner, runs, now=None):
+def build(git, needs_owner, runs, now=None, rows=None):
     """-> (html, last_verdict, {file name: report html}). `runs`: dicts issue, task ('build'|'fix'), minutes."""
     now = now or datetime.now(timezone.utc)
-    rows = load_reports(git=git)
+    rows = load_reports(git=git) if rows is None else rows
     reports = {r["link"].rsplit("/", 1)[-1]: r["html"] for r in rows if r.get("link")}
     return render(rows, needs_owner, runs, now, now), last_verdict(rows), reports
 
