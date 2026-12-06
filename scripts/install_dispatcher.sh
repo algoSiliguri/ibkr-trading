@@ -11,7 +11,10 @@ LOGS="$HOME/Library/Logs/ibkr-dispatcher"
 SRC="$(cd "$(dirname "$0")" && pwd)"
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-if [ "${1:-}" = uninstall ]; then rm -f "$PLIST"; echo "uninstalled"; exit 0; fi
+PLUGINS="$HOME/Library/Application Support/SwiftBar/Plugins"
+CONFIGURED="$(defaults read com.ameba.SwiftBar PluginDirectory 2>/dev/null || true)"
+[ -n "$CONFIGURED" ] && PLUGINS="$CONFIGURED"  # keep the owner's existing plugin folder
+if [ "${1:-}" = uninstall ]; then rm -f "$PLIST" "$PLUGINS/ibkr_status.30s.py"; echo "uninstalled"; exit 0; fi
 
 mkdir -p "$HOME_DIR" "$LOGS" "$HOME/Library/LaunchAgents"
 cp "$SRC/dispatch.py" "$SRC/review_currency.py" "$SRC/dispatch_prompt.md" "$HOME_DIR/"
@@ -36,3 +39,16 @@ cat > "$PLIST" <<EOF
 EOF
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "installed $LABEL from $SRC; tick log: $LOGS/ticks.log"
+
+# Menu-bar status (SwiftBar, free). IBKR_SKIP_SWIFTBAR=1 skips this (automated tests never run brew).
+if [ -z "${IBKR_SKIP_SWIFTBAR:-}" ]; then
+  if [ ! -d /Applications/SwiftBar.app ] && [ ! -d "$HOME/Applications/SwiftBar.app" ]; then
+    brew install --cask swiftbar
+  fi
+  mkdir -p "$PLUGINS"
+  cp "$SRC/ibkr_status.30s.py" "$PLUGINS/"
+  chmod +x "$PLUGINS/ibkr_status.30s.py"
+  defaults write com.ameba.SwiftBar PluginDirectory -string "$PLUGINS"
+  open -a SwiftBar 2>/dev/null || true
+  echo "menu-bar plugin installed in $PLUGINS"
+fi

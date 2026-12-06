@@ -233,8 +233,21 @@ def auth_failed(log_path: Optional[str]) -> bool:
     if not log_path or not Path(log_path).exists():
         return False
     with open(log_path, "rb") as f:
-        f.seek(max(0, Path(log_path).stat().st_size - 4000))
-        return bool(AUTH_ERROR.search(f.read().decode(errors="replace")))
+        size = Path(log_path).stat().st_size
+        f.seek(max(0, size - 4000))
+        lines = f.read().decode(errors="replace").splitlines()
+    for i, line in enumerate(lines):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            if not (i == 0 and size > 4000) and AUTH_ERROR.search(line):  # plain-text log; skip a cut first line
+                return True
+            continue
+        # stream-json: only a failed result counts; tool output may quote auth messages (e.g. test fixtures)
+        if isinstance(event, dict) and event.get("type") == "result" and event.get("is_error") \
+                and AUTH_ERROR.search(json.dumps(event)):
+            return True
+    return False
 
 
 def trip_halt(reason: str, token_fingerprint: Optional[str] = None):
@@ -378,7 +391,8 @@ def start_claude(issue: int, task: str, cwd: Path, token: str, marker: Optional[
     out = open(log_path, "a")
     prompt = PROMPT.read_text() + f"\n\n## This run\n\n{task}\nWorktree: {cwd}\n"
     env = {**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": token}
-    proc = subprocess.Popen(["claude", "-p", prompt, "--model", "sonnet", "--permission-mode", "auto"], cwd=cwd, stdout=out, env=env,
+    proc = subprocess.Popen(["claude", "-p", prompt, "--model", "sonnet", "--permission-mode", "auto",
+                             "--output-format", "stream-json", "--verbose"], cwd=cwd, stdout=out, env=env,
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
         lock = {"pid": proc.pid, "lstart": started_at(proc.pid), "issue": issue, "started": time.time(), "task": task,
@@ -433,15 +447,65 @@ def act(action, prs: List[PR], issues: List[Issue], token: Optional[str]) -> str
     return "idle"
 
 
-def tick(dry_run: bool) -> str:
+# --- Status for the menu-bar plugin ----------------------------------------------------------------
+
+STATUS = "status.json"
+RUN_FIELDS = ("issue", "task", "started", "log", "pid", "lstart")
+
+
+def run_facts(lock: dict) -> dict:
+    return {k: lock.get(k) for k in RUN_FIELDS}  # never the token fingerprint or marker
+
+
+def pr_facts(p: PR) -> dict:
+    return {"number": p.number, "issue": p.issue, "url": f"https://github.com/{REPO}/pull/{p.number}",
+            "ci": p.ci, "codex": p.codex[0], "rounds": p.rounds, "merge_ready": "merge-ready" in p.labels,
+            "needs_owner": "needs-owner" in p.labels, "conflict": p.conflicted, "locked": p.locked}
+
+
+def read_locks() -> Dict[int, dict]:
+    """Locks of runs whose process is alive, read without touching anything (works when the tick failed)."""
+    live = {}
+    for f in sorted((WORKTREES / ".locks").glob("*.json")):
+        try:
+            lock = json.loads(f.read_text())
+            if lock_alive(lock):
+                live[lock["issue"]] = lock
+        except (OSError, ValueError, KeyError):
+            continue
+    return live
+
+
+def write_status(status: dict, error: Optional[str] = None):
+    """Atomically write status.json. After a failed tick: live runs from the local locks, the last known PRs, an error."""
+    path = LOGS / STATUS
+    if error is not None:
+        try:
+            previous = json.loads(path.read_text())
+        except (OSError, ValueError):
+            previous = {}
+        status = {"halt": previous.get("halt"), "gateway": previous.get("gateway"), "prs": previous.get("prs", []),
+                  **status, "error": error}
+    # Runs come from the locks as they are now, so a run started by this very tick is listed.
+    status = {"updated_at": datetime.now(timezone.utc).isoformat(), "error": None, **status,
+              "runs": [run_facts(l) for l in read_locks().values()]}
+    tmp = path.with_name(STATUS + ".tmp")
+    tmp.write_text(json.dumps(status, indent=1))
+    os.replace(tmp, path)
+
+
+def tick(dry_run: bool, status: Optional[dict] = None) -> str:
+    status = status if status is not None else {}
     notes: List[str] = []
     live = sweep_locks(notes, dry_run)
+    status["runs"] = [run_facts(l) for l in live.values()]
     prs, issues = read_github(live)
     add_depths(issues)
     gw = gateway_up()
     actions = decide(prs, issues, gw, len(live))
     token = read_token()
     blocked = halt_reason(token, notes, dry_run)
+    status.update(halt=blocked, gateway=gw, prs=[pr_facts(p) for p in prs])
     if blocked:
         actions, held = hold_claude_runs(actions, blocked)
         notes += held
@@ -461,10 +525,18 @@ def main(dry_run=False):
         except BlockingIOError:
             body = "busy | another tick is running"
         else:
+            status: dict = {}
             try:
-                body = tick(dry_run)
+                body = tick(dry_run, status)
+                error = None
             except Exception as e:  # one bad tick must not stop the next one
                 body = f"error | {type(e).__name__}: {e}"
+                error = f"{type(e).__name__}: {e}"
+            if not dry_run:
+                try:
+                    write_status(status, error)
+                except Exception as e:
+                    body += f" | status.json not written: {e}"
     line = f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} | {body}"
     with open(LOGS / "ticks.log", "a") as f:
         f.write(line + "\n")
