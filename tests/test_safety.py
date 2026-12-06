@@ -1,6 +1,11 @@
 """Financial safety: no order capability may exist in this repo during research.
 
-Reads every repo .py file as a syntax tree, so comments, line breaks, aliases and string tricks can't hide a call.
+Reads every repo .py file as a syntax tree, so comments, line breaks, import aliases, bindings and names spelled
+from string or byte literals (joined with + or an f-string) can't hide an order API or a writable connection.
+
+Limit: a static check can't follow deliberate disguise (eval, base64, chr() chains, aliasing getattr itself). That
+is not a gap to close here: the account is paper, IB Gateway's Read-Only API setting is on, and a reviewer reads
+any such code. This check stops order code arriving by accident or by habit.
 """
 
 import ast
@@ -29,6 +34,8 @@ def _text(node) -> str | None:
     (so "place" + "Order" is caught)."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
+    if isinstance(node, ast.Constant) and isinstance(node.value, bytes):
+        return node.value.decode("latin-1")
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left, right = _text(node.left), _text(node.right)
         return None if left is None or right is None else left + right
@@ -63,7 +70,9 @@ def _names(node) -> list[str]:
 
 
 def _is_getattr_connect(call: ast.Call) -> bool:
-    return (isinstance(call.func, ast.Name) and call.func.id == "getattr" and len(call.args) >= 2
+    f = call.func
+    name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
+    return (name == "getattr" and len(call.args) >= 2
             and _text(call.args[1]) in CONNECT)
 
 
@@ -121,6 +130,7 @@ def violations(source: str | bytes, name: str = "<source>") -> list[str]:
     "getattr(ib, f'{\"plac\":.4}eOrder')(c, o)",
     "global cancelOrder",
     "getattr(ib, b'placeOrder'.decode())(c, o)",
+    "getattr(ib, (b'place' + b'Order').decode())(c, o)",
 ])
 def test_order_api_in_any_form_is_caught(source):
     assert any("order API" in v for v in violations(source))
@@ -144,6 +154,7 @@ def test_connection_that_is_not_read_only_is_caught(source):
     "open_session = ib.connectAsync\nopen_session('127.0.0.1', 4002)",
     "getattr(ib, 'connect')('127.0.0.1', 4002)",
     "getattr(ib, 'connect' + 'Async')('127.0.0.1', 4002)",
+    "builtins.getattr(ib, 'connect')('127.0.0.1', 4002)",
 ])
 def test_connection_hidden_behind_an_alias_is_caught(source):
     assert any("can't be checked" in v for v in violations(source))
