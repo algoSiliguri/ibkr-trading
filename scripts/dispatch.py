@@ -242,7 +242,7 @@ def sweep_locks(log: List[str], dry_run: bool = False) -> Dict[int, dict]:
                     trip_halt(f"run for #{lock['issue']} failed to authenticate ({lock.get('log')})", lock.get("token"))
                     if lock.get("marker"):  # the run never worked, so it doesn't count as a fix or build attempt
                         gh_write("api", "-X", "DELETE", f"repos/{REPO}/issues/comments/{lock['marker']}")
-            elif not has_result(lock.get("log")) and (lock.get("slept") or now - lock.get("last_seen", now) > SLEEP_GAP_S):
+            elif not lock.get("timed_out") and not has_result(lock.get("log")) and (lock.get("slept") or now - lock.get("last_seen", now) > SLEEP_GAP_S):
                 # killed by sleep, not a failure: it counts as neither a fix round nor a build attempt
                 log.append(f"run for #{lock['issue']} was interrupted by sleep: not counted")
                 if lock.get("marker") and not dry_run:
@@ -252,19 +252,20 @@ def sweep_locks(log: List[str], dry_run: bool = False) -> Dict[int, dict]:
             continue
         # awake time: each tick adds the time since the last one, capped, so sleep adds almost nothing
         gap = now - lock.get("last_seen", lock["started"])
-        if "awake_s" in lock:
-            lock["awake_s"] += min(max(gap, 0), TICK_CAP_S)
-        else:  # a lock written before awake time was tracked: wall-clock age is all we know
-            lock["awake_s"] = now - lock["started"]
+        lock["awake_s"] = lock.get("awake_s", 0) + min(max(gap, 0), TICK_CAP_S)  # old locks start counting now
         lock["last_seen"] = now
         if gap > SLEEP_GAP_S:
             lock["slept"] = True
         if not dry_run:
-            f.write_text(json.dumps(lock))
+            tmp = f.with_suffix(".tmp")  # replace whole, so a stopped tick never leaves a half-written lock
+            tmp.write_text(json.dumps(lock))
+            tmp.replace(f)
         live[lock["issue"]] = lock
         age = lock["awake_s"]
         if age > RUN_LIMIT_S and not dry_run:
             sig = signal.SIGKILL if age > RUN_LIMIT_S + KILL_AFTER_S else signal.SIGTERM
+            lock["timed_out"] = True  # our kill, not sleep: the attempt stays charged
+            f.write_text(json.dumps(lock))
             os.killpg(lock["pid"], sig)
             log.append(f"run for #{lock['issue']} over 90 min: sent {sig.name}")
     return live

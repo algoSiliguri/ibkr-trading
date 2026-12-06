@@ -167,10 +167,11 @@ def test_lock_is_alive_only_for_the_same_process():
     assert not lock_alive({"pid": p.pid, "lstart": "anything"})
 
 
-def write_lock(folder, issue, pid, lstart, started):
+def write_lock(folder, issue, pid, lstart, started, awake_s=None):
     (folder / ".locks").mkdir(exist_ok=True)
     (folder / ".locks" / f"{issue}.json").write_text(
-        json.dumps({"pid": pid, "lstart": lstart, "issue": issue, "started": started, "task": ""}))
+        json.dumps({"pid": pid, "lstart": lstart, "issue": issue, "started": started, "task": "", "last_seen": time.time(),
+                    "awake_s": time.time() - started if awake_s is None else awake_s}))
 
 
 def test_sweep_frees_a_dead_run_and_keeps_a_live_one(tmp_path, monkeypatch):
@@ -649,6 +650,7 @@ def test_run_is_killed_when_awake_time_passes_the_limit(tmp_path, monkeypatch):
 
 def sweep_dead(tmp_path, monkeypatch, result, **kw):
     monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    monkeypatch.setattr(dispatch, "HALT", tmp_path / "HALTED")
     deleted = []
     monkeypatch.setattr(dispatch, "gh_write", lambda *a: deleted.append(a))
     sleep_lock(tmp_path, dead_pid(), "gone", time.time(), log=stream_log(tmp_path, result), **kw)
@@ -695,3 +697,8 @@ def test_caffeinate_is_spawned_detached_for_the_run(tmp_path, monkeypatch):
     assert cmd == ["caffeinate", "-i", "-w", str(pid)]
     assert kw["start_new_session"] is True
     assert kw["stdin"] == kw["stdout"] == kw["stderr"] == subprocess.DEVNULL
+
+
+def test_run_the_dispatcher_timed_out_stays_charged_after_sleep(tmp_path, monkeypatch):
+    notes, deleted = sweep_dead(tmp_path, monkeypatch, result=False, slept=True, timed_out=True)
+    assert deleted == []
