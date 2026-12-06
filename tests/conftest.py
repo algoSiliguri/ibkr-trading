@@ -43,10 +43,20 @@ def pytest_terminal_summary(terminalreporter):
 @pytest.fixture(autouse=True)
 def _no_hub_refresh(request, monkeypatch):
     """Dispatcher tick tests never fetch the owner's real clone; test_hub.py tests the refresh itself."""
-    if request.module.__name__.endswith("test_hub"):
+    if request.module.__name__.endswith(("test_hub", "test_notify")):
         return
     try:
         import scripts.dispatch as dispatch
     except ImportError:
         return
     monkeypatch.setattr(dispatch, "update_hub", lambda status, live: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_notifications(monkeypatch):
+    """No test ever posts a real macOS notification."""
+    try:
+        import scripts.dispatch as dispatch
+    except ImportError:
+        return
+    monkeypatch.setattr(dispatch.notify, "send", lambda *a: (_ for _ in ()).throw(AssertionError("real notification")))

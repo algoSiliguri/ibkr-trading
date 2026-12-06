@@ -16,8 +16,10 @@ CONFIGURED="$(defaults read com.ameba.SwiftBar PluginDirectory 2>/dev/null || tr
 [ -n "$CONFIGURED" ] && PLUGINS="$CONFIGURED"  # keep the owner's existing plugin folder
 if [ "${1:-}" = uninstall ]; then rm -f "$PLIST" "$PLUGINS/ibkr_status.30s.py"; echo "uninstalled"; exit 0; fi
 
+# Click-to-open notifications need terminal-notifier (free); installed before the job can first run.
+command -v terminal-notifier >/dev/null 2>&1 || [ -x /opt/homebrew/bin/terminal-notifier ] || brew install terminal-notifier
 mkdir -p "$HOME_DIR" "$LOGS" "$HOME/Library/LaunchAgents"
-cp "$SRC/dispatch.py" "$SRC/review_currency.py" "$SRC/hub.py" "$SRC/dispatch_prompt.md" "$HOME_DIR/"
+cp "$SRC/dispatch.py" "$SRC/review_currency.py" "$SRC/hub.py" "$SRC/notify.py" "$SRC/dispatch_prompt.md" "$HOME_DIR/"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
