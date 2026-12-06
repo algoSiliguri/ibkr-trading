@@ -5,7 +5,7 @@ missing OHLC, or gain a bar off the NYSE grid. Nothing here knows the strategy's
 calendar and `barstore.report`, rule settings from the variant registry.
 """
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 from hypothesis import strategies as st
@@ -17,6 +17,7 @@ from research.variants import load_registry
 
 CENT = Decimal("0.01")
 DAYS = (date(2025, 11, 24), date(2025, 11, 28))  # a full session and an early close (13:00)
+WEEKEND = {date(2025, 11, 24): date(2025, 11, 23), date(2025, 11, 28): date(2025, 11, 29)}  # next to each, no session
 VARIANTS = sorted(load_registry().values(), key=lambda v: v.id)
 
 
@@ -58,7 +59,8 @@ def ohlc_path(draw, n: int, start_cents: int):
 
 @st.composite
 def sessions(draw, defects: bool = True):
-    """(day, bars) for one NYSE session; with `defects`, some slots are missing, doubled, bad or off-grid."""
+    """(day, bars) for one NYSE session; with `defects`, some slots are missing, doubled, bad or off-grid, and the
+    timestamps may come in UTC (as the Parquet store loads them) instead of New York time."""
     day = draw(st.sampled_from(DAYS))
     times = slots(day)
     path = draw(ohlc_path(len(times), draw(st.integers(5_000, 20_000))))
@@ -81,9 +83,13 @@ def sessions(draw, defects: bool = True):
         out.append(b)
         if i in doubled:
             out.append(bar(b.date, b.open, b.high, b.low, b.close))
-    if draw(st.booleans()) and draw(st.booleans()):
-        t = times[draw(idx)] + draw(st.sampled_from([timedelta(minutes=2), timedelta(days=-2)]))
-        out.append(bar(t, Decimal(100), Decimal(100), Decimal(100), Decimal(100)))  # no NYSE slot
+    if draw(st.booleans()) and draw(st.booleans()):  # a bar with no NYSE slot: between bar starts, or on a weekend
+        t = draw(st.sampled_from([times[draw(idx)] + timedelta(minutes=2),
+                                  datetime.combine(WEEKEND[day], time(10), times[0].tzinfo)]))
+        out.append(bar(t, Decimal(100), Decimal(100), Decimal(100), Decimal(100)))
+    if draw(st.booleans()):
+        out = [Bar(b.date.astimezone(UTC), b.open, b.high, b.low, b.close, b.volume, b.average, b.barCount)
+               for b in out]
     return day, out
 
 

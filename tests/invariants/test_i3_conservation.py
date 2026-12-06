@@ -15,11 +15,16 @@ from hypothesis import event, given
 from hypothesis import strategies as st
 
 from barstore.report import ET, _schedule
-from research.signals import find_signals
+from research.signals import LAST_RETEST, OPENING_RANGE, find_signals
 from research.trades import simulate_trades
 from tests.invariants.bars import VARIANTS, costs, sessions, slots
 
 pytestmark = pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"variant{v.id}")
+
+
+def _bad(b) -> bool:
+    """The defects the generator injects: a missing price, or high below low."""
+    return None in (b.open, b.high, b.low, b.close) or b.high < b.low
 
 
 def _new_york(t: datetime) -> bool:
@@ -34,6 +39,16 @@ def test_every_session_direction_day_signal_and_bar_is_accounted_for(variant, s)
     assert scan.sessions == len(scheduled)
     skipped = Counter(d.session for d in scan.skipped_days)
     assert all(n == 1 for n in skipped.values()) and set(skipped) <= scheduled
+
+    # A session whose opening range lacks exactly one plain bar per slot must be reported as skipped.
+    by_time = Counter(b.date.astimezone(ET) for b in bars)
+    unusable = {b.date.astimezone(ET) for b in bars if _bad(b)} | {t for t, n in by_time.items() if n > 1}
+    or_slots = slots(day)[:len(OPENING_RANGE)]
+    if any(t not in by_time or t in unusable for t in or_slots):
+        assert day in skipped
+    # Every doubled or bad bar up to the retest cut-off is listed as ignored, not silently used or dropped.
+    listed = {t for t, _ in scan.ignored}
+    assert {t for t in unusable if t.time() <= LAST_RETEST and t in set(slots(day))} <= listed
 
     per_day = Counter((x.session, x.direction) for x in [*scan.signals, *scan.gaps])
     assert all(n == 1 for n in per_day.values()), per_day  # one of signal, gap or nothing

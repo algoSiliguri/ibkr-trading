@@ -98,6 +98,17 @@ def test_breakout_needs_a_close_strictly_above_the_range_high(variant, r):
 
 
 @given(r=ranges())
+def test_retest_needs_a_close_strictly_above_the_range_high(variant, r):
+    day, high, low = r
+    b = at(day, FIRST_BREAKOUT)
+
+    def session(retest_close):
+        return build(day, high, low, {b: up(high + CENT), b + BAR: (high + CENT, high + CENT, high, retest_close)})
+    assert signals(variant, session(high)) == ()  # closes back on the range high: the direction ends
+    assert [s.retest for s in signals(variant, session(high + CENT))] == [b + BAR]
+
+
+@given(r=ranges())
 def test_the_bar_starting_at_the_last_retest_time_can_retest_and_the_next_cannot(variant, r):
     day, high, low = r
     retest = (high + CENT, high + CENT, high, high + CENT)
@@ -124,18 +135,20 @@ def test_retest_low_at_the_tolerance_limit_counts_and_one_cent_above_does_not(va
 
 @st.composite
 def trade_setups(draw):
-    """A long signal at FIRST_BREAKOUT + 1 bar and an entry open above the range midpoint, as (day, high, low,
-    entry open)."""
-    day, high, low = draw(ranges())
-    mid = (high + low) / 2
-    entry_open = mid + Decimal(draw(st.integers(1, 300))) * CENT
-    return day, high, low, entry_open
+    """A long signal right after FIRST_BREAKOUT, built from a drawn stop (the range midpoint) and risk, so expected
+    levels don't come from the simulator: (day, range high, range low, entry open, stop, risk)."""
+    day = draw(st.sampled_from(DAYS))
+    stop = Decimal(draw(st.integers(5_000, 20_000))) * CENT
+    half = Decimal(draw(st.integers(1, 250))) * CENT
+    risk = Decimal(draw(st.integers(1, 300))) * CENT
+    return day, stop + half, stop - half, stop + risk, stop, risk
 
 
 def _trade(variant, day, high, low, entry_open, exit_bar=None, ambiguous_as_target=False):
     b = at(day, FIRST_BREAKOUT)
     retest = (high + CENT, high + CENT, high, high + CENT)
-    given = {b: up(high + CENT), b + BAR: retest, b + 2 * BAR: up(entry_open)}
+    entry = (entry_open, entry_open + CENT, entry_open, entry_open + CENT)  # opens and closes at different prices
+    given = {b: up(high + CENT), b + BAR: retest, b + 2 * BAR: entry}
     if exit_bar is not None:
         given[b + 3 * BAR] = exit_bar
     bars = build(day, high, low, given, after=entry_open)
@@ -146,37 +159,34 @@ def _trade(variant, day, high, low, entry_open, exit_bar=None, ambiguous_as_targ
 
 
 @given(s=trade_setups())
-def test_stop_is_the_range_midpoint_and_target_is_entry_open_plus_two_risk(variant, s):
-    day, high, low, entry_open = s
+def test_entry_at_next_bar_open_stop_at_midpoint_target_at_two_risk(variant, s):
+    day, high, low, entry_open, stop, risk = s
     t = _trade(variant, day, high, low, entry_open)
     assert t is not None  # risk is at most $3, so sizing always gives at least one share
-    assert t.stop == (high + low) / 2
-    assert t.risk == entry_open - t.stop
-    assert t.target == entry_open + TARGET_R * t.risk
+    slip = costs(variant).slippage_per_share
+    assert (t.entry_time, t.entry_price) == (at(day, FIRST_BREAKOUT) + 2 * BAR, entry_open + slip)
+    assert (t.stop, t.risk, t.target) == (stop, risk, entry_open + TARGET_R * risk)
     assert t.exit_reason == "time"  # flat after entry: neither level is reached
 
 
 @given(s=trade_setups())
 def test_a_bar_reaching_both_stop_and_target_is_a_stop_and_counted(variant, s):
-    day, high, low, entry_open = s
-    stop = (high + low) / 2
-    target = entry_open + TARGET_R * (entry_open - stop)
+    day, high, low, entry_open, stop, risk = s
+    target = entry_open + TARGET_R * risk
+    slip = costs(variant).slippage_per_share
     both = (entry_open, target, stop, entry_open)
     t = _trade(variant, day, high, low, entry_open, both)
-    assert t is not None
-    assert (t.exit_reason, t.ambiguous, t.exit_price) == ("stop", True, stop - costs(variant).slippage_per_share)
+    assert (t.exit_reason, t.ambiguous, t.exit_price) == ("stop", True, stop - slip)
     one_cent_short = _trade(variant, day, high, low, entry_open, (entry_open, target - CENT, stop, entry_open))
     assert (one_cent_short.exit_reason, one_cent_short.ambiguous) == ("stop", False)
     as_target = _trade(variant, day, high, low, entry_open, both, ambiguous_as_target=True)
-    assert (as_target.exit_reason, as_target.exit_price) == ("target", target - costs(variant).slippage_per_share)
+    assert (as_target.exit_reason, as_target.exit_price) == ("target", target - slip)
 
 
 @given(s=trade_setups(), gap_cents=st.integers(0, 500))
 def test_a_bar_opening_at_or_beyond_the_target_fills_only_at_the_target(variant, s, gap_cents):
-    day, high, low, entry_open = s
-    stop = (high + low) / 2
-    target = entry_open + TARGET_R * (entry_open - stop)
+    day, high, low, entry_open, stop, risk = s
+    target = entry_open + TARGET_R * risk
     o = target + gap_cents * CENT
     t = _trade(variant, day, high, low, entry_open, (o, o, o, o))
-    assert t is not None
     assert (t.exit_reason, t.exit_price) == ("target", target - costs(variant).slippage_per_share)

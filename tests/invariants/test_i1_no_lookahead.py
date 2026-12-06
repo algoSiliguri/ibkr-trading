@@ -23,7 +23,9 @@ def test_signals_and_gaps_before_a_cut_do_not_change_when_later_bars_are_removed
     t = times[cut % len(times)]
     full = find_signals(bars, tolerance=variant.tolerance, span=(day, day))
     cut_scan = find_signals(before(bars, t), tolerance=variant.tolerance, span=(day, day))
-    if t <= times[len(OPENING_RANGE) - 1]:  # the opening range is not complete before t: nothing is decided yet
+    if t <= times[len(OPENING_RANGE) - 1] or not before(bars, t):
+        # The opening range is not complete before t, or nothing at all came before it: nothing can be decided yet.
+        # (An empty input reports no sessions even with a span; that is the scanner's contract for no data, #FOLLOWUP.)
         assert not cut_scan.signals and not cut_scan.gaps
         return
     assert set(cut_scan.signals) == {x for x in full.signals if x.retest < t}
