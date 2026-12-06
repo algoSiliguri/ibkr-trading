@@ -5,5 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # all branches, so origin/main exists for the registry append-only test
       - uses: astral-sh/setup-uv@v6
       - run: uv run pytest
