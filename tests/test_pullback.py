@@ -12,7 +12,7 @@ from research.pullback import (AsTraded, MAX_NEW_PER_DAY, MAX_OPEN, _Series, as_
                                find_signals, simulate_trades)
 from research.trades import load_costs
 from research.variants import load_registry
-from tests.pullback_market import (HISTORY, T_FRI, T_GOOD_FRIDAY_WEEK, T_MON, T_THU, T_WED, Market, bar, members)
+from tests.invariants.pullback_market import (HISTORY, T_FRI, T_GOOD_FRIDAY_WEEK, T_MON, T_THU, T_WED, Market, bar, members)
 
 COSTS = load_costs(2)
 

@@ -1,7 +1,7 @@
 """Strategy #2 under the locked invariants (ADR 0003): I1 no lookahead, I3 conservation, I4 cost monotonicity, I5
 boundaries. I2 (long/short mirror) does not apply: strategy #2 is long only (PRODUCT.md, Strategy #2 rules).
 Each strategy #1 invariant file declares STRATEGIES; test_strategies_covered.py checks this file backs every one that
-names strategy 2. Markets are the fixtures of tests/pullback_market.py with random post-T paths and data defects.
+names strategy 2. Markets are the fixtures of tests/invariants/pullback_market.py with random post-T paths and data defects.
 """
 
 import re
@@ -19,7 +19,7 @@ from barstore.report import ET
 from research.pullback import find_signals, simulate_trades
 from research.trades import load_costs
 from tests.invariants.bars import CENT, variants_for
-from tests.pullback_market import T_FRI, T_GOOD_FRIDAY_WEEK, T_MON, T_THU, T_WED, Market, bar, members
+from tests.invariants.pullback_market import T_FRI, T_GOOD_FRIDAY_WEEK, T_MON, T_THU, T_WED, Market, bar, members
 
 COVERS = {"I1", "I3", "I4", "I5"}
 pytestmark = pytest.mark.parametrize("variant", variants_for(2), ids=lambda v: f"variant{v.id}")

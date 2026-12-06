@@ -1,0 +1,13 @@
+# Mutation evidence per strategy (ADR 0003). Append a run when a strategy engine is built or its behaviour changes.
+# Not locked: a strategy PR adds its own run. tests/invariants/test_mutation_records.py (locked) requires, for every
+# strategy in research/variants.toml, a run judged by tests/invariants with 0 < killed <= total, a commit in history
+# and a link to where the surviving mutants are explained. Mutmut setup and the run itself stay out of the repo.
+
+[[run]]
+strategy = 1
+modules = ["research/signals.py", "research/trades.py"]
+commit = "4c86cf0"          # 419 killed on 61e2b88; this commit killed 4 more
+judged_by = "tests/invariants"
+killed = 423
+total = 442
+survivors = "https://github.com/algoSiliguri/ibkr-trading/pull/81"  # 19 left: 10 wording, 6 equivalent, 2 tolerance, 1 superseded by #79

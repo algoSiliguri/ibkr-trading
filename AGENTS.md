@@ -29,6 +29,8 @@ Continue from the issue and PR comments. A session that changed something (a pus
 - The last ticket of every spec includes a whole-outcome demo: one command, its real output, and what it means against the spec's goal. That PR answers "Look at this".
 - Agents never merge and never push to `main`. The owner merges.
 - Trivial changes don't need a separate review.
+- A ticket that builds or changes a strategy engine's behaviour includes a mutation run as an acceptance criterion (ADR 0003): append the run to `tests/mutation_runs.toml` and explain every survivor in the PR, marking the ones that could change a verdict.
+- A bug found after its code merged gets the `escaped-bug` label; its fix adds an invariant or says why none applies.
 
 ## Verify
 
