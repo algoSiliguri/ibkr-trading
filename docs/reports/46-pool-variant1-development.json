@@ -1,0 +1,232 @@
+{
+  "kind": "pool",
+  "variant": 1,
+  "variants_tried": 1,
+  "period": "development",
+  "sessions": 3740,
+  "min_trades": 100,
+  "pool": {
+    "symbols": [
+      "NVDA",
+      "TSLA",
+      "MU",
+      "AAPL",
+      "AMD",
+      "MSFT",
+      "META",
+      "AMZN",
+      "PLTR",
+      "SNDK"
+    ],
+    "survivorship_note": "Survivorship bias: the pool is picked from today's S&P 100 list, so it favours companies that did well enough to stay in the index.",
+    "single_symbol": false,
+    "single_note": null,
+    "official": true,
+    "long": {
+      "trades": 1077,
+      "gap_days": 48,
+      "direction_days": 3740,
+      "gap_share": 0.012834224598930482,
+      "sessions": 337,
+      "average_r": -0.02047452625602967,
+      "ci_low": -0.10958296398479146,
+      "ci_high": 0.06665119159694247,
+      "sensitivity_average_r": -0.03941191995574176,
+      "verdict": "No edge",
+      "reason": "CI lower bound at or below 0",
+      "decision": "No edge",
+      "ambiguous_check": {
+        "verdict": "No edge",
+        "average_r": -0.02047452625602967,
+        "ci_low": -0.10958296398479146,
+        "changed": false,
+        "note": "verdict unchanged"
+      },
+      "per_stock": [
+        {
+          "symbol": "NVDA",
+          "trades": 114,
+          "average_r": -0.051533802164662044,
+          "sensitivity_average_r": -0.06643751155179585,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "TSLA",
+          "trades": 110,
+          "average_r": 0.05651897963728163,
+          "sensitivity_average_r": 0.05174392397583911,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "MU",
+          "trades": 101,
+          "average_r": 0.01793154643502193,
+          "sensitivity_average_r": 0.007681324003674004,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "AAPL",
+          "trades": 117,
+          "average_r": 0.08355687049700553,
+          "sensitivity_average_r": 0.07004955736648531,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "AMD",
+          "trades": 113,
+          "average_r": -0.03632875579065483,
+          "sensitivity_average_r": -0.048260415707037436,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "MSFT",
+          "trades": 117,
+          "average_r": -0.18517340287119693,
+          "sensitivity_average_r": -0.19409486736483345,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "META",
+          "trades": 94,
+          "average_r": -0.018043171363836184,
+          "sensitivity_average_r": -0.022661412990935357,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "AMZN",
+          "trades": 114,
+          "average_r": -0.055277828789611204,
+          "sensitivity_average_r": -0.06864241965135601,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "PLTR",
+          "trades": 110,
+          "average_r": 0.1097416278383147,
+          "sensitivity_average_r": 0.09862903398406037,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "SNDK",
+          "trades": 87,
+          "average_r": -0.1411948282860301,
+          "sensitivity_average_r": -0.2559478582676402,
+          "gap_days": 48,
+          "direction_days": 374
+        }
+      ]
+    },
+    "short": {
+      "trades": 959,
+      "gap_days": 48,
+      "direction_days": 3740,
+      "gap_share": 0.012834224598930482,
+      "sessions": 303,
+      "average_r": -0.0019633306443732914,
+      "ci_low": -0.10286286960010636,
+      "ci_high": 0.10031129850933096,
+      "sensitivity_average_r": -0.019335561175462423,
+      "verdict": "No edge",
+      "reason": "CI lower bound at or below 0",
+      "decision": "No edge",
+      "ambiguous_check": {
+        "verdict": "No edge",
+        "average_r": 0.0011649279583378662,
+        "ci_low": -0.10006132544551297,
+        "changed": false,
+        "note": "verdict unchanged"
+      },
+      "per_stock": [
+        {
+          "symbol": "NVDA",
+          "trades": 107,
+          "average_r": -0.007949268810448194,
+          "sensitivity_average_r": -0.02256627756904926,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "TSLA",
+          "trades": 103,
+          "average_r": 0.21540817746579802,
+          "sensitivity_average_r": 0.2106385863484535,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "MU",
+          "trades": 90,
+          "average_r": -0.001354784619175379,
+          "sensitivity_average_r": -0.011824261826433648,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "AAPL",
+          "trades": 86,
+          "average_r": 0.01166393658533547,
+          "sensitivity_average_r": -0.0022166259454283145,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "AMD",
+          "trades": 101,
+          "average_r": -0.011863849886717064,
+          "sensitivity_average_r": -0.022925973160116637,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "MSFT",
+          "trades": 94,
+          "average_r": 0.14925418215770658,
+          "sensitivity_average_r": 0.14072097149080334,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "META",
+          "trades": 112,
+          "average_r": -0.015072161983291274,
+          "sensitivity_average_r": -0.019213782692874933,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "AMZN",
+          "trades": 86,
+          "average_r": -0.08362129372595431,
+          "sensitivity_average_r": -0.09707444207870475,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "PLTR",
+          "trades": 104,
+          "average_r": -0.04108411270154143,
+          "sensitivity_average_r": -0.05203801578055705,
+          "gap_days": 0,
+          "direction_days": 374
+        },
+        {
+          "symbol": "SNDK",
+          "trades": 76,
+          "average_r": -0.31289283809962215,
+          "sensitivity_average_r": -0.4153831733552663,
+          "gap_days": 48,
+          "direction_days": 374
+        }
+      ]
+    }
+  }
+}

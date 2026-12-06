@@ -163,8 +163,8 @@ def pool_section(pool: dict) -> str:
         c = v["ambiguous_check"]
         cls = "ok" if v["decision"] == "Edge" else "warn" if v["decision"] != "No edge" else ""
         parts.append(f'<div class="card" data-direction="{d}"><h3 class="{d}">{d.capitalize()}: '
-                     f'<span class="{cls}">{_e(v["decision"])}</span></h3><p>{_e(v["reason"])}. Trades {v["trades"]}, '
-                     f'average net R {_f(v["average_r"])} (CI lower bound {_f(v["ci_low"])}), at $0.02/share '
+                     f'<span class="{cls}">{_e(v["decision"])}</span></h3><p>{_e(v["reason"])}. Trades {v["trades"]} in {v["sessions"]} sessions, '
+                     f'average net R {_f(v["average_r"])} (95% session-bootstrap CI lower bound {_f(v["ci_low"])}), at $0.02/share '
                      f'{_f(v["sensitivity_average_r"])}. Gap days {v["gap_days"]} of {v["direction_days"]}.</p>'
                      f'<p>Ambiguous-bar check: {_e(c["note"])}.</p></div>')
         parts.append(_table(f"{d.capitalize()} per stock", ["stock", "trades", "average net R", "average net R at $0.02",
