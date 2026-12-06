@@ -65,12 +65,49 @@ def test_rerun_with_nothing_new_makes_no_request():
     assert (n, r.requests, len(src.calls)) == (1, 0, 1)
 
 
-def test_rerun_requests_only_the_new_tail_and_keeps_old_bars():
+def test_rerun_refetches_the_whole_range_so_one_split_basis_is_used_and_keeps_old_bars():
     src = Src([date(2024, 1, 2), date(2024, 1, 8)])
     fetch_series(src, "AAA", "TRADES", date(2024, 1, 1), date(2024, 1, 5), NOW, sleep=lambda s: None)
     fetch_series(src, "AAA", "TRADES", date(2024, 1, 1), date(2024, 1, 9), NOW, sleep=lambda s: None)
-    assert src.calls[1][2:] == (date(2024, 1, 6), date(2024, 1, 9))
+    assert src.calls[1][2:] == (date(2024, 1, 1), date(2024, 1, 9))  # not just the tail: a split restates old closes
     assert [b.session for b in load_daily(daily.daily_store("AAA", "TRADES"))[0]] == [date(2024, 1, 2), date(2024, 1, 8)]
+
+
+def test_trades_history_is_restated_when_a_split_changes_old_prices():
+    src = Src([date(2024, 1, 2)])
+    fetch_series(src, "AAA", "TRADES", date(2024, 1, 1), date(2024, 1, 5), NOW, sleep=lambda s: None)
+    src.days = [date(2024, 1, 2), date(2024, 1, 8)]
+    class Split(Src):
+        def fetch_daily_bars(self, symbol, what, start, end):
+            return [bar(d, "5") for d in self.days if start <= d <= end]
+    split = Split([date(2024, 1, 2), date(2024, 1, 8)])
+    fetch_series(split, "AAA", "TRADES", date(2024, 1, 1), date(2024, 1, 9), NOW, sleep=lambda s: None)
+    assert {b.close for b in load_daily(daily.daily_store("AAA", "TRADES"))[0]} == {Decimal("5")}
+
+
+def test_unqualifiable_contract_with_error_200_is_unservable_not_retried():
+    class Q(Src):
+        def qualify(self, symbol):
+            raise daily.ContractUnavailable("did not qualify", ["200: No security definition has been found"])
+
+        def fetch_daily_bars(self, symbol, *a):
+            self.qualify(symbol)  # as the real source does
+    runs = fetch_all(Q(), SPELLS[:1], CONTRACTS, date(2024, 1, 5), NOW, sleep=lambda s: None)
+    assert runs[0].unservable and "200:" in runs[0].unservable and not runs[0].error
+
+
+def test_real_source_qualify_reports_error_200_when_ibkr_returns_no_contract():
+    from barstore.ib_source import IBSource
+    src = IBSource.__new__(IBSource)
+    src.errors, src._contracts, src.con_ids = [], {}, {"AAA": 1}
+    class FakeIB:
+        def qualifyContracts(self, c):
+            src.errors.append("200: No security definition has been found")
+            return []
+    src.ib = FakeIB()
+    with pytest.raises(daily.ContractUnavailable) as e:
+        src.qualify("AAA")
+    assert e.value.errors == ["200: No security definition has been found"]
 
 
 def test_gap_inside_covered_range_is_not_filled_or_refetched():

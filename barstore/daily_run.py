@@ -17,7 +17,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from barstore import ib_source
-from barstore.daily import KINDS, SeriesResult, daily_store, fetch_series, load_daily
+from barstore.daily import KINDS, ContractUnavailable, SeriesResult, daily_store, fetch_series, load_daily
 from barstore.fetch import ET
 from barstore.report import last_closed_session
 from membership import build, resolve
@@ -67,6 +67,11 @@ def fetch_all(source, spells, contracts, end: date, fetched_at: datetime, only: 
             else:
                 if run.requests and not returned and not _stored_any(symbol):
                     run.unservable = "no daily bars from IBKR: requests returned no bars"
+        except ContractUnavailable as e:
+            if e.errors and all(x.startswith(NO_DATA_CODES) for x in e.errors):
+                run.unservable = f"no daily bars from IBKR: {e.errors[0]}"
+            else:
+                run.error = f"{type(e).__name__}: {e}"
         except (Exception, SystemExit) as e:
             run.error = f"{type(e).__name__}: {e}"
         runs.append(run)

@@ -54,10 +54,12 @@ class IBSource:
             # IBKR writes BRK.B as "BRK B"
             wanted = Stock(conId=self.con_ids[symbol], exchange="SMART") if symbol in self.con_ids \
                 else Stock(symbol.replace(".", " "), "SMART", "USD")
-            [contract] = self.ib.qualifyContracts(wanted)
-            if contract is None:
-                raise SystemExit(f"contract {symbol} did not qualify")
-            self._contracts[symbol] = contract
+            from barstore.daily import ContractUnavailable
+            before = len(self.errors)
+            got = self.ib.qualifyContracts(wanted)  # drops contracts it could not qualify, reporting error 200
+            if len(got) != 1 or got[0] is None:
+                raise ContractUnavailable(f"contract {symbol} did not qualify", self.errors[before:])
+            self._contracts[symbol] = got[0]
 
     def fetch_bars(self, symbol: str, duration: str, bar_size: str, end: datetime | None = None) -> list[Bar]:
         self.qualify(symbol)  # no-op after the first call
