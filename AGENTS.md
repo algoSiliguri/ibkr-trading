@@ -96,3 +96,4 @@ Skills live in `.agents/skills/` (pinned copy of mattpocock/skills, see `.agents
 
 ### Evidence
 - Flag an acceptance criterion with no test that would fail without the change, and tests whose expected values are computed the same way as the code.
+- A change to documents only (PRODUCT.md, `docs/`, GLOSSARY.md) is judged by its text: flag missing, wrong or contradictory wording, not missing tests. Rules it adds are tested in the ticket that implements them.
