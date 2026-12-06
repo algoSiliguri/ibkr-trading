@@ -5,6 +5,8 @@ PRODUCT.md "Strategy rules": a retest is "a later bar" after the breakout; "Entr
 decided before T, and bars after the retest cut-off never change a signal.
 """
 
+from datetime import timedelta
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -100,3 +102,7 @@ def test_a_bar_not_finished_when_the_bars_were_stored_is_never_used(variant, s, 
     c_run = simulate_trades(prefix, cut_scan.signals, costs(variant))
     assert set(s_run.trades) == set(c_run.trades)
     assert {(g.signal, g.missing) for g in s_run.gaps} == {(g.signal, g.missing) for g in c_run.gaps}
+    # Stored one second before t: the bar that started at t - BAR had not closed, so it is not used either.
+    early = find_signals(bars, as_of=t - timedelta(seconds=1), tolerance=variant.tolerance, span=(day, day))
+    assert set(early.signals) == set(find_signals(before(bars, t - BAR), tolerance=variant.tolerance,
+                                                  span=(day, day)).signals)

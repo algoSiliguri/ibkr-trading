@@ -15,9 +15,9 @@ from hypothesis import event, given
 from hypothesis import strategies as st
 
 from barstore.report import ET, _schedule
-from research.signals import LAST_RETEST, OPENING_RANGE, find_signals
+from research.signals import FIRST_BREAKOUT, LAST_RETEST, OPENING_RANGE, find_signals
 from research.trades import simulate_trades
-from tests.invariants.bars import DAYS, VARIANTS, costs, sessions, slots
+from tests.invariants.bars import BAR, CENT, DAYS, VARIANTS, bar, costs, sessions, slots
 
 pytestmark = pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"variant{v.id}")
 
@@ -111,3 +111,46 @@ def test_a_multi_day_span_keeps_every_day_and_reports_the_sessions_with_no_bars(
     assert scan.gaps == days[0].gaps + days[1].gaps
     assert [d for d in scan.skipped_days if d.session not in BETWEEN] == [*days[0].skipped_days, *days[1].skipped_days]
     assert scan.ignored == tuple(sorted(days[0].ignored + days[1].ignored))
+
+
+
+@given(s=sessions(defects=False), pick=st.integers(0, 200), kind=st.sampled_from(["doubled", "bad"]))
+def test_a_doubled_or_bad_bar_while_a_trade_is_open_turns_it_into_a_reported_gap(variant, s, pick, kind):
+    """PRODUCT.md "Gaps: a missing bar during ... an open trade excludes that direction-day ...; it is listed." A
+    doubled or inconsistent bar is unusable too: never silently resolved by picking one of the copies."""
+    day, bars = s
+    scan = find_signals(bars, tolerance=variant.tolerance, span=(day, day))
+    for trade in simulate_trades(bars, scan.signals, costs(variant)).trades:
+        open_slots = [t for t in slots(day) if trade.entry_time < t <= trade.exit_time]
+        if not open_slots:
+            continue  # exited on the entry bar itself
+        t = open_slots[pick % len(open_slots)]
+        b = next(x for x in bars if x.date == t)
+        spoiled = bar(t, b.open, b.high, b.low, b.close) if kind == "doubled" else bar(t, b.open, b.low - CENT, b.high, b.close)
+        holed = [*bars, spoiled] if kind == "doubled" else [spoiled if x.date == t else x for x in bars]
+        run = simulate_trades(holed, [trade.signal], costs(variant))
+        assert run.trades == () and [g.missing for g in run.gaps] == [t]
+
+
+@given(r=st.tuples(st.sampled_from(DAYS), st.integers(5_000, 20_000), st.integers(2, 500)))
+def test_a_long_and_a_short_signal_on_one_day_each_get_exactly_one_outcome(variant, r):
+    """Both directions are researched separately (PRODUCT.md "Strategy"), so one session can hold both signals."""
+    day, low_cents, width = r
+    low, high = low_cents * CENT, (low_cents + width) * CENT
+    mid = (high + low) / 2
+    times = slots(day)
+    b = next(t for t in times if t.time() >= FIRST_BREAKOUT)
+
+    def flat(t, p):
+        return bar(t, p, p, p, p)
+    plan = {b: flat(b, high + CENT), b + BAR: bar(b + BAR, high + CENT, high + CENT, high, high + CENT),  # long
+            b + 2 * BAR: flat(b + 2 * BAR, mid),  # back inside: long direction over
+            b + 3 * BAR: flat(b + 3 * BAR, low - CENT), b + 4 * BAR: bar(b + 4 * BAR, low - CENT, low, low - CENT, low - CENT)}
+    bars = [bar(times[0], mid, high, mid, mid), bar(times[1], mid, mid, low, mid)]
+    bars += [plan.get(t, flat(t, mid if t < b + 4 * BAR else low - CENT)) for t in times[2:]]
+    scan = find_signals(bars, tolerance=variant.tolerance, span=(day, day))
+    assert sorted(x.direction for x in scan.signals) == ["long", "short"]
+    run = simulate_trades(bars, scan.signals, costs(variant))
+    outcomes = Counter([*(t.signal for t in run.trades), *(x.signal for x in run.skipped_signals),
+                        *(g.signal for g in run.gaps)])
+    assert outcomes == Counter(scan.signals)
