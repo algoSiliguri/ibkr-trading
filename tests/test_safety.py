@@ -56,6 +56,8 @@ def _names(node) -> list[str]:
         for v in value if isinstance(value, list) else [value]:
             if isinstance(v, str):
                 out.append(v)
+            elif isinstance(v, bytes):
+                out.append(v.decode("latin-1"))
     text = None if isinstance(node, ast.Constant) else _text(node)
     return out if text is None else out + [text]
 
@@ -118,6 +120,7 @@ def violations(source: str | bytes, name: str = "<source>") -> list[str]:
     "match x:\n    case placeOrder:\n        pass",
     "getattr(ib, f'{\"plac\":.4}eOrder')(c, o)",
     "global cancelOrder",
+    "getattr(ib, b'placeOrder'.decode())(c, o)",
 ])
 def test_order_api_in_any_form_is_caught(source):
     assert any("order API" in v for v in violations(source))
