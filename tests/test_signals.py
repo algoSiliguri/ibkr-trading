@@ -277,3 +277,16 @@ def test_command_reads_bars_and_fetch_time_from_one_snapshot(tmp_path, capsys, m
     main(["--store", str(store), "--out-dir", str(tmp_path / "out")])
     out = capsys.readouterr().out
     assert "forming" not in out
+
+
+def test_span_with_no_bars_reports_every_session_as_skipped():
+    last = date(2025, 11, 25)  # Mon 24 and Tue 25 are both NYSE sessions
+    scan = find_signals([], span=(DAY, last))
+    assert scan.sessions == 2
+    assert [s.session for s in scan.skipped_days] == [DAY, last]
+    assert all("missing bar" in s.reason for s in scan.skipped_days)
+
+
+def test_no_span_and_no_bars_is_an_empty_scan():
+    scan = find_signals([])
+    assert (scan.sessions, scan.signals, scan.skipped_days, scan.gaps) == (0, (), (), ())

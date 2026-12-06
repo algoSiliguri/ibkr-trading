@@ -85,7 +85,7 @@ def find_signals(bars: list[Bar], as_of: datetime | None = None, tolerance: Deci
     `span` (first, last date): sessions to cover; default is the first to last date of `bars`, so sessions missing
     outside that are not reported.
     """
-    if not bars:
+    if not bars and span is None:
         return SignalScan((), (), ())
     by_start: dict[datetime, list[Bar]] = {}
     for b in bars:
