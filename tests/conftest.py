@@ -3,6 +3,8 @@ With `CI` unset, skips are allowed."""
 
 import os
 
+import pytest
+
 _NOT_RUN: list[str] = []  # "nodeid (why)"
 
 
@@ -36,3 +38,15 @@ def pytest_terminal_summary(terminalreporter):
         terminalreporter.section("did not run (fails in CI, ADR 0003)", red=True)
         for line in _NOT_RUN:
             terminalreporter.write_line(line)
+
+
+@pytest.fixture(autouse=True)
+def _no_hub_refresh(request, monkeypatch):
+    """Dispatcher tick tests never fetch the owner's real clone; test_hub.py tests the refresh itself."""
+    if request.module.__name__.endswith("test_hub"):
+        return
+    try:
+        import scripts.dispatch as dispatch
+    except ImportError:
+        return
+    monkeypatch.setattr(dispatch, "update_hub", lambda status, live: None)

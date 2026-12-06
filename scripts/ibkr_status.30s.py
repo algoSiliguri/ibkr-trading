@@ -7,6 +7,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 LOGS = Path(os.environ.get("IBKR_DISPATCH_LOGS", Path.home() / "Library" / "Logs" / "ibkr-dispatcher"))
 STALE_S = 10 * 60
@@ -95,6 +96,9 @@ def render(status, now=None, alive=process_start):
     if status.get("error"):
         flags.append("⚠ error")
     title = " ".join(flags + [" ".join(run_line(r, now) for r in runs) or "○ idle"]) if runs else " ".join(flags) or "○ idle"
+    owner = status.get("needs_owner") or 0
+    if owner:
+        title = f"⚑ {owner} {title}"
     lines = [title, "---"]
     if age > STALE_S:
         lines.append(f"Dispatcher last ticked {minutes(age)} ago | color=red")
@@ -112,6 +116,14 @@ def render(status, now=None, alive=process_start):
         lines.append(f"PR #{p['number']} (#{p['issue']}) · {stage(p)} | href={p['url']}")
     if not status.get("prs"):
         lines.append("No open agent PRs")
+    if status.get("hub_error"):
+        lines.append(f"Research hub not refreshed: {status['hub_error']} | color=red")
+    last = status.get("last_verdict")
+    if last:
+        lines.append(f"Last verdict: variant {last['variant']}{' (held-out)' if last.get('held_out') else ''}"
+                     f" — {last['long']} / {last['short']}")
+    if status.get("hub"):
+        lines.append(f"Open research hub | href=file://{quote(status['hub'])}")
     return "\n".join(lines)
 
 
