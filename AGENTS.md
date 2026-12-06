@@ -85,6 +85,7 @@ Skills live in `.agents/skills/` (pinned copy of mattpocock/skills, see `.agents
 ### Safety
 - Flag any order API, any IBKR connection without `readonly=True`, or any change that could reach a live account. P0.
 - Flag timezone-naive timestamps, and bars that are filled, interpolated, deduplicated or dropped without being reported. P0.
+- Flag any change to `tests/invariants/` that weakens, narrows or removes a property. P0.
 
 ### Severity
 - P0 and P1 block a merge: safety, wrong results, data loss, or an acceptance criterion not met. Everything else is P2.

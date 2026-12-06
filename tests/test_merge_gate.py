@@ -209,6 +209,15 @@ def test_each_risk_class_and_highest_wins():
     assert risk(["research/a.py", "AGENTS.md", "src/foo.py"]) == "changes guardrails"
 
 
+def test_invariant_and_integrity_tests_are_guardrails():
+    """Spec #70: these tests hold the step 1 rules fixed across variants; changing them needs the owner's look."""
+    for path in ["tests/invariants/test_i2_mirror.py", "tests/invariants/helpers/bars.py", "tests/conftest.py",
+                 "tests/test_no_silent_skips.py", "tests/test_variants.py", "tests/test_pool_verdict.py",
+                 "docs/adr/0003-verification-harness.md"]:
+        assert risk([path]) == "changes guardrails", path
+    assert risk(["tests/test_signals.py"]) == "plumbing"  # example tests stay unlocked so variants aren't slowed
+
+
 def _pr(n, risk_, spec, ticket, created):
     return {"number": n, "risk": risk_, "spec": spec, "ticket": ticket, "created": created}
 
