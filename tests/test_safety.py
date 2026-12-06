@@ -29,6 +29,9 @@ def source_files():
             yield path
 
 
+_CONSTANT_FSTRING = (ast.JoinedStr, ast.FormattedValue, ast.Constant)
+
+
 def _text(node) -> str | None:
     """The string a node spells: a constant, constants joined with +, or a constant f-string as Python formats it
     (so "place" + "Order" is caught)."""
@@ -39,19 +42,11 @@ def _text(node) -> str | None:
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left, right = _text(node.left), _text(node.right)
         return None if left is None or right is None else left + right
-    if isinstance(node, ast.FormattedValue):
-        value = _text(node.value)
-        spec = "" if node.format_spec is None else _text(node.format_spec)
-        if value is None or spec is None:
+    if isinstance(node, ast.JoinedStr) and all(isinstance(n, _CONSTANT_FSTRING) for n in ast.walk(node)):
+        try:  # only literals and format specs, no names or calls: evaluating it is exact and safe
+            return eval(compile(ast.Expression(node), "<f-string>", "eval"), {"__builtins__": {}})
+        except (ValueError, TypeError):
             return None
-        value = {ord("r"): repr, ord("a"): ascii}.get(node.conversion, str)(value)
-        try:
-            return format(value, spec)
-        except ValueError:
-            return None
-    if isinstance(node, ast.JoinedStr):
-        parts = [_text(v) for v in node.values]
-        return None if None in parts else "".join(parts)
     return None
 
 
@@ -130,6 +125,7 @@ def violations(source: str | bytes, name: str = "<source>") -> list[str]:
     "getattr(ib, f'{\"plac\":.4}eOrder')(c, o)",
     "global cancelOrder",
     "getattr(ib, b'placeOrder'.decode())(c, o)",
+    "getattr(ib, f\"place{'Order':.{5}}\")(c, o)",
     "getattr(ib, (b'place' + b'Order').decode())(c, o)",
 ])
 def test_order_api_in_any_form_is_caught(source):
@@ -169,6 +165,7 @@ def test_connection_hidden_behind_an_alias_is_caught(source):
     "ib.disconnect()",
     "x = 'an order was placed'",
     "x = f\"place{'Order':>6}\"",
+    "x = f\"place{b'Order'}\"",
 ])
 def test_clean_code_passes(source):
     assert violations(source) == []
