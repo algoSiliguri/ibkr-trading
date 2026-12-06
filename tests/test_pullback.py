@@ -1,5 +1,6 @@
 """Strategy #2 rules (PRODUCT.md "Strategy #2 rules"): one example test per rule, on fixtures (see pullback_market)."""
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 from fractions import Fraction
@@ -358,5 +359,58 @@ def test_a_position_that_exits_at_the_open_frees_its_slot_for_an_entry_at_that_o
     first = several(T_MON, [3]).trades[0]  # entry Tue 10, exits Fri 13 close
     later = several(T_WED, [2]).trades[0]  # entry Thu 12: first is still open
     assert as_traded([first, later], max_open=1).skipped[0][0] is later
-    same_open = later.__class__(**{**later.__dict__, "entry_time": first.exit_time})
-    assert as_traded([first, same_open], max_open=1).skipped == ()
+    by_target = replace(first, exit_reason="target", exit_session=later.entry_session)
+    assert as_traded([by_target, later], max_open=1).skipped == ()  # exits at that day's open
+
+
+def test_a_trade_with_a_later_data_gap_still_holds_its_as_traded_slot():
+    m = [Market(T_MON, dip=d) for d in (3, 2, 1)]
+    actual = {f"S{i}": x.bars() for i, x in enumerate(m)}
+    actual["S0"] = [b for b in actual["S0"] if b.date.astimezone(ET).date() != m[0].day(2)]  # lowest RSI: gap
+    sc = find_signals(actual, actual, members, COSTS, span=(T_MON, T_MON))
+    r = simulate_trades(actual, sc.signals, COSTS)
+    assert [g.signal.symbol for g in r.gaps] == ["S0"] and len(r.trades) == 2
+    out = as_traded(r.trades, r.gaps)
+    assert [t.signal.symbol for t in out.trades] == ["S1"]  # S0 took one of the 2 slots; S2 is not promoted
+    assert [(t.signal.symbol, why.startswith("as-traded: 2 new entries")) for t, why in out.skipped] == [("S2", True)]
+
+
+def test_the_rsi_cut_is_strict_in_the_signal_scan(monkeypatch):
+    m = Market(T_MON)
+    for rsi, found in ((Fraction(10), 0), (Fraction(999, 100), 1)):
+        monkeypatch.setattr(_Series, "rsi", lambda self, i, v=rsi: v)
+        assert len(scan(m).signals) == found
+
+
+def test_sizing_floors_the_exact_atr_not_a_rounded_one():
+    m = Market(T_MON)
+    for d in m.days[-14:-2]:  # 12 days of range 8 plus the 2 drop days of range 2: true ranges sum to exactly 100
+        o, _, _, c = m.rows[d]
+        m.rows[d] = (o, c + 4, c - 4, c)
+    s = scan(m).signals[0]
+    assert s.atr == D(100) / 14 and s.shares == 7  # floor(100 / (2 x 100/14)) = floor(7)
+
+
+def test_a_rejected_bar_on_a_session_is_listed_with_its_series_and_day():
+    m = Market(T_MON)
+    bad = m.bars()
+    bad.append(bad[5])  # duplicate
+    out = find_signals({"XYZ": bad}, m.adjusted(), members, COSTS, span=(T_MON, T_MON))
+    assert ("XYZ", m.days[5], "actual bar rejected: duplicate bars") in out.ignored
+
+
+def test_an_explicit_span_counts_sessions_with_no_bars_as_excluded_member_days():
+    m = Market(T_MON)
+    out = find_signals(m.actual(), m.adjusted(), members, COSTS, span=(T_MON, m.day(3)))
+    assert out.member_days == 4 and len(out.excluded) + len(out.signals) >= 1
+
+
+def test_the_target_exit_needs_only_the_next_days_open():
+    m = Market(T_MON)
+    c = sum(m.rows[m.day(n)][3] for n in (-2, -1, 0, 1)) / 4 + D("0.01")
+    m.set(m.day(2), o=m.t_close, h=c + 1, low=m.t_close, c=c)
+    bars = m.bars()
+    bars = [replace(b, close=None) if b.date.astimezone(ET).date() == m.day(3) else b for b in bars]
+    sc = find_signals(m.actual(), m.adjusted(), members, COSTS, span=(T_MON, T_MON))
+    t = simulate_trades({"XYZ": bars}, sc.signals, COSTS).trades[0]
+    assert (t.exit_reason, t.exit_session) == ("target", m.day(3))

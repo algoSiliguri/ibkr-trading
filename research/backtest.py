@@ -18,7 +18,7 @@ from research.pool_verdict import POOL_FILE, build_pool, committed_pool, build_p
 from research.signals import SignalScan, find_signals
 from research.report import SENSITIVITY_SLIPPAGE, build_report, render_markdown, simulate_both
 from research.trades import TradeRun, load_costs, simulate_trades
-from research.variants import (get_variant, heldout_start, load_registry, record_heldout_run, refuse_if_run,
+from research.variants import (get_variant, heldout_start, record_heldout_run, refuse_if_run, variants_tried,
                                require_committed, REGISTRY_FILE, split_bars)
 
 
@@ -108,7 +108,7 @@ def run_symbol(symbol: str, variant, held_out: bool, store: Path | None, quiet: 
                                as_of=as_of, ambiguous_as_target=True)
     report = build_report(symbol, scan, base, sens, scan.sessions,
                           slippage=(costs.slippage_per_share, SENSITIVITY_SLIPPAGE), variant=variant.id,
-                          variants_tried=len(load_registry()), period="held-out" if held_out else "development")
+                          variants_tried=variants_tried(1), period="held-out" if held_out else "development")
     rs = lambda run, d: [float(t.net_r) for t in run.trades if t.direction == d]
     ds = lambda run, d: [t.signal.session for t in run.trades if t.direction == d]
     return {"report": report, "sessions": scan.sessions,
@@ -137,6 +137,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--store", type=Path, default=None, help="default $IBKR_DATA_DIR/<symbol>_5min.parquet")
     a = p.parse_args(argv)
     variant = get_variant(a.variant)  # refuses an undeclared variant or one without a hypothesis
+    if variant.strategy != 1:
+        raise SystemExit(f"REFUSED: variant {variant.id} is a strategy #{variant.strategy} variant; this command runs strategy #1")
     require_committed(REGISTRY_FILE)
     if a.symbols is not None:
         require_committed(POOL_FILE)  # the verdict pool must be the one fixed before fetching
@@ -153,7 +155,7 @@ def main(argv: list[str] | None = None) -> None:
             r["report"]["pool"] = build_pool([r])
             _write(a.out_dir, sym + (f"_v{variant.id}" if variant.id != 1 else ""), r["report"],
                    render_markdown(r["report"]))
-        rep = build_pool_report(runs, variant.id, len(load_registry()))
+        rep = build_pool_report(runs, variant.id, variants_tried(1))
         md = render_pool_markdown(rep)
         print(md)
         tag = "pool" + (f"_v{variant.id}" if variant.id != 1 else "")

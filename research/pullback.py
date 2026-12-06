@@ -75,8 +75,10 @@ def make_calendar(start: date, end: date) -> Calendar:
     return Calendar(tuple(sorted(hours)), hours)
 
 
-def calendar_for(*bar_sets: Mapping[str, Sequence[Bar]]) -> Calendar:
+def calendar_for(*bar_sets: Mapping[str, Sequence[Bar]], extra: Sequence[date] = ()) -> Calendar:
+    """Sessions from the earliest bar (or `extra` date, less 14 days of lookback) to 60 days past the latest."""
     days = [b.date.astimezone(ET).date() for bars in bar_sets for series in bars.values() for b in series]
+    days += [min(extra) - timedelta(days=14), max(extra)] if extra else []
     if not days:
         return Calendar((), {})
     return make_calendar(min(days), max(days) + _CALENDAR_MARGIN)
@@ -153,6 +155,7 @@ class TradeGap:
     signal: Signal
     missing: date
     reason: str
+    entry_session: date | None = None  # when the position would have opened
 
 
 @dataclass(frozen=True)
@@ -221,6 +224,10 @@ class _Series:
             self.adj_sum.append(self.adj_sum[-1] + (self.j[i].close if ok else 0))
             self.dollar_sum.append(self.dollar_sum[-1] + (self.a[i].close * self.a[i].volume if ok else 0))
         self.ignored = [(d, "no NYSE session") for d in sorted(set(a) | set(j)) if cal.index(d) is None]
+        for name, by in (("actual", a), ("adjusted", j)):  # a bar on a session that is present but unusable
+            for d in sorted(by):
+                if cal.index(d) is not None and (why := _slot(by, d)[1]):
+                    self.ignored.append((d, f"{name} bar rejected: {why}"))
 
     def window_problem(self, i: int, n: int) -> str | None:
         """Why the n sessions ending at i cannot all be used, or None."""
@@ -236,12 +243,12 @@ class _Series:
     def mean_close(self, i: int, n: int) -> Decimal:
         return sum((self.a[k].close for k in range(i - n + 1, i + 1)), Decimal(0)) / n
 
-    def atr(self, i: int) -> Decimal:
+    def true_range_sum(self, i: int) -> Decimal:
         total = Decimal(0)
         for k in range(i - ATR_DAYS + 1, i + 1):
             b, prev = self.a[k], self.a[k - 1].close
             total += max(b.high - b.low, abs(b.high - prev), abs(b.low - prev))
-        return total / ATR_DAYS
+        return total
 
     def rsi(self, i: int) -> Fraction:
         """Wilder RSI(2) of adjusted closes over the TREND_DAYS-session window ending at i."""
@@ -263,15 +270,15 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
                  span: tuple[date, date] | None = None) -> Scan:
     """Every signal at the close of each session in `span` (default: all) for each member, using only bars up to
     that close. `costs` supplies the dollar risk per trade for sizing."""
-    cal = calendar_for(actual, adjusted)
+    cal = calendar_for(actual, adjusted, extra=span or ())
     signals, excluded, ignored, member_days = [], [], [], 0
-    last_bar = max((b.date.astimezone(ET).date() for bars in (*actual.values(), *adjusted.values()) for b in bars),
-                   default=None)  # sessions after the latest stored bar are not evaluated
+    last = span[1] if span else max((b.date.astimezone(ET).date() for bars in (*actual.values(), *adjusted.values())
+                                     for b in bars), default=date.min)  # nothing is evaluated past the latest bar
     for sym in sorted(set(actual) | set(adjusted)):
         s = _Series(cal, actual.get(sym, ()), adjusted.get(sym, ()))
         ignored += [(sym, d, why) for d, why in s.ignored]
         for i, T in enumerate(cal.days):
-            if T > last_bar or (span and not span[0] <= T <= span[1]) or not is_member(sym, T):
+            if T > last or (span and not span[0] <= T <= span[1]) or not is_member(sym, T):
                 continue
             member_days += 1
             problem = s.window_problem(i, TREND_DAYS)  # the longest window; ATR, volume and average fit inside
@@ -289,12 +296,13 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
             rsi = s.rsi(i)
             if not rsi < RSI_BELOW:
                 continue
-            atr = s.atr(i)
-            if atr == 0:
+            tr_sum = s.true_range_sum(i)
+            atr = tr_sum / ATR_DAYS
+            if tr_sum == 0:
                 excluded.append(ExcludedDay(sym, T, "zero ATR: the last 14 sessions have no range"))
                 continue
             risk = STOP_ATRS * atr
-            shares = int((costs.risk_per_trade / risk).to_integral_value(ROUND_FLOOR))
+            shares = int((costs.risk_per_trade * ATR_DAYS / (STOP_ATRS * tr_sum)).to_integral_value(ROUND_FLOOR))  # exact: no rounded ATR
             signals.append(Signal(sym, T, bar.close, Decimal(rsi.numerator) / Decimal(rsi.denominator), atr,
                                   bar.close - risk, shares, s.mean_close(i, AVERAGE_DAYS)))
     return Scan(tuple(signals), tuple(excluded), tuple(ignored), member_days)
@@ -339,11 +347,13 @@ def simulate_trades(actual: Mapping[str, Sequence[Bar]], signals: Sequence[Signa
     for fs in (filings or {}).values():
         if any(f.utcoffset() is None for f in fs):
             raise ValueError("naive filing timestamp: refusing to guess timezone")
-    cal = calendar_for(actual)
+    cal = calendar_for(actual, extra=[x.session for x in signals])
     by_day = {sym: _by_day(bars) for sym, bars in actual.items()}
     trades, skipped, gaps = [], [], []
     for s in signals:
         out = _trade(cal, by_day.get(s.symbol, {}), s, costs, (filings or {}).get(s.symbol, ()))
+        if isinstance(out, TradeGap):
+            out = replace(out, entry_session=cal.days[cal.index(s.session) + 1])
         {Trade: trades, SkippedSignal: skipped, TradeGap: gaps}[type(out)].append(out)
     return TradeRun(tuple(trades), tuple(skipped), tuple(gaps))
 
@@ -391,30 +401,41 @@ def _trade(cal: Calendar, bars: Mapping[date, list[Bar]], s: Signal, costs: Cost
                 return TradeGap(s, cal.days[j], f"5-day average needs {cal.days[j]}: {m[1]}")
         if b.close > sum((_slot(bars, cal.days[j])[0].close for j in range(k - AVERAGE_DAYS + 1, k + 1)),
                          Decimal(0)) / AVERAGE_DAYS:
-            nb, why = _slot(bars, cal.days[k + 1])
-            if why:
-                return TradeGap(s, cal.days[k + 1], f"target exit at the next open: {why}")
-            return done(k + 1, cal.open(k + 1), nb.open, "target")
+            nxt = bars.get(cal.days[k + 1], [])  # the exit fills at the open: only that price must be usable
+            if len(nxt) != 1 or nxt[0].open is None:
+                return TradeGap(s, cal.days[k + 1], "target exit at the next open: no single bar with an open")
+            return done(k + 1, cal.open(k + 1), nxt[0].open, "target")
     raise AssertionError("unreachable: the last exit day always exits")
 
 
-def as_traded(trades: Sequence[Trade], max_new: int = MAX_NEW_PER_DAY, max_open: int = MAX_OPEN) -> AsTraded:
-    """Beside the verdict run: at most `max_new` new entries a day (lowest RSI first) and `max_open` open positions."""
-    taken: list[Trade] = []
+def as_traded(trades: Sequence[Trade], gaps: Sequence[TradeGap] = (), max_new: int = MAX_NEW_PER_DAY,
+              max_open: int = MAX_OPEN) -> AsTraded:
+    """Beside the verdict run: at most `max_new` new entries a day (lowest RSI first) and `max_open` open positions.
+    Slots are given out from what was known at each entry, so a trade that later turns out to have a data gap still
+    holds its slot (open from its entry, exit unknown) and never lets a lower-ranked trade take its place."""
+    candidates = [(t.signal.rsi, t.signal.symbol, t.entry_session, t) for t in trades]
+    candidates += [(g.signal.rsi, g.signal.symbol, g.entry_session, g) for g in gaps if g.entry_session]
+    taken: list[tuple[date, Trade | None]] = []  # (entry session, the trade; None for a gap: exit unknown)
+    out: list[Trade] = []
     skipped: list[tuple[Trade, str]] = []
-    for day in sorted({t.entry_session for t in trades}):
-        today = sorted((t for t in trades if t.entry_session == day), key=lambda t: (t.signal.rsi, t.signal.symbol))
+    for day in sorted({c[2] for c in candidates}):
         new = 0
-        for t in today:
-            open_now = sum(1 for x in taken if x.exit_time > t.entry_time)
+        for _, _, _, c in sorted((c for c in candidates if c[2] == day), key=lambda c: c[:2]):
+            open_now = sum(1 for e, x in taken if e < day and (x is None or x.exit_session > day
+                                                                     or (x.exit_session == day and x.exit_reason != "target")))
+            reason = None
             if new >= max_new:
-                skipped.append((t, f"as-traded: {max_new} new entries already taken on {day}"))
-            elif open_now >= max_open:
-                skipped.append((t, f"as-traded: {open_now} positions already open on {day}"))
-            else:
-                taken.append(t)
+                reason = f"as-traded: {max_new} new entries already taken on {day}"
+            elif open_now + new >= max_open:
+                reason = f"as-traded: {open_now + new} positions already open on {day}"
+            if reason is None:
+                taken.append((day, c if isinstance(c, Trade) else None))
                 new += 1
-    return AsTraded(tuple(taken), tuple(skipped))
+                if isinstance(c, Trade):
+                    out.append(c)
+            elif isinstance(c, Trade):
+                skipped.append((c, reason))
+    return AsTraded(tuple(out), tuple(skipped))
 
 
 def with_slippage(costs: Costs, slippage: Decimal) -> Costs:

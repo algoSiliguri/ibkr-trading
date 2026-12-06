@@ -58,6 +58,10 @@ def get_variant(variant_id: int, path: Path = REGISTRY_FILE) -> Variant:
     return reg[variant_id]
 
 
+def variants_tried(strategy: int = 1, path: Path = REGISTRY_FILE) -> int:
+    return sum(v.strategy == strategy for v in load_registry(path).values())
+
+
 def require_committed(path: Path = REGISTRY_FILE) -> None:
     """Refuse to run unless the registry file is exactly as committed (ADR 0002: declare, commit, then run)."""
     r = subprocess.run(["git", "status", "--porcelain", "--", path.name], capture_output=True, text=True, cwd=path.parent)
