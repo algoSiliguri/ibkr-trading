@@ -26,11 +26,12 @@ _DECIMALS = ("tolerance", "risk_per_trade", "commission_per_share", "commission_
 class Variant:
     id: int
     hypothesis: str
-    tolerance: Decimal
     risk_per_trade: Decimal
     commission_per_share: Decimal
     commission_min: Decimal
     slippage_per_share: Decimal
+    tolerance: Decimal | None = None  # strategy #1 only: retest tolerance
+    strategy: int = 1  # entries written before the field existed are strategy #1
 
 
 def _entries(text: str) -> list[dict]:
@@ -45,7 +46,7 @@ def load_registry(path: Path = REGISTRY_FILE) -> dict[int, Variant]:
             raise SystemExit(f"REFUSED: variant {e.get('id')} in {path.name} has no one-line hypothesis")
         if e["id"] in out:
             raise SystemExit(f"REFUSED: variant {e['id']} is declared twice in {path.name}")
-        out[e["id"]] = Variant(**{**e, **{k: Decimal(e[k]) for k in _DECIMALS}})
+        out[e["id"]] = Variant(**{**e, **{k: Decimal(e[k]) for k in _DECIMALS if k in e}})
     return out
 
 

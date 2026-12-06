@@ -17,6 +17,7 @@ from research.trades import simulate_trades
 from tests.invariants.bars import VARIANTS, costs, reflect, sessions
 
 pytestmark = pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"variant{v.id}")
+STRATEGIES = {1}  # strategies this invariant covers; long only: nothing to mirror in strategy #2 (PRODUCT.md, Strategy #2 rules)
 OTHER = {"long": "short", "short": "long"}
 
 
