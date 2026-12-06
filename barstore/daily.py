@@ -112,6 +112,7 @@ class SeriesResult:
     requests: int = 0
     errors: list[str] = field(default_factory=list)
     returned: int = 0  # bars IBKR returned for the requested ranges
+    out_of_range: list[date] = field(default_factory=list)  # returned outside the requested range: not stored
 
 
 def fetch_series(source: DailySource, symbol: str, what: str, start: date, end: date, fetched_at: datetime,
@@ -145,6 +146,7 @@ def fetch_series(source: DailySource, symbol: str, what: str, start: date, end: 
             if len(source.errors) > before:
                 result.errors += source.errors[before:]
                 break  # a rejected or timed-out request is not "no data"; leave the range uncovered
+            result.out_of_range += sorted(b.session for b in got if not lo <= b.session <= hi)
             got = [b for b in got if lo <= b.session <= hi]
             dup = sorted({b.session for b in got if sum(x.session == b.session for x in got) > 1})
             if dup:  # never pick one of two conflicting bars silently

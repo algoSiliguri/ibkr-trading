@@ -80,7 +80,7 @@ class IBSource:
         return [Daily(d, b.close, b.volume) for d, b in days if start <= d <= end]
 
     def fetch_daily_bars(self, symbol: str, what: str, start: date, end: date):
-        """Daily RTH bars (`what`: TRADES or ADJUSTED_LAST) with start <= session <= end, as IBKR returned them."""
+        """Daily RTH bars (`what`: TRADES or ADJUSTED_LAST) as IBKR returned them; may extend past [start, end]."""
         from barstore.daily import DailyBar
         self.qualify(symbol)
         # ADJUSTED_LAST refuses an end date (error 321): it always ends now, so the span runs from `start` to today.
@@ -90,12 +90,9 @@ class IBSource:
         raw = self.ib.reqHistoricalData(
             self._contracts[symbol], endDateTime="" if what == "ADJUSTED_LAST" else datetime.combine(end + timedelta(days=1), time(0), ET),
             durationStr=duration, barSizeSetting="1 day", whatToShow=what, useRTH=True, formatDate=1, timeout=60)
-        out = []
-        for b in raw:
-            d = b.date if type(b.date) is date else b.date.date()
-            if start <= d <= end:
-                out.append(DailyBar(d, b.open, b.high, b.low, b.close, b.volume))
-        return out
+        # Unfiltered: fetch_series drops bars outside [start, end] and reports them.
+        return [DailyBar(b.date if type(b.date) is date else b.date.date(), b.open, b.high, b.low, b.close, b.volume)
+                for b in raw]
 
     def close(self) -> None:
         self.ib.disconnect()

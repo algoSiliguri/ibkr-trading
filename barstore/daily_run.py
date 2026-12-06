@@ -35,6 +35,7 @@ class SymbolRun:
     requests: int = 0
     error: str | None = None  # transient or unexplained: rerun resumes
     unservable: str | None = None  # IBKR has no daily bars for this symbol: reason
+    out_of_range: int = 0  # bars returned outside the requested range, not stored
 
 
 def request_range(spells, symbol: str, end: date) -> tuple[date, date]:
@@ -57,6 +58,7 @@ def fetch_all(source, spells, contracts, end: date, fetched_at: datetime, only: 
                 res: SeriesResult = fetch_series(source, symbol, what, start, stop, fetched_at, last_start=last_start, **kwargs)
                 run.requests += res.requests
                 returned += res.returned
+                run.out_of_range += len(res.out_of_range)
                 if res.errors:
                     codes = [e for e in res.errors if e.startswith(NO_DATA_CODES)]
                     if len(codes) == len(res.errors):
@@ -147,6 +149,10 @@ def report_text(cov: dict[str, Coverage], runs: list[SymbolRun], days: list[date
     lines.append("- Caveat: IBKR documents its TRADES daily bars as split-adjusted, so \"actual\" prices are as of the "
                  "fetch date; splits are not undone here.")
     lines.append(f"- This run: {requests} requests" + (f", {elapsed / 60:.1f} minutes." if elapsed is not None else "."))
+    oor = sum(r.out_of_range for r in runs)
+    if oor:
+        lines.append(f"- {oor:,} bars IBKR returned outside the requested range were not stored "
+                     f"({sum(1 for r in runs if r.out_of_range)} symbols; the request span is rounded up to whole years).")
     err = [r for r in runs if r.error]
     if err:
         lines += ["", f"Failed this run ({len(err)}; rerun resumes):"] + [f"- {r.symbol}: {r.error}" for r in err]

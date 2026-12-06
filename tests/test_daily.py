@@ -249,3 +249,21 @@ def test_adjusted_series_is_refetched_whole_when_extended_so_one_dividend_basis_
     fetch_series(src, "AAA", "ADJUSTED_LAST", date(2024, 1, 1), date(2024, 1, 9), NOW, sleep=lambda s: None)
     assert src.calls[1][2:] == (date(2024, 1, 1), date(2024, 1, 9))
     assert fetch_series(src, "AAA", "ADJUSTED_LAST", date(2024, 1, 1), date(2024, 1, 9), NOW).requests == 0
+
+
+def test_bars_outside_the_requested_range_are_not_stored_but_reported():
+    class Wide(Src):
+        def fetch_daily_bars(self, symbol, what, start, end):
+            return [bar(d) for d in self.days]  # as the real source: no filtering
+    src = Wide([date(2023, 12, 29), date(2024, 1, 2), date(2024, 1, 3)])
+    res = fetch_series(src, "AAA", "TRADES", date(2024, 1, 1), date(2024, 1, 5), NOW, sleep=lambda s: None)
+    assert [b.session for b in load_daily(daily.daily_store("AAA", "TRADES"))[0]] == [date(2024, 1, 2), date(2024, 1, 3)]
+    assert res.out_of_range == [date(2023, 12, 29)]
+
+
+def test_out_of_range_bars_reach_the_symbol_run():
+    class Wide(Src):
+        def fetch_daily_bars(self, symbol, what, start, end):
+            return [bar(d) for d in self.days]
+    runs = fetch_all(Wide([date(2017, 12, 29), date(2024, 1, 2)]), SPELLS[:1], CONTRACTS, date(2024, 1, 5), NOW, sleep=lambda s: None)
+    assert runs[0].out_of_range == 2  # 2017-12-29 for each of TRADES and ADJUSTED_LAST
