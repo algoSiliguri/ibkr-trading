@@ -21,7 +21,13 @@ from research.variants import load_registry
 CENT = Decimal("0.01")
 DAYS = (date(2025, 11, 24), date(2025, 11, 28))  # a full session and an early close (13:00)
 WEEKEND = {date(2025, 11, 24): date(2025, 11, 23), date(2025, 11, 28): date(2025, 11, 29)}  # next to each, no session
-VARIANTS = sorted(load_registry().values(), key=lambda v: v.id)
+
+
+def variants_for(strategy: int):
+    return sorted((v for v in load_registry().values() if v.strategy == strategy), key=lambda v: v.id)
+
+
+VARIANTS = variants_for(1)  # the strategy #1 variants: the intraday property tests below run on these
 
 
 def costs(variant):
@@ -120,4 +126,4 @@ def before(bars: list[Bar], t) -> list[Bar]:
     return [b for b in bars if b.date < t]
 
 
-__all__ = ["BAR", "CENT", "VARIANTS", "bar", "before", "costs", "reflect", "sessions", "slots"]
+__all__ = ["BAR", "CENT", "VARIANTS", "variants_for", "bar", "before", "costs", "reflect", "sessions", "slots"]
