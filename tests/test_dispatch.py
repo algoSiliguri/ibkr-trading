@@ -484,3 +484,91 @@ def test_conflict_fix_waits_for_nothing_but_a_free_worktree_and_respects_the_sto
 def test_fix_prompt_says_merge_main_never_rebase():
     text = dispatch.PROMPT.read_text()
     assert "merge origin/main" in text and "never rebase" in text
+
+
+# --- Housekeeping: finished specs and unlabelled issues ------------------------------------
+
+def gh_issue(number, labels=(), total=0, completed=0):
+    return {"number": number, "labels": [{"name": l} for l in labels],
+            "sub_issues_summary": {"total": total, "completed": completed, "percent_completed": 0}}
+
+
+def test_spec_with_all_sub_issues_closed_is_closed_and_one_with_an_open_one_is_not():
+    issues = [gh_issue(42, total=4, completed=4), gh_issue(5, total=3, completed=2)]
+    assert dispatch.housekeeping(issues) == [("close_spec", 42)]
+
+
+def test_unlabelled_plain_issue_is_flagged_but_labelled_issues_and_specs_are_left_alone():
+    issues = [gh_issue(59), gh_issue(61, ["ready-for-agent"]), gh_issue(62, ["needs-owner"]),
+              gh_issue(63, ["blocked"]), gh_issue(64, ["verification-change"]), gh_issue(5, total=3, completed=1)]
+    assert dispatch.housekeeping(issues) == [("flag_unlabelled", 59), ("flag_unlabelled", 64)]
+
+
+class FakeGitHub:
+    """Recorded-shape GitHub: open issues, sub-issues and comments, mutated by the dispatcher's writes."""
+
+    def __init__(self, monkeypatch):
+        self.issues = {42: gh_issue(42, ["ready-for-agent"], 2, 2), 59: gh_issue(59), 5: gh_issue(5, [], 2, 1)}
+        self.subs = {42: [{"number": 43, "state": "closed"}, {"number": 44, "state": "closed"}],
+                     5: [{"number": 6, "state": "closed"}, {"number": 7, "state": "open"}]}
+        self.comments = {}
+        self.calls = []
+        monkeypatch.setattr(dispatch, "gh_write", self.write)
+        monkeypatch.setattr(dispatch, "pages", self.pages)
+        monkeypatch.setattr(dispatch, "read_open_issues", lambda: list(self.issues.values()))
+
+    def pages(self, path, key=None):
+        n = int(path.split("/issues/")[1].split("/")[0].split("?")[0])
+        return self.subs[n] if "/sub_issues" in path else self.comments.get(n, [])
+
+    def write(self, *a):
+        self.calls.append(a)
+        n = int(a[2])
+        if a[:2] == ("issue", "comment"):
+            self.comments.setdefault(n, []).append({"user": {"login": dispatch.OWNER}, "body": a[a.index("--body") + 1]})
+        elif a[:2] == ("issue", "close"):
+            del self.issues[n]
+        elif a[:2] == ("issue", "edit"):
+            self.issues[n]["labels"].append({"name": "needs-owner"})
+
+
+def run_tick(monkeypatch, gh):
+    monkeypatch.setattr(dispatch, "sweep_locks", lambda *a: {})
+    monkeypatch.setattr(dispatch, "read_github", lambda live: (
+        [], [Issue(42, {"ready-for-agent"}, 0, False, False)] if 42 in gh.issues else []))  # closed issues aren't listed
+    monkeypatch.setattr(dispatch, "add_depths", lambda i: None)
+    monkeypatch.setattr(dispatch, "gateway_up", lambda: True)
+    monkeypatch.setattr(dispatch, "read_token", lambda: "t")
+    monkeypatch.setattr(dispatch, "halt_reason", lambda *a: None)
+    return dispatch.tick(False, {})
+
+
+def test_tick_closes_finished_spec_and_flags_unlabelled_once_and_does_not_build_the_closed_spec(monkeypatch):
+    gh = FakeGitHub(monkeypatch)
+    first = run_tick(monkeypatch, gh)
+    assert "closed finished spec #42 (#43, #44)" in first and "#59 has no triage label" in first
+    assert "build" not in first
+    assert 42 not in gh.issues and gh.comments[59][0]["body"].endswith(dispatch.UNLABELLED_COMMENT)
+    gh.calls.clear()
+    assert "closed" not in run_tick(monkeypatch, gh) and gh.calls == []  # second tick: nothing repeated
+    assert 5 in gh.issues  # the spec with an open sub-issue stays
+
+
+def test_close_is_skipped_when_a_sub_issue_was_reopened_since_the_list(monkeypatch):
+    gh = FakeGitHub(monkeypatch)
+    gh.subs[42][1]["state"] = "open"
+    assert "not closed" in dispatch.act_housekeeping("close_spec", 42)
+    assert gh.calls == []
+
+
+def test_retry_after_a_failed_label_does_not_repeat_the_comment(monkeypatch):
+    gh = FakeGitHub(monkeypatch)
+    real = gh.write
+    monkeypatch.setattr(dispatch, "gh_write", lambda *a: (_ for _ in ()).throw(RuntimeError()) if a[:2] == ("issue", "edit") else real(*a))
+    try:
+        dispatch.act_housekeeping("flag_unlabelled", 59)
+    except RuntimeError:
+        pass
+    monkeypatch.setattr(dispatch, "gh_write", real)
+    dispatch.act_housekeeping("flag_unlabelled", 59)
+    assert len(gh.comments[59]) == 1 and {"name": "needs-owner"} in gh.issues[59]["labels"]
