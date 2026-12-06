@@ -8,6 +8,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 import scripts.dispatch as dispatch
 from scripts.dispatch import PR, Issue, ci_state, decide, depths, fix_markers, lock_alive, slug, started_at, sweep_locks
 
@@ -165,10 +167,11 @@ def test_lock_is_alive_only_for_the_same_process():
     assert not lock_alive({"pid": p.pid, "lstart": "anything"})
 
 
-def write_lock(folder, issue, pid, lstart, started):
+def write_lock(folder, issue, pid, lstart, started, awake_s=None):
     (folder / ".locks").mkdir(exist_ok=True)
     (folder / ".locks" / f"{issue}.json").write_text(
-        json.dumps({"pid": pid, "lstart": lstart, "issue": issue, "started": started, "task": ""}))
+        json.dumps({"pid": pid, "lstart": lstart, "issue": issue, "started": started, "task": "", "last_seen": time.time(),
+                    "awake_s": time.time() - started if awake_s is None else awake_s}))
 
 
 def test_sweep_frees_a_dead_run_and_keeps_a_live_one(tmp_path, monkeypatch):
@@ -572,3 +575,148 @@ def test_retry_after_a_failed_label_does_not_repeat_the_comment(monkeypatch):
     monkeypatch.setattr(dispatch, "gh_write", real)
     dispatch.act_housekeeping("flag_unlabelled", 59)
     assert len(gh.comments[59]) == 1 and {"name": "needs-owner"} in gh.issues[59]["labels"]
+
+
+# --- Sleep (#66) ---------------------------------------------------------------------------------
+
+def lock_file(tmp_path, issue=20):
+    return tmp_path / ".locks" / f"{issue}.json"
+
+
+def sleep_lock(tmp_path, pid, lstart, now, **kw):
+    (tmp_path / ".locks").mkdir(exist_ok=True)
+    lock = {"pid": pid, "lstart": lstart, "issue": 20, "started": now - 30000, "task": "", "marker": 555,
+            "last_seen": now, "awake_s": 0, **kw}
+    lock_file(tmp_path).write_text(json.dumps(lock))
+
+
+def stream_log(tmp_path, result):
+    path = tmp_path / "run.log"
+    events = [{"type": "assistant"}] + ([{"type": "result", "is_error": False}] if result else [])
+    path.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    return str(path)
+
+
+def dead_pid():
+    d = subprocess.Popen([sys.executable, "-c", "pass"])
+    d.wait()
+    return d.pid
+
+
+def test_awake_time_adds_the_gap_capped_and_flags_sleep(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        now = time.time()
+        sleep_lock(tmp_path, p.pid, started_at(p.pid), now, last_seen=now - 300)
+        sweep_locks([])
+        lock = json.loads(lock_file(tmp_path).read_text())
+        assert lock["awake_s"] == pytest.approx(300, abs=1) and not lock.get("slept")
+        sleep_lock(tmp_path, p.pid, started_at(p.pid), now, last_seen=now - 8 * 3600, awake_s=100)
+        sweep_locks([])
+        lock = json.loads(lock_file(tmp_path).read_text())
+        assert lock["awake_s"] == pytest.approx(100 + dispatch.TICK_CAP_S, abs=1) and lock["slept"] is True
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_sleep_forgiveness_ends_after_a_normal_tick(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        now = time.time()
+        sleep_lock(tmp_path, p.pid, started_at(p.pid), now, last_seen=now - 8 * 3600)
+        sweep_locks([])
+        assert json.loads(lock_file(tmp_path).read_text())["slept"] is True
+        data = json.loads(lock_file(tmp_path).read_text())
+        data["last_seen"] = time.time() - 60
+        lock_file(tmp_path).write_text(json.dumps(data))
+        sweep_locks([])
+        assert json.loads(lock_file(tmp_path).read_text())["slept"] is False
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_run_is_not_killed_on_wake_after_eight_hours_of_sleep(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        now = time.time()
+        sleep_lock(tmp_path, p.pid, started_at(p.pid), now, last_seen=now - 8 * 3600, awake_s=60)
+        notes = []
+        assert set(sweep_locks(notes)) == {20}
+        assert p.poll() is None and notes == []
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_run_is_killed_when_awake_time_passes_the_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        now = time.time()
+        sleep_lock(tmp_path, p.pid, started_at(p.pid), now, last_seen=now - 60, awake_s=dispatch.RUN_LIMIT_S)
+        sweep_locks([])
+        assert p.wait(timeout=5) == -15
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+def sweep_dead(tmp_path, monkeypatch, result, **kw):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    monkeypatch.setattr(dispatch, "HALT", tmp_path / "HALTED")
+    deleted = []
+    monkeypatch.setattr(dispatch, "gh_write", lambda *a: deleted.append(a))
+    sleep_lock(tmp_path, dead_pid(), "gone", time.time(), log=stream_log(tmp_path, result), **kw)
+    notes = []
+    sweep_locks(notes)
+    return notes, deleted
+
+
+MARKER_DELETE = ("api", "-X", "DELETE", "repos/algoSiliguri/ibkr-trading/issues/comments/555")
+
+
+def test_interrupted_run_deletes_its_marker(tmp_path, monkeypatch):
+    """Covers a fix (marker = fix round) and a build (marker = build attempt): both comments are deleted."""
+    notes, deleted = sweep_dead(tmp_path, monkeypatch, result=False, slept=True)
+    assert deleted == [MARKER_DELETE]
+    assert any("interrupted by sleep" in n for n in notes)
+    assert not lock_file(tmp_path).exists() and not dispatch.HALT.exists()
+
+
+def test_death_caught_by_the_last_seen_gap_without_a_slept_flag(tmp_path, monkeypatch):
+    notes, deleted = sweep_dead(tmp_path, monkeypatch, result=False, last_seen=time.time() - 700)
+    assert deleted == [MARKER_DELETE] and any("interrupted by sleep" in n for n in notes)
+
+
+def test_crash_without_sleep_is_still_charged(tmp_path, monkeypatch):
+    notes, deleted = sweep_dead(tmp_path, monkeypatch, result=False)
+    assert deleted == [] and not any("interrupted" in n for n in notes)
+
+
+def test_run_with_a_result_event_is_charged_even_after_sleep(tmp_path, monkeypatch):
+    notes, deleted = sweep_dead(tmp_path, monkeypatch, result=True, slept=True)
+    assert deleted == []
+
+
+def test_caffeinate_is_spawned_detached_for_the_run(tmp_path, monkeypatch):
+    fake_claude(tmp_path, monkeypatch, exit_message="done")
+    calls = []
+    real = subprocess.Popen
+    monkeypatch.setattr(dispatch.subprocess, "Popen",
+                        lambda cmd, **kw: calls.append((cmd, kw)) or real(["true"]) if cmd[0] == "caffeinate"
+                        else real(cmd, **kw))
+    pid = dispatch.start_claude(20, "Build issue #20.", tmp_path, TOKEN)
+    (cmd, kw), = calls
+    assert cmd == ["caffeinate", "-i", "-w", str(pid)]
+    assert kw["start_new_session"] is True
+    assert kw["stdin"] == kw["stdout"] == kw["stderr"] == subprocess.DEVNULL
+
+
+def test_run_the_dispatcher_timed_out_stays_charged_after_sleep(tmp_path, monkeypatch):
+    notes, deleted = sweep_dead(tmp_path, monkeypatch, result=False, slept=True, timed_out=True)
+    assert deleted == []

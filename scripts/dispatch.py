@@ -17,7 +17,7 @@ Rules (AGENTS.md "Agent loop"):
 - Claude runs get the token from the Keychain (item ibkr-dispatcher-claude), in their environment only. A run that
   ends with an authentication error writes a halt file: no new runs until a different token is saved.
 - At most 2 Claude runs at once, one per worktree. A lock holds the run's PID and process start time: a finished
-  run frees it at the next tick; a run alive after 90 minutes gets SIGTERM, then SIGKILL, and keeps its lock until
+  run frees it at the next tick; a run alive after 90 minutes of awake time (sleep doesn't count) gets SIGTERM, then SIGKILL, and keeps its lock until
   it has exited.
 """
 
@@ -49,7 +49,8 @@ OWNER = "algoSiliguri"
 MARKER = "<!-- dispatch-fix {sha} -->"
 BUILD_MARKER = "<!-- dispatch-build -->"
 MAX_RUNS, MAX_ACTIVE, MAX_ROUNDS, MAX_BUILDS = 2, 2, 3, 2
-RUN_LIMIT_S, KILL_AFTER_S = 90 * 60, 5 * 60
+RUN_LIMIT_S, KILL_AFTER_S = 90 * 60, 5 * 60  # measured in awake time, not wall-clock
+TICK_CAP_S, SLEEP_GAP_S = 6 * 60, 10 * 60  # most awake time one tick adds; a longer gap since last_seen means sleep
 TOKEN_SERVICE = "ibkr-dispatcher-claude"  # Keychain item holding the `claude setup-token` token
 HALT = LOGS / "HALTED"
 AUTH_ERROR = re.compile(r"Failed to authenticate|Not logged in|OAuth .*(expired|revoked)|Invalid (API key|bearer token)"
@@ -212,9 +213,25 @@ def lock_alive(lock: dict) -> bool:
     return started_at(lock["pid"]) == lock["lstart"]
 
 
+def has_result(log_path: Optional[str]) -> bool:
+    """Did the stream-json run log reach its final `result` event?"""
+    if not log_path or not Path(log_path).exists():
+        return False
+    with open(log_path, "rb") as f:
+        for line in f:
+            if b'"result"' in line:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get("type") == "result":
+                    return True
+    return False
+
+
 def sweep_locks(log: List[str], dry_run: bool = False) -> Dict[int, dict]:
     """Free locks of finished runs; stop runs past the limit, keeping their lock until they exit. -> live locks."""
-    live = {}
+    live, now = {}, time.time()
     for f in sorted((WORKTREES / ".locks").glob("*.json")):
         lock = json.loads(f.read_text())
         if not lock_alive(lock):
@@ -225,13 +242,29 @@ def sweep_locks(log: List[str], dry_run: bool = False) -> Dict[int, dict]:
                     trip_halt(f"run for #{lock['issue']} failed to authenticate ({lock.get('log')})", lock.get("token"))
                     if lock.get("marker"):  # the run never worked, so it doesn't count as a fix or build attempt
                         gh_write("api", "-X", "DELETE", f"repos/{REPO}/issues/comments/{lock['marker']}")
+            elif not lock.get("timed_out") and not has_result(lock.get("log")) and (lock.get("slept") or now - lock.get("last_seen", now) > SLEEP_GAP_S):
+                # killed by sleep, not a failure: it counts as neither a fix round nor a build attempt
+                log.append(f"run for #{lock['issue']} was interrupted by sleep: not counted")
+                if lock.get("marker") and not dry_run:
+                    gh_write("api", "-X", "DELETE", f"repos/{REPO}/issues/comments/{lock['marker']}")
             if not dry_run:
                 f.unlink()
             continue
+        # awake time: each tick adds the time since the last one, capped, so sleep adds almost nothing
+        gap = now - lock.get("last_seen", lock["started"])
+        lock["awake_s"] = lock.get("awake_s", 0) + min(max(gap, 0), TICK_CAP_S)  # old locks start counting now
+        lock["last_seen"] = now
+        lock["slept"] = gap > SLEEP_GAP_S  # forgiveness lasts one tick: a later normal tick shows the run survived
+        if not dry_run:
+            tmp = f.with_suffix(".tmp")  # replace whole, so a stopped tick never leaves a half-written lock
+            tmp.write_text(json.dumps(lock))
+            tmp.replace(f)
         live[lock["issue"]] = lock
-        age = time.time() - lock["started"]
+        age = lock["awake_s"]
         if age > RUN_LIMIT_S and not dry_run:
             sig = signal.SIGKILL if age > RUN_LIMIT_S + KILL_AFTER_S else signal.SIGTERM
+            lock["timed_out"] = True  # our kill, not sleep: the attempt stays charged
+            f.write_text(json.dumps(lock))
             os.killpg(lock["pid"], sig)
             log.append(f"run for #{lock['issue']} over 90 min: sent {sig.name}")
     return live
@@ -443,11 +476,17 @@ def start_claude(issue: int, task: str, cwd: Path, token: str, marker: Optional[
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     try:
         lock = {"pid": proc.pid, "lstart": started_at(proc.pid), "issue": issue, "started": time.time(), "task": task,
+                "last_seen": time.time(), "awake_s": 0,
                 "log": str(log_path), "marker": marker, "token": fingerprint(token)}
         (WORKTREES / ".locks" / f"{issue}.json").write_text(json.dumps(lock))
     except BaseException:
         os.killpg(proc.pid, signal.SIGKILL)  # never leave a run the next tick can't see
         raise
+    try:  # keep the Mac awake while the run lives; detached so it never holds the tick lock or launchd's pipes
+        subprocess.Popen(["caffeinate", "-i", "-w", str(proc.pid)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
     return proc.pid
 
 
@@ -512,7 +551,7 @@ def pr_facts(p: PR) -> dict:
 
 def read_locks() -> Dict[int, dict]:
     """Locks of runs whose process is alive, read without touching anything (works when the tick failed)."""
-    live = {}
+    live, now = {}, time.time()
     for f in sorted((WORKTREES / ".locks").glob("*.json")):
         try:
             lock = json.loads(f.read_text())
