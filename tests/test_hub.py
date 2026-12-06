@@ -220,3 +220,20 @@ def test_dropdown_without_hub_facts_has_neither_line():
 
 def test_dropdown_flags_a_failed_hub_refresh():
     assert "Research hub not refreshed: boom" in plugin.render(plugin_status(hub_error="boom"))
+
+
+def test_embedded_script_is_valid_javascript_and_shows_banner_when_stale():
+    import re, shutil, subprocess
+    node = shutil.which("node")
+    if not node:
+        import pytest
+        pytest.skip("node not installed")
+    html, _ = page({})
+    js = re.search(r"<script>(.*)</script>", html, re.S).group(1)
+    prog = (
+        "var els={stale:{hidden:true},ago:{}};var document={getElementById:function(i){return els[i]}};"
+        "var Date0=Date;Date={parse:Date0.parse,now:function(){return Date0.parse('2026-12-06T12:20:00+00:00')}};"
+        "var setInterval=function(){};" + js + ";if(els.stale.hidden||els.ago.textContent!=='20m')throw new Error('banner not shown')"
+    )
+    r = subprocess.run([node, "-e", prog], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

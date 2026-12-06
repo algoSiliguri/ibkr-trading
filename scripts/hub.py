@@ -99,7 +99,7 @@ def render(rows, needs_owner, runs, generated_at, now):
            f"<p class=stale id=stale hidden>Stale: generated <span id=ago></span> ago; the dispatcher may not be ticking.</p>",
            f"<script>var g=Date.parse('{generated_at.isoformat()}');"
            f"function chk(){{var m=(Date.now()-g)/60000;if(m>{STALE_S // 60}){{var s=document.getElementById('stale');"
-           "s.hidden=false;document.getElementById('ago').textContent=Math.round(m)+'m'}}}}"
+           "s.hidden=false;document.getElementById('ago').textContent=Math.round(m)+'m'}}"
            "chk();setInterval(chk,30000)</script>"]
     if age > STALE_S:
         out.append(f"<p class=stale>Stale: generated {age_text(age)} ago; the dispatcher may not be ticking.</p>")
