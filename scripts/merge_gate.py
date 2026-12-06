@@ -68,7 +68,10 @@ def answer_kind(body):
 
 
 GUARDRAILS = [".github/*", "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/dispatch*", "scripts/install_dispatcher.sh",
-              "tests/test_safety.py", "AGENTS.md", "PRODUCT.md", ".agents/skills/*"]
+              "tests/test_safety.py", "AGENTS.md", "PRODUCT.md", ".agents/skills/*",
+              # Verification harness (ADR 0003): invariants and step 1 integrity rules hold across every variant.
+              "tests/invariants/*", "tests/conftest.py", "tests/test_no_silent_skips.py", "tests/test_variants.py",
+              "tests/test_pool_verdict.py", "docs/adr/0003-verification-harness.md"]
 RESULTS = ["research/*", "barstore/*"]  # fnmatch's * crosses "/", so these cover whole trees
 
 
