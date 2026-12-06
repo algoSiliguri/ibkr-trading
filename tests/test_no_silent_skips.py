@@ -26,7 +26,7 @@ def test_xfailed():
 def _run(tmp_path, ci, suite=SUITE):
     (tmp_path / "conftest.py").write_text(CONFTEST.read_text())
     (tmp_path / "test_sample.py").write_text(suite)
-    env = {k: v for k, v in os.environ.items() if k != "CI"}
+    env = {k: v for k, v in os.environ.items() if k not in ("CI", "PYTEST_ADDOPTS")}
     if ci is not None:
         env["CI"] = ci
     return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
