@@ -394,7 +394,8 @@ def add_depths(issues: List[Issue]):
 
 
 def read_open_issues():
-    return [i for i in pages(f"repos/{REPO}/issues?state=open&per_page=100") if "pull_request" not in i]
+    OPEN_ITEMS[:] = pages(f"repos/{REPO}/issues?state=open&per_page=100")  # issues and PRs; the hub reuses them
+    return [i for i in OPEN_ITEMS if "pull_request" not in i]
 
 
 def housekeeping_comment(n: int, body: str):
@@ -550,30 +551,38 @@ def pr_facts(p: PR) -> dict:
             "needs_owner": "needs-owner" in p.labels, "conflict": p.conflicted, "locked": p.locked}
 
 
-def read_owner_items() -> List[dict]:
-    """Open issues and PRs labelled needs-owner or merge-ready, for the hub page."""
-    items: Dict[int, dict] = {}
-    for label in ("needs-owner", "merge-ready"):
-        for i in pages(f"repos/{REPO}/issues?state=open&labels={label}&per_page=100"):
-            items.setdefault(i["number"], {
-                "number": i["number"], "title": i["title"], "url": i["html_url"], "label": label,
-                "kind": "PR" if "pull_request" in i else "Issue",
-                "created_at": datetime.fromisoformat(i["created_at"].replace("Z", "+00:00"))})
-    return sorted(items.values(), key=lambda x: x["created_at"])
+OPEN_ITEMS: List[dict] = []  # every open issue and PR as read by this tick, for the hub page
+
+
+def owner_items(open_items) -> List[dict]:
+    """Open issues and PRs labelled needs-owner or merge-ready (needs-owner first when both), oldest first."""
+    out = []
+    for i in open_items:
+        names = {l["name"] for l in i["labels"]}
+        label = "needs-owner" if "needs-owner" in names else "merge-ready" if "merge-ready" in names else None
+        if label:
+            out.append({"number": i["number"], "title": i["title"], "url": i["html_url"], "label": label,
+                        "kind": "PR" if "pull_request" in i else "Issue",
+                        "created_at": datetime.fromisoformat(i["created_at"].replace("Z", "+00:00"))})
+    return sorted(out, key=lambda x: x["created_at"])
 
 
 def update_hub(status: dict, live: Dict[int, dict]):
-    """Rebuild hub.html from main (the dispatcher's clone) and GitHub; put the menu-bar facts in the status."""
-    git("fetch", "-q", "origin")
-    items = read_owner_items()
+    """Rebuild hub.html from main (the dispatcher's clone) and this tick's GitHub read; put the menu-bar facts in the status.
+    `live` is read after the tick's actions, so a run started by this tick shows."""
+    subprocess.run(["git", "-C", str(CHECKOUT), "fetch", "-q", "origin"], check=True, capture_output=True, timeout=60)
+    items = owner_items(OPEN_ITEMS)
     now = time.time()
     runs = [{"issue": l["issue"], "task": "fix" if l["task"].startswith("Fix") else "build",
              "minutes": int((now - l["started"]) // 60)} for l in live.values()]
-    page, last = hub.build(REPO, lambda *a: git(*a), items, runs)
+    page, last, reports = hub.build(lambda *a: git(*a), items, runs)
+    (LOGS / hub.LINK_DIR).mkdir(parents=True, exist_ok=True)
+    for name, text in reports.items():
+        (LOGS / hub.LINK_DIR / name).write_text(text)
     tmp = LOGS / "hub.html.tmp"
     tmp.write_text(page)
     os.replace(tmp, LOGS / "hub.html")
-    status.update(needs_owner=len(items), last_verdict=last, hub=str(LOGS / "hub.html"))
+    status.update(needs_owner=len(items), last_verdict=last, hub=str(LOGS / "hub.html"), hub_error=None)
 
 
 def read_locks() -> Dict[int, dict]:
@@ -598,8 +607,12 @@ def write_status(status: dict, error: Optional[str] = None):
         except (OSError, ValueError):
             previous = {}
         status = {"halt": previous.get("halt"), "gateway": previous.get("gateway"), "prs": previous.get("prs", []),
-                  **{k: previous[k] for k in ("needs_owner", "last_verdict", "hub") if k in previous},
                   **status, "error": error}
+    try:  # a failed hub refresh keeps the last good hub facts, flagged by hub_error
+        previous = json.loads(path.read_text())
+    except (OSError, ValueError):
+        previous = {}
+    status = {**{k: previous[k] for k in ("needs_owner", "last_verdict", "hub") if k in previous}, **status}
     # Runs come from the locks as they are now, so a run started by this very tick is listed.
     status = {"updated_at": datetime.now(timezone.utc).isoformat(), "error": None, **status,
               "runs": [run_facts(l) for l in read_locks().values()]}
@@ -623,11 +636,6 @@ def tick(dry_run: bool, status: Optional[dict] = None) -> str:
     token = read_token()
     blocked = halt_reason(token, notes, dry_run)
     status.update(halt=blocked, gateway=gw, prs=[pr_facts(p) for p in prs])
-    try:
-        if not dry_run:
-            update_hub(status, live)
-    except Exception as e:  # the page is a convenience: a failure is reported, never stops the tick
-        notes.append(f"hub page not updated: {type(e).__name__}: {e}")
     if blocked:
         actions, held = hold_claude_runs(actions, blocked)
         notes += held
@@ -637,6 +645,12 @@ def tick(dry_run: bool, status: Optional[dict] = None) -> str:
                          for p in prs) or "-"))
     chores = [f"would {k} #{n}" if dry_run else act_housekeeping(k, n) for k, n in chores]
     done = [f"would {a[0]} {a[1] or ''} {a[2]}".strip() if dry_run else act(a, prs, issues, token) for a in actions]
+    if not dry_run:
+        try:
+            update_hub(status, read_locks())
+        except Exception as e:  # the page is a convenience: a failure is reported, never stops the tick
+            status["hub_error"] = f"{type(e).__name__}: {e}"
+            notes.append(f"hub page not updated: {status['hub_error']}")
     return f"{state} | {'; '.join(notes + chores + done)}"
 
 

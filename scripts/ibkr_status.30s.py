@@ -116,6 +116,8 @@ def render(status, now=None, alive=process_start):
         lines.append(f"PR #{p['number']} (#{p['issue']}) · {stage(p)} | href={p['url']}")
     if not status.get("prs"):
         lines.append("No open agent PRs")
+    if status.get("hub_error"):
+        lines.append(f"Research hub not refreshed: {status['hub_error']} | color=red")
     last = status.get("last_verdict")
     if last:
         lines.append(f"Last verdict: variant {last['variant']}{' (held-out)' if last.get('held_out') else ''}"
