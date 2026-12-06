@@ -118,7 +118,10 @@ def test_i3_every_signal_has_exactly_one_outcome_and_every_bar_and_member_day_is
     assert all(x.reason for x in (*run.skipped_signals, *run.gaps, *scan.excluded))
     days = [s.session for s in scan.signals] + [e.session for e in scan.excluded]
     assert len(set(days)) == len(days) <= scan.member_days  # a member-day is a signal or excluded, never both
-    assert {d for _, d, _ in scan.ignored} == {_day(b) for b in bars if _day(b) == SUNDAY}  # off-calendar bars listed
+    assert {d for _, d, why in scan.ignored if why == "no NYSE session"} == {_day(b) for b in bars if _day(b) == SUNDAY}
+    rejected = {d for _, d, why in scan.ignored if "rejected" in why}  # every duplicated or bad bar is listed by day
+    seen = [_day(b) for b in bars]
+    assert rejected == {d for d in set(seen) if seen.count(d) > 1} | {_day(b) for b in bars if b.open is None}
     for t in run.trades:
         assert t.entry_time.utcoffset() == t.entry_time.astimezone(ET).utcoffset() is not None
         assert t.exit_time.utcoffset() == t.exit_time.astimezone(ET).utcoffset() is not None
