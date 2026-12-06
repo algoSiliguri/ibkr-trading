@@ -532,9 +532,10 @@ class FakeGitHub:
             self.issues[n]["labels"].append({"name": "needs-owner"})
 
 
-def run_tick(monkeypatch):
+def run_tick(monkeypatch, gh):
     monkeypatch.setattr(dispatch, "sweep_locks", lambda *a: {})
-    monkeypatch.setattr(dispatch, "read_github", lambda live: ([], [Issue(42, {"ready-for-agent"}, 0, False, False)]))
+    monkeypatch.setattr(dispatch, "read_github", lambda live: (
+        [], [Issue(42, {"ready-for-agent"}, 0, False, False)] if 42 in gh.issues else []))  # closed issues aren't listed
     monkeypatch.setattr(dispatch, "add_depths", lambda i: None)
     monkeypatch.setattr(dispatch, "gateway_up", lambda: True)
     monkeypatch.setattr(dispatch, "read_token", lambda: "t")
@@ -544,12 +545,12 @@ def run_tick(monkeypatch):
 
 def test_tick_closes_finished_spec_and_flags_unlabelled_once_and_does_not_build_the_closed_spec(monkeypatch):
     gh = FakeGitHub(monkeypatch)
-    first = run_tick(monkeypatch)
+    first = run_tick(monkeypatch, gh)
     assert "closed finished spec #42 (#43, #44)" in first and "#59 has no triage label" in first
     assert "build" not in first
     assert 42 not in gh.issues and gh.comments[59][0]["body"].endswith(dispatch.UNLABELLED_COMMENT)
     gh.calls.clear()
-    assert "closed" not in run_tick(monkeypatch) and gh.calls == []  # second tick: nothing repeated
+    assert "closed" not in run_tick(monkeypatch, gh) and gh.calls == []  # second tick: nothing repeated
     assert 5 in gh.issues  # the spec with an open sub-issue stays
 
 

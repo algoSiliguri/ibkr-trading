@@ -20,6 +20,7 @@ LSTART = "Sun Dec  6 10:00:00 2026"
 def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(dispatch, "LOGS", tmp_path / "logs")
     monkeypatch.setattr(dispatch, "WORKTREES", tmp_path / "wt")
+    monkeypatch.setattr(dispatch, "read_open_issues", lambda: [])
     (tmp_path / "logs").mkdir()
     (tmp_path / "wt" / ".locks").mkdir(parents=True)
 
