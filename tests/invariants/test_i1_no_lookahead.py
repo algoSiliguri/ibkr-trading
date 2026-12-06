@@ -13,15 +13,21 @@ from hypothesis import given, strategies as st
 
 from barstore.report import BAR, ET
 from invariant_support import VARIANTS, run, scenarios
-from research.signals import FIRST_BREAKOUT
+from research.signals import FIRST_BREAKOUT, LAST_RETEST
 
 
 @pytest.mark.parametrize("vid", VARIANTS)
 @given(sc=scenarios(), data=st.data())
 def test_removing_bars_after_t_changes_nothing_decided_before_t(vid, sc, data):
-    t = data.draw(st.sampled_from(sc.slots))
-    kept = [b for b in sc.bars if b.date.astimezone(ET) < t]
+    # Cut points are drawn mostly from where signals form (breakout to cut-off, and the entry bars after it).
+    busy = [t for t in sc.slots if FIRST_BREAKOUT <= t.time() <= LAST_RETEST]
     full_scan, full_run = run(sc.bars, sc.span, vid)
+    for t in data.draw(st.lists(st.sampled_from(busy * 3 + sc.slots), min_size=1, max_size=6)):
+        check(vid, sc, t, full_scan, full_run)
+
+
+def check(vid, sc, t, full_scan, full_run):
+    kept = [b for b in sc.bars if b.date.astimezone(ET) < t]
     cut_scan, cut_run = run(kept, sc.span, vid)
 
     def before(when):  # the bar starting at `when` has ended by T
