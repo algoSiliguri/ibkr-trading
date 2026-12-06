@@ -18,10 +18,13 @@ from barstore import ib_source
 from barstore.backfill import PACE, BackfillResult, backfill
 from barstore.download import BarSource, default_store, load_bars
 from barstore.fetch import ET, print_backfill_report
-from barstore.report import _schedule, last_closed_session, session_report
+from barstore.report import last_closed_session, session_report
 
 HERE = Path(__file__).parent
 GAP_LIMIT = 0.05  # call out a stock when more than this share of its sessions has problems
+# Verified first trading dates (issue #61; matches the first IBKR daily bar). Only listed stocks go here:
+# a stock merely missing early data must keep being requested so broker errors surface.
+FIRST_TRADING_DATES = {"SNDK": date(2025, 2, 13)}
 
 
 @dataclass
@@ -51,23 +54,6 @@ def load_pool(path: Path = HERE / "top10.json") -> tuple[list[str], date, date]:
     d = json.loads(path.read_text())
     start, end = (date.fromisoformat(x) for x in d["period"])
     return [t["symbol"] for t in d["top10"]], start, end
-
-
-def first_trading_dates(path: Path = HERE / "top10.json") -> dict[str, date]:
-    """First session with IBKR daily bars, for stocks whose missing sessions start at the period's first session
-    (listed after the period began). Mid-period gaps are not listings, so they stay requested."""
-    d = json.loads(path.read_text())
-    start, end = (date.fromisoformat(x) for x in d["period"])
-    sessions = sorted(_schedule(start, end))
-    out = {}
-    for symbol, missing in d.get("stocks_with_missing_bars", {}).items():
-        missing = {date.fromisoformat(x) for x in missing}
-        n = 0
-        while n < len(sessions) and sessions[n] in missing:
-            n += 1
-        if 0 < n < len(sessions):
-            out[symbol] = sessions[n]
-    return out
 
 
 def backfill_pool(source: BarSource, symbols: list[str], start: date, end: date, now: datetime,
@@ -131,7 +117,7 @@ def main(argv: list[str] | None = None) -> None:
     symbols, start, end = load_pool()
     src = ib_source.IBSource(a.port, a.client_id)
     try:
-        summaries = backfill_pool(src, symbols, start, end, datetime.now(ET), first_dates=first_trading_dates(), sleep=lambda s: time.sleep(s))
+        summaries = backfill_pool(src, symbols, start, end, datetime.now(ET), first_dates=FIRST_TRADING_DATES, sleep=lambda s: time.sleep(s))
     finally:
         src.close()
     print_summary(summaries)

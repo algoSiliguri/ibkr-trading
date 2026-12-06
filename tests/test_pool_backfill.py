@@ -193,13 +193,38 @@ def test_sessions_before_first_trading_date_are_not_requested_but_stay_gaps(tmp_
     assert out[0].sessions == 5 and out[0].problem_sessions >= 4 and out[0].error is None  # earlier ones stay gaps
 
 
-def test_first_trading_date_comes_from_leading_missing_run_only(tmp_path):
-    import json
-    p = tmp_path / "t.json"
-    p.write_text(json.dumps({"period": ["2026-11-30", "2026-12-04"], "stocks_with_missing_bars": {
-        "NEW": ["2026-11-30", "2026-12-01"], "HOLE": ["2026-12-02"]}}))
-    assert pb.first_trading_dates(p) == {"NEW": date(2026, 12, 2)}
+def test_cli_skips_sndk_pre_listing_sessions_and_still_fails_on_listed_date_errors(tmp_path, monkeypatch, capsys):
+    from barstore import ib_source
+
+    class Broker(Source):
+        port = 4002
+
+        def __init__(self):
+            super().__init__()
+            self.ends = []
+
+        def accounts(self):
+            return ["DU1"]
+
+        def close(self):
+            pass
+
+        def fetch_bars(self, symbol, duration, bar_size, end=None):
+            self.ends.append(end.date())
+            if end.date() < date(2025, 2, 13):
+                pytest.fail("requested a pre-listing session")
+            self.errors.append("timeout: listed date")
+            return []
+
+    broker = Broker()
+    monkeypatch.setattr(ib_source, "IBSource", lambda *a: broker)
+    monkeypatch.setattr(pb, "load_pool", lambda: (["SNDK"], date(2025, 2, 10), date(2025, 2, 14)))
+    monkeypatch.setattr(pb, "default_store", lambda s: tmp_path / f"{s}.parquet")
+    monkeypatch.setattr(pb, "backfill_pool", lambda *a, **k: _real(*a, **{**k, "store_for": lambda s: tmp_path / f"{s}.parquet", "sleep": lambda s: None, "clock": lambda: 0.0}))
+    with pytest.raises(SystemExit) as e:
+        pb.main([])
+    assert e.value.code == 1 and min(broker.ends) >= date(2025, 2, 13)
+    assert "SNDK: FAILED" in capsys.readouterr().out
 
 
-def test_committed_pool_first_date_for_sndk():
-    assert pb.first_trading_dates()["SNDK"] == date(2025, 2, 13)
+_real = pb.backfill_pool
