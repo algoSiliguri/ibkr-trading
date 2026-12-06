@@ -2,6 +2,7 @@
 invariants, with its surviving mutants explained. The record file (tests/mutation_runs.toml) is not locked, so a
 strategy PR adds its own record without changing guardrails; this check is locked so the bar can't be lowered."""
 
+import os
 import re
 import subprocess
 import tomllib
@@ -23,7 +24,8 @@ def check(runs, strategies, commit_exists):
         if missing:
             problems.append(f"run {i}: missing {sorted(missing)}")
             continue
-        if not (isinstance(run["total"], int) and isinstance(run["killed"], int) and 0 < run["killed"] <= run["total"]):
+        counts = (run["killed"], run["total"])
+        if not (all(type(c) is int for c in counts) and 0 < run["killed"] <= run["total"]):
             problems.append(f"run {i}: needs 0 < killed <= total, got {run['killed']}/{run['total']}")
         if not (re.fullmatch(r"[0-9a-f]{7,40}", str(run["commit"])) and commit_exists(run["commit"])):
             problems.append(f"run {i}: commit {run['commit']!r} is not in this repository's history")
@@ -37,7 +39,8 @@ def check(runs, strategies, commit_exists):
 
 
 def _in_history(sha):
-    return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True).returncode == 0
+    """True when the commit is an ancestor of the checkout, so the record survives in any clone of this branch."""
+    return subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], capture_output=True).returncode == 0
 
 
 def test_every_strategy_has_a_recorded_mutation_run():
@@ -56,7 +59,18 @@ def test_the_check_rejects_weak_or_missing_records():
     assert check([], {1}, ok) == ["strategy 1: no mutation run judged by tests/invariants"]
     assert check([GOOD], {1, 2}, ok) == ["strategy 2: no mutation run judged by tests/invariants"]
     assert check([{**GOOD, "judged_by": "tests"}], {1}, ok)[-1].startswith("strategy 1: no mutation run")
-    for bad in ({"killed": 0}, {"killed": 11}, {"total": "10"}, {"commit": "deadbee"}, {"commit": "HEAD"},
+    for bad in ({"killed": 0}, {"killed": 11}, {"total": "10"}, {"killed": True, "total": True}, {"commit": "deadbee"}, {"commit": "HEAD"},
                 {"survivors": "see notes"}, {"survivors": "https://example.com/pull/81"}, {"modules": []}):
         assert check([{**GOOD, **bad}], {1}, ok), bad
     assert check([{k: v for k, v in GOOD.items() if k != "survivors"}], {1}, ok)[0] == "run 0: missing ['survivors']"
+
+
+def test_history_means_ancestors_of_the_checkout():
+    assert _in_history("4c86cf0")  # strategy #1's record, on main
+    assert not _in_history("0" * 40)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], capture_output=True, text=True).stdout.strip()
+    who = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    side = subprocess.run(["git", "commit-tree", tree, "-m", "divergent"], capture_output=True, text=True,
+                          env={**os.environ, **who}).stdout.strip()
+    assert side and side != head and not _in_history(side)  # exists in the object store, not on this branch
