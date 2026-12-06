@@ -11,6 +11,9 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from statistics import mean
 
+import exchange_calendars as xc
+import pandas as pd
+
 from barstore.download import default_store, load_bars
 from earnings.edgar import ET, HERE, Event, member_ciks, read_events
 from membership import build
@@ -59,37 +62,56 @@ def coverage(ciks: dict[str, str | None], events: list[Event], spells=None) -> t
             bad += thin_windows(by_symbol[symbol], a or build.START, r or END)
         if bad:
             first = min(bad)
-            thin.append(f"{symbol}: {len(by_symbol[symbol])} filings since 2017; {len(bad)} thin window starts, "
-                        f"first {first[0]} with {first[1]} filings")
+            thin.append(f"{symbol}: {len(by_symbol[symbol])} filings since 2017; first failing 12 months starts "
+                        f"{first[0]} with {first[1]} filings")
     return no_cik, thin
 
 
-def daily_volume(bars) -> dict[date, float]:
+def session_bars(bars) -> dict[date, float]:
     out: dict[date, float] = defaultdict(float)
     for b in bars:
         out[b.date.astimezone(ET).date()] += float(b.volume or 0)
     return dict(out)
 
 
-def accuracy(symbol: str, events: list[Event], bars, start: date, end: date) -> list[str]:
-    """Per event whose reaction session is in the stored period: volume versus the mean of the 20 sessions
-    before it, and the gaps between consecutive filings above MAX_QUARTER_GAP (a missing quarterly report)."""
-    vol = daily_volume(bars)
-    days = sorted(vol)
-    mine = sorted((e for e in events if e.symbol == symbol), key=lambda e: e.accepted)
-    lines = []
-    in_period = [e for e in mine if start <= e.reaction_session <= end]
-    for e in in_period:
-        i = days.index(e.reaction_session) if e.reaction_session in vol else None
-        if i is None:
-            lines.append(f"| {symbol} | {e.accepted:%Y-%m-%d %H:%M} | {e.reaction_session} | no bars that session | | |")
-        elif i < 20:
-            lines.append(f"| {symbol} | {e.accepted:%Y-%m-%d %H:%M} | {e.reaction_session} | fewer than 20 prior sessions | | |")
+def session_bars(bars) -> tuple[dict[date, float], dict[date, int], set[date]]:
+    """Per session: volume, bar count, and the sessions holding a bar with no volume."""
+    vol: dict[date, float] = defaultdict(float)
+    count: dict[date, int] = defaultdict(int)
+    novol: set[date] = set()
+    for b in bars:
+        d = b.date.astimezone(ET).date()
+        count[d] += 1
+        if b.volume is None:
+            novol.add(d)
         else:
-            avg = mean(vol[d] for d in days[i - 20:i])
-            lines.append(f"| {symbol} | {e.accepted:%Y-%m-%d %H:%M} | {e.reaction_session} | {vol[e.reaction_session]:,.0f} "
-                         f"| {avg:,.0f} | {vol[e.reaction_session] / avg:.2f}x |")
-    return lines
+            vol[d] += float(b.volume)
+    return dict(vol), dict(count), novol
+
+
+def accuracy(symbol: str, events: list[Event], bars, start: date, end: date):
+    """(event, ratio, note) for each event whose reaction session is in the period. ratio is reaction-session
+    volume over the mean of the 20 sessions before it, or None with a note saying which bars are incomplete."""
+    vol, count, novol = session_bars(bars)
+    cal = xc.get_calendar("XNYS")
+    out = []
+    for e in sorted((e for e in events if e.symbol == symbol), key=lambda e: e.accepted):
+        if not start <= e.reaction_session <= end:
+            continue
+        sessions = cal.sessions_window(pd.Timestamp(e.reaction_session), -21)  # 20 prior + the reaction session
+        days = [s.date() for s in sessions]
+        problems = []
+        for d in days:
+            expected = int((cal.session_close(pd.Timestamp(d)) - cal.session_open(pd.Timestamp(d))) / pd.Timedelta(minutes=5))
+            if d in novol:
+                problems.append(f"{d} has a bar with no volume")
+            elif count.get(d, 0) != expected:
+                problems.append(f"{d} has {count.get(d, 0)} of {expected} bars")
+        if problems:
+            out.append((e, None, "incomplete bars: " + "; ".join(problems[:3])))
+        else:
+            out.append((e, vol[days[-1]] / mean(vol[d] for d in days[:-1]), ""))
+    return out
 
 
 def quarter_gaps(symbol: str, events: list[Event], start: date, end: date) -> list[str]:
@@ -105,13 +127,13 @@ def build_report() -> str:
     events, ciks = read_events(), member_ciks()
     no_cik, thin = coverage(ciks, events)
     symbols, start, end = load_pool()
-    rows, gaps, ratios = [], [], []
+    results, gaps = [], []
     for s in symbols:
-        rows += accuracy(s, events, load_bars(default_store(s)), start, end)
+        results += [(s, *r) for r in accuracy(s, events, load_bars(default_store(s)), start, end)]
         gaps += quarter_gaps(s, events, start, end)
-    for r in rows:
-        if r.endswith("x |"):
-            ratios.append(float(r.split("|")[-2].strip().rstrip("x")))
+    ratios = [r for _, _, r, _ in results if r is not None]
+    rows = [f"| {s} | {e.accepted:%Y-%m-%d %H:%M} | {e.reaction_session} | "
+            + (f"{r:.2f}x |" if r is not None else f"not measured: {note} |") for s, e, r, note in results]
     out = [f"# Earnings event calendar, SEC EDGAR 8-K Item 2.02 (#92)", "",
            f"Events: {len(events)} filings for {len({e.symbol for e in events})} of {len(ciks)} members.", "",
            f"## Members with no CIK ({len(no_cik)} of {len(ciks)})", "", *[f"- {x}" for x in no_cik], "",
@@ -120,9 +142,11 @@ def build_report() -> str:
            f"## Accuracy: strategy #1 pool, {start} to {end}", "",
            f"{len(rows)} filings with a reaction session in the period; {len(ratios)} measured against a 20-session "
            f"average, {sum(r > SURGE for r in ratios)} above {SURGE}x.", "",
-           f"Quarterly reports not found (no filing for more than {MAX_QUARTER_GAP.days} days): {len(gaps)}", "",
+           f"Stretches over {MAX_QUARTER_GAP.days} days with no Item 2.02 filing: {len(gaps)}. This catches a missing "
+           "stretch only when no other Item 2.02 filing (such as a monthly or delivery release) sits inside it; "
+           "there is no independent earnings record in the free data to check each quarter against.", "",
            *[f"- {x}" for x in gaps], "",
-           "| Stock | Accepted (ET) | Reaction session | Volume | 20-session average | Ratio |", "|---|---|---|---|---|---|",
+           "| Stock | Accepted (ET) | Reaction session | Volume vs 20-session average |", "|---|---|---|---|",
            *rows, ""]
     return "\n".join(out)
 

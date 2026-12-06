@@ -57,9 +57,8 @@ def test_only_8k_with_item_202_are_events():
     assert events and all(e.items.split(",").count("2.02") == 1 for e in events)
     assert all(e.accepted.tzinfo is not None and e.accepted.tzinfo.key == "America/New_York" for e in events)
     recent = sub["filings"]["recent"]
-    expected = {acc for acc, f, i in zip(recent["accessionNumber"], recent["form"], recent["items"])
-                if f == "8-K" and "2.02" in i.split(",")}
-    assert {e.accession for e in events} == expected and expected
+    assert {e.accession for e in events} == {"0000070858-26-000020", "0000070858-26-000222",
+                                             "0000070858-26-000353", "0000070858-26-000481"}
 
 
 def test_older_filing_pages_are_followed_and_calendar_is_sorted_and_deduplicated():
@@ -67,6 +66,7 @@ def test_older_filing_pages_are_followed_and_calendar_is_sorted_and_deduplicated
     assert [e.accepted for e in events] == sorted(e.accepted for e in events)
     assert len({e.accession for e in events}) == len(events)
     recent = load("CIK0000070858.json")["filings"]["recent"]["filingDate"]
+    assert events[0].accession == "0000070858-25-000390"
     assert events[0].filing_date < date.fromisoformat(min(recent))  # reached back through the older page
 
 
@@ -152,13 +152,57 @@ def test_coverage_lists_missing_cik_with_reason_and_never_guesses():
     assert len(thin) == 1 and thin[0].startswith("AAA:")
 
 
-def test_volume_ratio_is_against_the_prior_20_sessions():
+def _bars(sessions, volumes, per_day=78):
     from barstore.bars import Bar
     from decimal import Decimal
-    sessions = [d("2026-03-02") + __import__("datetime").timedelta(days=i) for i in range(40)]
-    sessions = [x for x in sessions if x.weekday() < 5][:22]
-    bars = [Bar(datetime(x.year, x.month, x.day, 14, 30, tzinfo=ZoneInfo("UTC")), *[Decimal(1)] * 4,
-                Decimal(300 if i == 21 else 100), None, 1) for i, x in enumerate(sessions)]
+    out = []
+    for x, v in zip(sessions, volumes):
+        for k in range(per_day):
+            t = datetime(x.year, x.month, x.day, 9, 30, tzinfo=ET) + __import__("datetime").timedelta(minutes=5 * k)
+            out.append(Bar(t, *[Decimal(1)] * 4, v, None, 1))
+    return out
+
+
+def _sessions(n):
+    import exchange_calendars as xc
+    return [s.date() for s in xc.get_calendar("XNYS").sessions_in_range("2026-03-02", "2026-04-30")[:n]]
+
+
+def test_volume_ratio_is_against_the_prior_20_sessions():
+    from decimal import Decimal
+    sessions = _sessions(22)  # the 21st and 22nd sessions: the 20 before the 22nd are 2..21
+    bars = _bars(sessions, [Decimal(1000)] + [Decimal(100)] * 20 + [Decimal(300)])
     ev = edgar.Event("S", "1", "A", sessions[21], at(f"{sessions[21]} 08:00"), sessions[21], "2.02")
-    (line,) = report.accuracy("S", [ev], bars, sessions[0], sessions[-1])
-    assert line.endswith("3.00x |")
+    ((_, ratio, note),) = report.accuracy("S", [ev], bars, sessions[0], sessions[-1])
+    assert ratio == pytest.approx(3.0) and note == ""  # 300 / mean of the 20 prior sessions (100), not 1000 dragged in
+
+
+def test_a_ratio_close_to_the_threshold_is_not_rounded_away():
+    from decimal import Decimal
+    sessions = _sessions(22)
+    bars = _bars(sessions, [Decimal(100)] * 21 + [Decimal("150.4")])
+    ev = edgar.Event("S", "1", "A", sessions[21], at(f"{sessions[21]} 08:00"), sessions[21], "2.02")
+    ((_, ratio, _),) = report.accuracy("S", [ev], bars, sessions[0], sessions[-1])
+    assert ratio > report.SURGE
+
+
+def test_missing_session_or_partial_session_gives_no_ratio_and_a_reason():
+    from decimal import Decimal
+    sessions = _sessions(22)
+    bars = _bars(sessions, [Decimal(100)] * 22)
+    ev = edgar.Event("S", "1", "A", sessions[21], at(f"{sessions[21]} 08:00"), sessions[21], "2.02")
+    gone = [b for b in bars if b.date.astimezone(ET).date() != sessions[10]]
+    ((_, ratio, note),) = report.accuracy("S", [ev], gone, sessions[0], sessions[-1])
+    assert ratio is None and str(sessions[10]) in note
+    partial = [b for i, b in enumerate(bars) if not (b.date.astimezone(ET).date() == sessions[5] and i % 2)]
+    ((_, ratio, note),) = report.accuracy("S", [ev], partial, sessions[0], sessions[-1])
+    assert ratio is None and str(sessions[5]) in note
+
+
+def test_offsetless_acceptance_time_is_refused(tmp_path):
+    with pytest.raises(ValueError):
+        edgar.parse_accepted("2026-07-30T20:30:56")
+    (tmp_path / "e.csv").write_text("symbol,cik,accession,filing_date,accepted,reaction_session,items\n"
+                                    "X,1,A,2026-07-30,2026-07-30T16:30:56,2026-07-31,2.02\n")
+    with pytest.raises(ValueError):
+        edgar.read_events(tmp_path / "e.csv")

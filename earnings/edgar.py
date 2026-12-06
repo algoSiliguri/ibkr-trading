@@ -66,7 +66,10 @@ def reaction_session(accepted: datetime) -> date:
 
 def parse_accepted(text: str) -> datetime:
     """EDGAR gives acceptanceDateTime in UTC ('2026-12-03T23:35:15.000Z'); return it in New York time."""
-    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(ET)
+    t = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if t.utcoffset() is None:  # astimezone would read it in this machine's zone
+        raise ValueError(f"acceptance time without a UTC offset: {text!r}")
+    return t.astimezone(ET)
 
 
 def parse_filings(block: dict, symbol: str, cik: str, problems: list[str] | None = None) -> list[Event]:
@@ -155,9 +158,13 @@ def write_events(events: list[Event], path: Path = EVENTS) -> None:
 def read_events(path: Path = EVENTS) -> list[Event]:
     with open(path, newline="") as f:
         rows = csv.DictReader(line for line in f if not line.startswith("#"))
-        return [Event(r["symbol"], r["cik"], r["accession"], date.fromisoformat(r["filing_date"]),
-                      datetime.fromisoformat(r["accepted"]), date.fromisoformat(r["reaction_session"]), r["items"])
-                for r in rows]
+        out = [Event(r["symbol"], r["cik"], r["accession"], date.fromisoformat(r["filing_date"]),
+                     datetime.fromisoformat(r["accepted"]), date.fromisoformat(r["reaction_session"]), r["items"])
+               for r in rows]
+    bad = [e.accession for e in out if e.accepted.utcoffset() is None]
+    if bad:
+        raise ValueError(f"events without a UTC offset: {bad[:5]}")
+    return out
 
 
 def main() -> int:
