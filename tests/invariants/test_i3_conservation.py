@@ -8,7 +8,7 @@ slot is listed; every time out is aware New York time.
 """
 
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 from hypothesis import event, given
@@ -17,7 +17,7 @@ from hypothesis import strategies as st
 from barstore.report import ET, _schedule
 from research.signals import LAST_RETEST, OPENING_RANGE, find_signals
 from research.trades import simulate_trades
-from tests.invariants.bars import VARIANTS, costs, sessions, slots
+from tests.invariants.bars import DAYS, VARIANTS, costs, sessions, slots
 
 pytestmark = pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"variant{v.id}")
 
@@ -47,8 +47,10 @@ def test_every_session_direction_day_signal_and_bar_is_accounted_for(variant, s)
     if any(t not in by_time or t in unusable for t in or_slots):
         assert day in skipped
     # Every doubled or bad bar up to the retest cut-off is listed as ignored, not silently used or dropped.
-    listed = {t for t, _ in scan.ignored}
-    assert {t for t in unusable if t.time() <= LAST_RETEST and t in set(slots(day))} <= listed
+    # ... exactly once each, and nothing else is: a usable on-grid bar is never listed.
+    expected = {t for t in unusable if t.time() <= LAST_RETEST and t in set(slots(day))}
+    expected |= {b.date.astimezone(ET) for b in bars if b.date.astimezone(ET) not in set(slots(day))}
+    assert Counter(t for t, _ in scan.ignored) == Counter(expected)
 
     per_day = Counter((x.session, x.direction) for x in [*scan.signals, *scan.gaps])
     assert all(n == 1 for n in per_day.values()), per_day  # one of signal, gap or nothing
@@ -66,7 +68,8 @@ def test_every_session_direction_day_signal_and_bar_is_accounted_for(variant, s)
     assert {t for t, _ in scan.ignored} <= {b.date.astimezone(ET) for b in bars}  # nothing ignored that wasn't given
 
     times = [t for t, _ in scan.ignored]
-    times += [x for s in scan.signals for x in (s.breakout, s.retest)] + [g.missing for g in scan.gaps]
+    times += [x for s in scan.signals for x in (s.breakout, s.retest)]
+    times += [x for g in scan.gaps for x in (g.breakout, g.missing)]
     times += [x for t in run.trades for x in (t.entry_time, t.exit_time)] + [g.missing for g in run.gaps]
     assert all(_new_york(t) for t in times)
 
@@ -82,3 +85,15 @@ def test_a_bar_missing_during_a_pending_setup_turns_the_signal_into_a_reported_g
         mine = [g for g in holed.gaps if g.direction == sig.direction]
         assert [(g.breakout, g.missing) for g in mine] == [(sig.breakout, t)]
         assert not [x for x in holed.signals if x.direction == sig.direction]
+
+
+FIRST, LAST = DAYS  # Monday 2025-11-24 and Friday 2025-11-28
+BETWEEN = (date(2025, 11, 25), date(2025, 11, 26))  # NYSE sessions with no bars here; 2025-11-27 is Thanksgiving
+
+
+@given(first=sessions(defects=False, day=FIRST), last=sessions(defects=False, day=LAST))
+def test_a_session_with_no_bars_inside_the_span_is_counted_and_reported_as_skipped(variant, first, last):
+    scan = find_signals(first[1] + last[1], tolerance=variant.tolerance, span=(FIRST, LAST))
+    assert scan.sessions == 4  # 24, 25, 26 and 28 November 2025: a calendar fact, not computed here
+    skipped = {d.session for d in scan.skipped_days}
+    assert set(BETWEEN) <= skipped and not {s.session for s in scan.signals} & set(BETWEEN)

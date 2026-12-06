@@ -42,6 +42,24 @@ def test_bars_after_the_retest_cut_off_never_change_a_signal(variant, s):
     assert (cut_scan.signals, cut_scan.gaps, cut_scan.skipped_days) == (full.signals, full.gaps, full.skipped_days)
 
 
+@given(s=sessions())
+def test_whatever_a_prefix_of_the_day_decides_stays_decided_when_later_bars_arrive(variant, s):
+    """Cut at every slot of the day (so no cut is chosen by looking at the results): every trade, setup gap and
+    skipped signal the bars before the cut settle is in the full day's results unchanged (a later bar never
+    reclassifies a finished trade)."""
+    day, bars = s
+    times = slots(day)
+    f_scan = find_signals(bars, tolerance=variant.tolerance, span=(day, day))
+    f_run = simulate_trades(bars, f_scan.signals, costs(variant))
+    for t in times:
+        prefix = before(bars, t)
+        p_scan = find_signals(prefix, tolerance=variant.tolerance, span=(day, day))
+        p_run = simulate_trades(prefix, p_scan.signals, costs(variant))
+        assert set(p_run.trades) <= set(f_run.trades)
+        assert {g for g in p_run.gaps if g.missing < t} <= set(f_run.gaps)
+        assert {x for x in p_run.skipped_signals if x.signal.retest + BAR < t} <= set(f_run.skipped_signals)
+
+
 @given(s=sessions(), cut=st.integers(0, 200))
 def test_a_trade_is_decided_only_by_bars_up_to_its_exit(variant, s, cut):
     day, bars = s

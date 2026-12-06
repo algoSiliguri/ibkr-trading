@@ -5,7 +5,7 @@ missing OHLC, or gain a bar off the NYSE grid. Nothing here knows the strategy's
 calendar and `barstore.report`, rule settings from the variant registry.
 """
 
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, timedelta
 from decimal import Decimal
 
 from hypothesis import strategies as st
@@ -58,10 +58,10 @@ def ohlc_path(draw, n: int, start_cents: int):
 
 
 @st.composite
-def sessions(draw, defects: bool = True):
+def sessions(draw, defects: bool = True, day: date | None = None):
     """(day, bars) for one NYSE session; with `defects`, some slots are missing, doubled, bad or off-grid, and the
     timestamps may come in UTC (as the Parquet store loads them) instead of New York time."""
-    day = draw(st.sampled_from(DAYS))
+    day = draw(st.sampled_from(DAYS)) if day is None else day
     times = slots(day)
     path = draw(ohlc_path(len(times), draw(st.integers(5_000, 20_000))))
     bars = [bar(t, *(Decimal(p) * CENT for p in ohlc)) for t, ohlc in zip(times, path)]
@@ -84,8 +84,9 @@ def sessions(draw, defects: bool = True):
         if i in doubled:
             out.append(bar(b.date, b.open, b.high, b.low, b.close))
     if draw(st.booleans()) and draw(st.booleans()):  # a bar with no NYSE slot: between bar starts, or on a weekend
-        t = draw(st.sampled_from([times[draw(idx)] + timedelta(minutes=2),
-                                  datetime.combine(WEEKEND[day], time(10), times[0].tzinfo)]))
+        slot = times[draw(idx)]
+        t = draw(st.sampled_from([slot + timedelta(minutes=2), slot.replace(year=WEEKEND[day].year,
+                                  month=WEEKEND[day].month, day=WEEKEND[day].day)]))
         out.append(bar(t, Decimal(100), Decimal(100), Decimal(100), Decimal(100)))
     if draw(st.booleans()):
         out = [Bar(b.date.astimezone(UTC), b.open, b.high, b.low, b.close, b.volume, b.average, b.barCount)
