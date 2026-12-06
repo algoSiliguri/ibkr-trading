@@ -27,6 +27,7 @@ class IBSource:
         self.errors: list[str] = []
         self.warnings: list[str] = []
         self._contracts: dict[str, Stock] = {}
+        self.con_ids: dict[str, int] = {}  # symbol -> vetted contract id; used instead of a fresh ticker lookup
         self.ib = IB()
         self.ib.errorEvent += self._on_error
         # A timed-out request returns no bars and no errorEvent; record it so it isn't read as "no data".
@@ -51,7 +52,9 @@ class IBSource:
     def qualify(self, symbol: str) -> None:
         if symbol not in self._contracts:
             # IBKR writes BRK.B as "BRK B"
-            [contract] = self.ib.qualifyContracts(Stock(symbol.replace(".", " "), "SMART", "USD"))
+            wanted = Stock(conId=self.con_ids[symbol], exchange="SMART") if symbol in self.con_ids \
+                else Stock(symbol.replace(".", " "), "SMART", "USD")
+            [contract] = self.ib.qualifyContracts(wanted)
             if contract is None:
                 raise SystemExit(f"contract {symbol} did not qualify")
             self._contracts[symbol] = contract

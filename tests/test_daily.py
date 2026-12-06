@@ -1,11 +1,11 @@
 """Daily bars: stored as returned, only missing ranges requested, gaps reported, unservable symbols listed (#93)."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 
-from barstore import daily
+from barstore import daily, daily_run
 from barstore.daily import DailyBar, fetch_series, load_daily, to_request
 from barstore.daily_run import (SymbolRun, coverage_by_symbol, fetch_all, mark_unservable, report_text,
                                 request_range)
@@ -69,7 +69,7 @@ def test_rerun_requests_only_the_new_tail_and_keeps_old_bars():
     src = Src([date(2024, 1, 2), date(2024, 1, 8)])
     fetch_series(src, "AAA", "TRADES", date(2024, 1, 1), date(2024, 1, 5), NOW, sleep=lambda s: None)
     fetch_series(src, "AAA", "TRADES", date(2024, 1, 1), date(2024, 1, 9), NOW, sleep=lambda s: None)
-    assert src.calls[1][2:] == (date(2024, 1, 5), date(2024, 1, 9))
+    assert src.calls[1][2:] == (date(2024, 1, 6), date(2024, 1, 9))
     assert [b.session for b in load_daily(daily.daily_store("AAA", "TRADES"))[0]] == [date(2024, 1, 2), date(2024, 1, 8)]
 
 
@@ -114,9 +114,53 @@ def test_non_paper_port_refused_before_any_request():
 
 def test_to_request_extends_both_sides():
     cov = (date(2024, 1, 10), date(2024, 1, 20))
-    assert to_request(cov, date(2024, 1, 1), date(2024, 1, 25)) == [(date(2024, 1, 1), date(2024, 1, 10)),
-                                                                     (date(2024, 1, 20), date(2024, 1, 25))]
+    assert to_request(cov, date(2024, 1, 1), date(2024, 1, 25)) == [(date(2024, 1, 1), date(2024, 1, 9)),
+                                                                     (date(2024, 1, 21), date(2024, 1, 25))]
     assert to_request(cov, date(2024, 1, 12), date(2024, 1, 18)) == []
+
+
+def test_duplicate_bars_for_a_session_are_refused_not_merged():
+    src = Src()
+    src.fetch_daily_bars = lambda s, w, a, b: [bar(date(2024, 1, 2), "10"), bar(date(2024, 1, 2), "11")]
+    r = fetch_series(src, "AAA", "TRADES", date(2024, 1, 1), date(2024, 1, 5), NOW)
+    assert "duplicate" in r.errors[0] and not daily.daily_store("AAA", "TRADES").exists()
+
+
+def test_adjusted_refetch_that_loses_stored_sessions_keeps_the_old_store():
+    src = Src([date(2024, 1, 2), date(2024, 1, 3)])
+    fetch_series(src, "AAA", "ADJUSTED_LAST", date(2024, 1, 1), date(2024, 1, 5), NOW)
+    src.days = []  # an empty answer with no error
+    r = fetch_series(src, "AAA", "ADJUSTED_LAST", date(2024, 1, 1), date(2024, 1, 9), NOW, sleep=lambda s: None)
+    assert "lost 2 stored sessions" in r.errors[0]
+    bars, covered = load_daily(daily.daily_store("AAA", "ADJUSTED_LAST"))
+    assert len(bars) == 2 and covered == (date(2024, 1, 1), date(2024, 1, 5))
+
+
+def test_generic_history_error_162_is_retryable_not_unservable():
+    class T(Src):
+        def fetch_daily_bars(self, *a):
+            self.errors.append("162: Historical Market Data Service error message:API historical data query cancelled")
+            return []
+    runs = fetch_all(T(), SPELLS[:1], CONTRACTS, date(2024, 1, 5), NOW, sleep=lambda s: None)
+    assert runs[0].error and not runs[0].unservable
+
+
+def test_gap_limit_applies_to_days_missing_either_series():
+    days = [date(2024, 1, 2) + timedelta(days=i) for i in range(200)]
+    only = {"AAA": {"TRADES": days[:1], "ADJUSTED_LAST": days[1:2]}}  # 1 + 1 distinct days of 200: 1% each, 1% together? 2/200
+    cov = {"AAA": daily_run.Coverage(member_days=200, missing=only["AAA"])}
+    text = report_text(cov, [], days, {}, 0, None)
+    assert "TRADES: 1 member-days without a bar = 0.500%" in text
+    assert "Missing either series (the strategy needs both): 2 member-days = 1.000% (within" in text
+    cov["AAA"].missing["ADJUSTED_LAST"] = days[1:3]
+    assert "= 1.500% (OVER the 1% limit" in report_text(cov, [], days, {}, 0, None)
+
+
+def test_contracts_file_is_replaced_not_truncated(tmp_path):
+    csv = tmp_path / "contracts.csv"
+    csv.write_text("symbol,status,conId,ib_name,reason\nGONE,servable,2,GONE,\n")
+    mark_unservable([SymbolRun("GONE", unservable="x")], csv)
+    assert not list(tmp_path.glob("*.tmp")) and "not servable" in csv.read_text()
 
 
 SPELLS = [("AAA", None, None), ("BBB", None, date(2024, 1, 4)), ("GONE", None, date(2024, 1, 3))]
@@ -125,7 +169,7 @@ CONTRACTS = {s: {"symbol": s, "status": "servable", "conId": "1", "ib_name": s, 
 
 def test_request_range_ends_at_last_membership():
     assert request_range(SPELLS, "AAA", date(2024, 2, 1)) == (date(2018, 1, 1), date(2024, 2, 1))
-    assert request_range(SPELLS, "BBB", date(2024, 2, 1)) == (date(2018, 1, 1), date(2024, 1, 4))
+    assert request_range(SPELLS, "BBB", date(2024, 2, 1)) == (date(2018, 1, 1), date(2024, 2, 1))  # exits can follow removal
 
 
 def test_unservable_symbol_is_marked_with_reason_and_others_are_fetched(tmp_path):
@@ -158,7 +202,7 @@ def test_missing_member_days_counted_per_symbol_and_in_total():
     assert cov["AAA"].member_days == 3 and cov["AAA"].missing["TRADES"] == [days[1]]
     assert cov["BBB"].member_days == 2 and cov["BBB"].missing["TRADES"] == []  # left on Jan 4 (exclusive)
     text = report_text(cov, [], days, {}, 4, 120.0)
-    assert "TRADES: 2 member-days without a bar = 33.333% (OVER the 1% limit" in text
+    assert "Missing either series (the strategy needs both): 2 member-days = 33.333% (OVER the 1% limit" in text
     assert "| AAA | 3 | 1 | 1 |" in text
 
 

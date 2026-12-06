@@ -9,7 +9,7 @@ import os
 import tempfile
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, time as dtime
+from datetime import date, datetime, time as dtime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Callable, Protocol
@@ -93,9 +93,9 @@ def to_request(covered: tuple[date, date] | None, start: date, end: date) -> lis
         return [(start, end)]
     out = []
     if start < covered[0]:
-        out.append((start, min(end, covered[0])))  # one day of overlap is harmless: stored by session, deduplicated
+        out.append((start, min(end, covered[0] - timedelta(days=1))))
     if end > covered[1]:
-        out.append((max(start, covered[1]), end))
+        out.append((max(start, covered[1] + timedelta(days=1)), end))
     return out
 
 
@@ -120,9 +120,11 @@ def fetch_series(source: DailySource, symbol: str, what: str, start: date, end: 
     with store_lock(store):
         bars, covered = load_daily(store) if store.exists() else ([], None)
         by_session = {b.session: b for b in bars}
+        old: set[date] = set()
         ranges = to_request(covered, start, end)
         if what == "ADJUSTED_LAST" and ranges:
             # Each dividend restates every earlier adjusted price, so old and new bars must come from one request.
+            old = set(by_session)
             ranges, by_session, covered = [(start, end)], {}, None
         for lo, hi in ranges:
             if last_start[0] is not None:
@@ -135,6 +137,13 @@ def fetch_series(source: DailySource, symbol: str, what: str, start: date, end: 
                 result.errors += source.errors[before:]
                 break  # a rejected or timed-out request is not "no data"; leave the range uncovered
             got = [b for b in got if lo <= b.session <= hi]
+            dup = sorted({b.session for b in got if sum(x.session == b.session for x in got) > 1})
+            if dup:  # never pick one of two conflicting bars silently
+                result.errors.append(f"duplicate bars for {dup[0]} (and {len(dup) - 1} more sessions): nothing stored")
+                break
+            if what == "ADJUSTED_LAST" and (lost := sorted(set(old) - {b.session for b in got})):
+                result.errors.append(f"adjusted refetch lost {len(lost)} stored sessions (first {lost[0]}): kept the old store")
+                break
             result.returned += len(got)
             by_session.update({b.session: b for b in got})
             covered = (min(covered[0], lo), max(covered[1], hi)) if covered else (lo, hi)

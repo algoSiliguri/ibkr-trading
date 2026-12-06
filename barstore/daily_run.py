@@ -26,7 +26,7 @@ WARMUP_START = date(2018, 1, 1)  # a year before the first strategy session, for
 GAP_LIMIT = 0.01  # PRODUCT.md: no verdict above 1% of member-days
 REPORT = Path(__file__).resolve().parent.parent / "docs" / "reports" / "93-daily-bars.md"
 # IBKR codes meaning "this contract has no such history", not a transient failure.
-NO_DATA_CODES = ("200:", "162:")
+NO_DATA_CODES = ("200:",)  # 162 is a generic history error (also a cancelled query): retryable, never "no data"
 
 
 @dataclass
@@ -38,10 +38,8 @@ class SymbolRun:
 
 
 def request_range(spells, symbol: str, end: date) -> tuple[date, date]:
-    """From the warm-up start to the end of the symbol's last membership (or `end` if still a member)."""
-    last = [r for s, _, r in spells if s == symbol]
-    stop = end if None in last else min(end, max(last))
-    return WARMUP_START, stop
+    """From the warm-up start to the latest closed session: a signal issued while a member can exit after it leaves."""
+    return WARMUP_START, end
 
 
 def fetch_all(source, spells, contracts, end: date, fetched_at: datetime, only: list[str] | None = None,
@@ -92,11 +90,13 @@ def mark_unservable(runs: list[SymbolRun], path: Path = resolve.HERE / "contract
     for r in rows:
         if r["symbol"] in bad:
             r["status"], r["reason"] = "not servable", f"unknown: {bad[r['symbol']]}"
-    with open(path, "w", newline="") as f:
+    tmp = path.with_name(path.name + ".tmp")  # written beside, then renamed: an interrupted run never truncates the list
+    with open(tmp, "w", newline="") as f:
         f.write("".join(h + "\n" for h in header))
         w = csv.DictWriter(f, ["symbol", "status", "conId", "ib_name", "reason"], lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
+    tmp.replace(path)
     return len(bad)
 
 
@@ -134,9 +134,13 @@ def report_text(cov: dict[str, Coverage], runs: list[SymbolRun], days: list[date
              f"Servable symbols with member-days: {len(cov)}; member-days: {total:,}.", ""]
     for what in KINDS:
         miss = sum(len(c.missing[what]) for c in cov.values())
-        share = miss / total if total else 0.0
-        verdict = f"OVER the {GAP_LIMIT:.0%} limit: no verdict until explained" if share > GAP_LIMIT else f"within the {GAP_LIMIT:.0%} limit"
-        lines.append(f"- {what}: {miss:,} member-days without a bar = {share:.3%} ({verdict}).")
+        lines.append(f"- {what}: {miss:,} member-days without a bar = {(miss / total if total else 0.0):.3%}.")
+    either = sum(len(set(c.missing["TRADES"]) | set(c.missing["ADJUSTED_LAST"])) for c in cov.values())
+    share = either / total if total else 0.0
+    verdict = f"OVER the {GAP_LIMIT:.0%} limit: no verdict until explained" if share > GAP_LIMIT else f"within the {GAP_LIMIT:.0%} limit"
+    lines.append(f"- Missing either series (the strategy needs both): {either:,} member-days = {share:.3%} ({verdict}).")
+    lines.append("- Caveat: IBKR documents its TRADES daily bars as split-adjusted, so \"actual\" prices are as of the "
+                 "fetch date; splits are not undone here.")
     lines.append(f"- This run: {requests} requests" + (f", {elapsed / 60:.1f} minutes." if elapsed is not None else "."))
     err = [r for r in runs if r.error]
     if err:
@@ -170,6 +174,7 @@ def main(argv: list[str] | None = None) -> None:
         t0 = time.monotonic()
         src = ib_source.IBSource(a.port, a.client_id)
         try:
+            src.con_ids = {s: int(c["conId"]) for s, c in contracts.items() if c["status"] == "servable"}
             runs = fetch_all(src, spells, contracts, end, now, only=a.only)
         finally:
             src.close()
