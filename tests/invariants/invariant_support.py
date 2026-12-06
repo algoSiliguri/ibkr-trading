@@ -11,7 +11,7 @@ from hypothesis import strategies as st
 
 from barstore.bars import Bar
 from barstore.report import BAR, ET, _bar_starts, _schedule
-from research.signals import find_signals
+from research.signals import FIRST_BREAKOUT, find_signals
 from research.trades import load_costs, simulate_trades
 from research.variants import get_variant, load_registry
 
@@ -54,18 +54,20 @@ _KINDS = ["ok"] * 46 + ["missing", "dup", "none", "bad"]
 
 
 @st.composite
-def scenarios(draw, with_as_of: bool = False) -> Scenario:
+def scenarios(draw, with_as_of: bool = False, wild: bool = False) -> Scenario:
+    """`wild`: long wicks after the opening range, so bars often reach both stop and target."""
     span = draw(st.sampled_from(SPANS))
     slots = slots_of(span)
     utc = draw(st.booleans())
     base = draw(st.integers(5000, 15000))
-    draws = draw(st.lists(st.tuples(st.sampled_from(_KINDS), st.integers(-60, 60), st.integers(0, 40),
-                                    st.integers(0, 40)), min_size=len(slots), max_size=len(slots)))
+    draws = draw(st.lists(st.tuples(st.sampled_from(_KINDS), st.integers(-60, 60), st.integers(0, 600), st.integers(0, 600)), min_size=len(slots), max_size=len(slots)))
     px = lambda x: x * CENT
     bars, price = [], base
     for start, (kind, step, up, down) in zip(slots, draws):
         o, c = price, price + step
         price = c
+        if not (wild and start.time() >= FIRST_BREAKOUT):
+            up, down = up % 41, down % 41
         h, l = max(o, c) + up, min(o, c) - down
         if kind == "missing":
             continue

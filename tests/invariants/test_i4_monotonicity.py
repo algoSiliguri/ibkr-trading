@@ -35,7 +35,7 @@ def test_more_slippage_same_trades_lower_net_r(vid, sc, more):
 
 
 @pytest.mark.parametrize("vid", VARIANTS)
-@given(sc=scenarios())
+@given(sc=scenarios(wild=True))
 def test_ambiguous_as_target_never_lowers_net_r(vid, sc):
     _, base = run(sc.bars, sc.span, vid)
     _, as_target = run(sc.bars, sc.span, vid, ambiguous_as_target=True)
