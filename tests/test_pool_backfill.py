@@ -177,3 +177,54 @@ def test_main_exits_nonzero_when_a_stock_failed(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         pb.main([])
     assert e.value.code == 1
+
+
+def test_sessions_before_first_trading_date_are_not_requested_but_stay_gaps(tmp_path):
+    class Spy(Source):
+        def fetch_bars(self, symbol, duration, bar_size, end=None):
+            self.ends = getattr(self, "ends", []) + [end]
+            return super().fetch_bars(symbol, duration, bar_size, end)
+
+    src = Spy()
+    first = date(2026, 12, 4)  # the fixture's sessions are 11/30..12/4; only the last "exists"
+    out = backfill_pool(src, ["AAA"], START, END, NOW, first_dates={"AAA": first},
+                        store_for=lambda s: tmp_path / f"{s}.parquet", sleep=lambda s: None, clock=lambda: 0.0)
+    assert len(src.ends) == 1 and src.ends[0].date() == first  # one request, for the first session only
+    assert out[0].sessions == 5 and out[0].problem_sessions >= 4 and out[0].error is None  # earlier ones stay gaps
+
+
+def test_cli_skips_sndk_pre_listing_sessions_and_still_fails_on_listed_date_errors(tmp_path, monkeypatch, capsys):
+    from barstore import ib_source
+
+    class Broker(Source):
+        port = 4002
+
+        def __init__(self):
+            super().__init__()
+            self.ends = []
+
+        def accounts(self):
+            return ["DU1"]
+
+        def close(self):
+            pass
+
+        def fetch_bars(self, symbol, duration, bar_size, end=None):
+            self.ends.append(end.date())
+            if end.date() < date(2025, 2, 13):
+                pytest.fail("requested a pre-listing session")
+            self.errors.append("timeout: listed date")
+            return []
+
+    broker = Broker()
+    monkeypatch.setattr(ib_source, "IBSource", lambda *a: broker)
+    monkeypatch.setattr(pb, "load_pool", lambda: (["SNDK"], date(2025, 2, 10), date(2025, 2, 14)))
+    monkeypatch.setattr(pb, "default_store", lambda s: tmp_path / f"{s}.parquet")
+    monkeypatch.setattr(pb, "backfill_pool", lambda *a, **k: _real(*a, **{**k, "store_for": lambda s: tmp_path / f"{s}.parquet", "sleep": lambda s: None, "clock": lambda: 0.0}))
+    with pytest.raises(SystemExit) as e:
+        pb.main([])
+    assert e.value.code == 1 and min(broker.ends) >= date(2025, 2, 13)
+    assert "SNDK: FAILED" in capsys.readouterr().out
+
+
+_real = pb.backfill_pool

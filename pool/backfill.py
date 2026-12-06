@@ -22,6 +22,9 @@ from barstore.report import last_closed_session, session_report
 
 HERE = Path(__file__).parent
 GAP_LIMIT = 0.05  # call out a stock when more than this share of its sessions has problems
+# Verified first trading dates (issue #61; matches the first IBKR daily bar). Only listed stocks go here:
+# a stock merely missing early data must keep being requested so broker errors surface.
+FIRST_TRADING_DATES = {"SNDK": date(2025, 2, 13)}
 
 
 @dataclass
@@ -54,6 +57,7 @@ def load_pool(path: Path = HERE / "top10.json") -> tuple[list[str], date, date]:
 
 
 def backfill_pool(source: BarSource, symbols: list[str], start: date, end: date, now: datetime,
+                  first_dates: dict[str, date] | None = None,
                   store_for: Callable[[str], Path] = default_store,
                   clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                   **kwargs) -> list[StockSummary]:
@@ -67,7 +71,9 @@ def backfill_pool(source: BarSource, symbols: list[str], start: date, end: date,
         if last_request is not None:
             sleep(max(0.0, last_request + PACE - clock()))
         try:
-            result = backfill(source, symbol, store, start, end, fetched_at=now, clock=clock, sleep=sleep,
+            # Sessions before the stock's first trading date are not requested; the report below still counts them as gaps.
+            first = max(start, (first_dates or {}).get(symbol, start))
+            result = backfill(source, symbol, store, first, end, fetched_at=now, clock=clock, sleep=sleep,
                               result=result, **kwargs)
             if result.requests:
                 last_request = clock()
@@ -111,7 +117,7 @@ def main(argv: list[str] | None = None) -> None:
     symbols, start, end = load_pool()
     src = ib_source.IBSource(a.port, a.client_id)
     try:
-        summaries = backfill_pool(src, symbols, start, end, datetime.now(ET), sleep=lambda s: time.sleep(s))
+        summaries = backfill_pool(src, symbols, start, end, datetime.now(ET), first_dates=FIRST_TRADING_DATES, sleep=lambda s: time.sleep(s))
     finally:
         src.close()
     print_summary(summaries)
