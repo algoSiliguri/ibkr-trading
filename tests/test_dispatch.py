@@ -321,7 +321,7 @@ def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
     (bin_dir / "launchctl").write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/launchctl.calls"\n')
     (bin_dir / "launchctl").chmod(0o755)
     script = Path(dispatch.__file__).parent / "install_dispatcher.sh"
-    env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin"}
+    env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin", "IBKR_SKIP_SWIFTBAR": "1"}
     subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True)
     plist = tmp_path / "Library/LaunchAgents/com.algosiliguri.ibkr-dispatcher.plist"
     job = plistlib.loads(plist.read_bytes())  # parses only if well-formed; works off macOS too
