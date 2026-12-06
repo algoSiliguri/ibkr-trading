@@ -27,9 +27,10 @@
       "gap_days": 48,
       "direction_days": 3740,
       "gap_share": 0.012834224598930482,
+      "sessions": 337,
       "average_r": -0.02047452625602967,
-      "ci_low": -0.08956563917823189,
-      "ci_high": 0.04895464899501905,
+      "ci_low": -0.10958296398479146,
+      "ci_high": 0.06665119159694247,
       "sensitivity_average_r": -0.03941191995574176,
       "verdict": "No edge",
       "reason": "CI lower bound at or below 0",
@@ -37,7 +38,7 @@
       "ambiguous_check": {
         "verdict": "No edge",
         "average_r": -0.02047452625602967,
-        "ci_low": -0.08956563917823189,
+        "ci_low": -0.10958296398479146,
         "changed": false,
         "note": "verdict unchanged"
       },
@@ -129,9 +130,10 @@
       "gap_days": 48,
       "direction_days": 3740,
       "gap_share": 0.012834224598930482,
+      "sessions": 303,
       "average_r": -0.0019633306443732914,
-      "ci_low": -0.07892452899402348,
-      "ci_high": 0.07406353430084568,
+      "ci_low": -0.10286286960010636,
+      "ci_high": 0.10031129850933096,
       "sensitivity_average_r": -0.019335561175462423,
       "verdict": "No edge",
       "reason": "CI lower bound at or below 0",
@@ -139,7 +141,7 @@
       "ambiguous_check": {
         "verdict": "No edge",
         "average_r": 0.0011649279583378662,
-        "ci_low": -0.0749248321983325,
+        "ci_low": -0.10006132544551297,
         "changed": false,
         "note": "verdict unchanged"
       },

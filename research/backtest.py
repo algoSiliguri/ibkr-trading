@@ -110,7 +110,9 @@ def run_symbol(symbol: str, variant, held_out: bool, store: Path | None, quiet: 
                           slippage=(costs.slippage_per_share, SENSITIVITY_SLIPPAGE), variant=variant.id,
                           variants_tried=len(load_registry()), period="held-out" if held_out else "development")
     rs = lambda run, d: [float(t.net_r) for t in run.trades if t.direction == d]
-    return {"report": report, "sessions": scan.sessions, "gap_days": _gap_days(scan, base),
+    ds = lambda run, d: [t.signal.session for t in run.trades if t.direction == d]
+    return {"report": report, "sessions": scan.sessions,
+            "days": {d: {"base": ds(base, d), "amb_base": ds(amb_base, d)} for d in ("long", "short")}, "gap_days": _gap_days(scan, base),
             "r": {d: {"base": rs(base, d), "sens": rs(sens, d), "amb_base": rs(amb_base, d),
                       "amb_sens": rs(amb_sens, d)} for d in ("long", "short")}}
 

@@ -71,7 +71,8 @@ LOSS = [-1.0] * 150 + [0.5] * 50  # No edge
 
 def _run(sym, base, gaps=0, sessions=1000, short=None):
     mk = lambda b: {"base": b, "sens": b, "amb_base": b, "amb_sens": b}
-    return {"report": {"symbol": sym}, "sessions": sessions, "gap_days": {"long": gaps, "short": gaps},
+    days = lambda b: {"base": list(range(len(b))), "amb_base": list(range(len(b)))}
+    return {"report": {"symbol": sym}, "sessions": sessions, "days": {"long": days(base), "short": days(short if short is not None else base)}, "gap_days": {"long": gaps, "short": gaps},
             "r": {"long": mk(base), "short": mk(short if short is not None else base)}}
 
 
@@ -158,3 +159,20 @@ def test_missing_leading_history_counts_as_gap_days_not_a_refusal():
     run = simulate_trades(bars, scan.signals, COSTS)
     gaps = _gap_days(scan, run)
     assert gaps["short"] >= 5 and gaps["long"] >= 5
+
+
+def test_ci_resamples_whole_sessions_not_trades():
+    # 100 sessions, 2 trades each in the same session: +1/+1 or -1/-1. Per-trade resampling sees 200 independent
+    # draws; sessions see 100, so the interval is wider (by hand: sd of mean = 1/sqrt(100) vs 1/sqrt(200)).
+    from research.pool_verdict import session_bootstrap
+    r = [x for i in range(100) for x in ([1.0, 1.0] if i % 2 else [-1.0, -1.0])]
+    days = [i // 2 for i in range(200)]
+    lo, hi = session_bootstrap(r, days, 2000)
+    lo1, hi1 = session_bootstrap(r, list(range(200)), 2000)
+    assert hi - lo > 1.2 * (hi1 - lo1)
+    assert lo < 0 < hi
+
+
+def test_distinct_sessions_are_counted_across_stocks():
+    a, b = _run("AAA", EDGE[:100]), _run("BBB", EDGE[100:])
+    assert build_pool([a, b], N, POOL)["long"]["sessions"] == 100  # both stocks trade the same 100 days

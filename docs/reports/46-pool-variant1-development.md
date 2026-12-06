@@ -4,7 +4,7 @@ Pool: NVDA, TSLA, MU, AAPL, AMD, MSFT, META, AMZN, PLTR, SNDK. Survivorship bias
 
 ## Long: No edge
 
-CI lower bound at or below 0. Trades 1077, average net R -0.020 (95% CI lower bound -0.090), at $0.02/share -0.039. Gap days 48 of 3740. Ambiguous-bar check: verdict unchanged.
+CI lower bound at or below 0. Trades 1077 in 337 sessions, average net R -0.020 (95% session-bootstrap CI lower bound -0.110), at $0.02/share -0.039. Gap days 48 of 3740. Ambiguous-bar check: verdict unchanged.
 
 | stock | trades | average net R | average net R at $0.02 | gap days |
 |---|---|---|---|---|
@@ -21,7 +21,7 @@ CI lower bound at or below 0. Trades 1077, average net R -0.020 (95% CI lower bo
 
 ## Short: No edge
 
-CI lower bound at or below 0. Trades 959, average net R -0.002 (95% CI lower bound -0.079), at $0.02/share -0.019. Gap days 48 of 3740. Ambiguous-bar check: verdict unchanged.
+CI lower bound at or below 0. Trades 959 in 303 sessions, average net R -0.002 (95% session-bootstrap CI lower bound -0.103), at $0.02/share -0.019. Gap days 48 of 3740. Ambiguous-bar check: verdict unchanged.
 
 | stock | trades | average net R | average net R at $0.02 | gap days |
 |---|---|---|---|---|
