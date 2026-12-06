@@ -6,7 +6,7 @@ The product finds mechanical opening range breakout and retest signals. It track
 
 ## Settled decisions
 
-- **Strategy:** a 15-minute opening range, with breakout and retest confirmed on 5-minute bars. Long and short are researched separately.
+- **Strategy:** a 15-minute opening range, with breakout and retest confirmed on 5-minute bars. Long and short are researched separately. Parked after variant #1 (see Strategy log); the next strategy is an open question.
 - **Universe:** start with one liquid US stock to build the pipeline. The verdict uses a 10-stock pool (see Decision rules).
 - **Data:** 5-minute bars are required. 1-minute bars are optional and only improve fill simulation. Use free data first. Pay for IBKR market data only after showing it is needed.
 - **Broker access:** read-only. No order code exists, and nothing executes orders, during research.
@@ -66,6 +66,11 @@ Settled with the owner on 2026-12-05, before any backtest result existed. Each d
 - **Pass:** run the held-out period once. Average net R above 0 there sends that direction alone to step 2 (live shadow); otherwise no edge.
 - **No edge:** at most 3 more variants, ever, for this strategy, each declared with a hypothesis before it runs and judged by the same rules on the same pool. If none pass, the strategy stops and this file records it as closed. A fourth variant needs a new spec.
 
+## Strategy log
+
+- **Opening range breakout and retest: parked, 2026-12-06.** Variant #1 on the 10-stock pool, development period: no edge in either direction. Long: 1,077 trades in 337 sessions, average net R -0.020 (95% CI lower bound -0.110), -0.039 at $0.02/share. Short: 959 trades in 303 sessions, average net R -0.002 (lower bound -0.103), -0.019 at $0.02/share. Ambiguous-bar check and gaps did not change either verdict. Report: `docs/reports/46-pool-variant1-development.md` (#46). The held-out period was not run.
+  The remaining 3 variants are left unspent, reserved for a stocks-in-play variant (trade only on days of unusually high opening volume) on a universe broad enough for at least 100 trades per direction. The 10-stock pool is too small for it: in the development period, opening volume of at least 2x its 14-day average occurred on 5.5% of stock-days, about 50-60 trades per direction (volume only; no outcomes looked at). Resuming needs that universe and its own spec.
+
 ## Open questions for the owner
 
-None open. Add new ones here; do not guess them in code.
+- **Strategy #2.** Which strategy replaces the parked one, decided after the owner states holding period (intraday or multi-day), the hours they can watch the market, account constraints and how discretionary the review should be. Until then no strategy work starts.
