@@ -621,6 +621,24 @@ def test_awake_time_adds_the_gap_capped_and_flags_sleep(tmp_path, monkeypatch):
         p.wait()
 
 
+def test_sleep_forgiveness_ends_after_a_normal_tick(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
+    p = sleeper()
+    try:
+        now = time.time()
+        sleep_lock(tmp_path, p.pid, started_at(p.pid), now, last_seen=now - 8 * 3600)
+        sweep_locks([])
+        assert json.loads(lock_file(tmp_path).read_text())["slept"] is True
+        data = json.loads(lock_file(tmp_path).read_text())
+        data["last_seen"] = time.time() - 60
+        lock_file(tmp_path).write_text(json.dumps(data))
+        sweep_locks([])
+        assert json.loads(lock_file(tmp_path).read_text())["slept"] is False
+    finally:
+        p.kill()
+        p.wait()
+
+
 def test_run_is_not_killed_on_wake_after_eight_hours_of_sleep(tmp_path, monkeypatch):
     monkeypatch.setattr(dispatch, "WORKTREES", tmp_path)
     p = sleeper()

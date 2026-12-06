@@ -254,8 +254,7 @@ def sweep_locks(log: List[str], dry_run: bool = False) -> Dict[int, dict]:
         gap = now - lock.get("last_seen", lock["started"])
         lock["awake_s"] = lock.get("awake_s", 0) + min(max(gap, 0), TICK_CAP_S)  # old locks start counting now
         lock["last_seen"] = now
-        if gap > SLEEP_GAP_S:
-            lock["slept"] = True
+        lock["slept"] = gap > SLEEP_GAP_S  # forgiveness lasts one tick: a later normal tick shows the run survived
         if not dry_run:
             tmp = f.with_suffix(".tmp")  # replace whole, so a stopped tick never leaves a half-written lock
             tmp.write_text(json.dumps(lock))
