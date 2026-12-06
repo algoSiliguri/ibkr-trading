@@ -206,3 +206,15 @@ def test_offsetless_acceptance_time_is_refused(tmp_path):
                                     "X,1,A,2026-07-30,2026-07-30T16:30:56,2026-07-31,2.02\n")
     with pytest.raises(ValueError):
         edgar.read_events(tmp_path / "e.csv")
+
+
+def _ev(d):
+    t = datetime(d.year, d.month, d.day, 16, 5, tzinfo=ZoneInfo("America/New_York"))
+    return edgar.Event("AAA", "1", "a", d, t, d, "2.02")
+
+
+def test_quarter_gaps_flag_missing_history_before_first_filing_and_empty_history():
+    start, end = date(2024, 1, 1), date(2025, 12, 31)
+    assert report.quarter_gaps("AAA", [], start, end)
+    late = [_ev(date(2025, 11, 1))]
+    assert any("2024-01-01" in g for g in report.quarter_gaps("AAA", late, start, end))

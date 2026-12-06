@@ -117,8 +117,7 @@ def accuracy(symbol: str, events: list[Event], bars, start: date, end: date):
 def quarter_gaps(symbol: str, events: list[Event], start: date, end: date) -> list[str]:
     """Stretches inside the period longer than MAX_QUARTER_GAP with no filing: a quarterly report not found."""
     ds = sorted(e.accepted.date() for e in events if e.symbol == symbol)
-    points = [d for d in ds if d <= start][-1:] + [d for d in ds if start < d < end]
-    points = [max(p, start) for p in points[:1]] + points[1:] + [end]
+    points = [start] + [d for d in ds if start < d < end] + [end]
     return [f"{symbol}: no filing from {a} to {b} ({(b - a).days} days)"
             for a, b in zip(points, points[1:]) if b - a > MAX_QUARTER_GAP]
 
