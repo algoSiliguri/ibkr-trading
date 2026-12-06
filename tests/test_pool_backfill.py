@@ -177,3 +177,29 @@ def test_main_exits_nonzero_when_a_stock_failed(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         pb.main([])
     assert e.value.code == 1
+
+
+def test_sessions_before_first_trading_date_are_not_requested_but_stay_gaps(tmp_path):
+    class Spy(Source):
+        def fetch_bars(self, symbol, duration, bar_size, end=None):
+            self.ends = getattr(self, "ends", []) + [end]
+            return super().fetch_bars(symbol, duration, bar_size, end)
+
+    src = Spy()
+    first = date(2026, 12, 4)  # the fixture's sessions are 11/30..12/4; only the last "exists"
+    out = backfill_pool(src, ["AAA"], START, END, NOW, first_dates={"AAA": first},
+                        store_for=lambda s: tmp_path / f"{s}.parquet", sleep=lambda s: None, clock=lambda: 0.0)
+    assert len(src.ends) == 1 and src.ends[0].date() == first  # one request, for the first session only
+    assert out[0].sessions == 5 and out[0].problem_sessions >= 4 and out[0].error is None  # earlier ones stay gaps
+
+
+def test_first_trading_date_comes_from_leading_missing_run_only(tmp_path):
+    import json
+    p = tmp_path / "t.json"
+    p.write_text(json.dumps({"period": ["2026-11-30", "2026-12-04"], "stocks_with_missing_bars": {
+        "NEW": ["2026-11-30", "2026-12-01"], "HOLE": ["2026-12-02"]}}))
+    assert pb.first_trading_dates(p) == {"NEW": date(2026, 12, 2)}
+
+
+def test_committed_pool_first_date_for_sndk():
+    assert pb.first_trading_dates()["SNDK"] == date(2025, 2, 13)

@@ -18,7 +18,7 @@ from barstore import ib_source
 from barstore.backfill import PACE, BackfillResult, backfill
 from barstore.download import BarSource, default_store, load_bars
 from barstore.fetch import ET, print_backfill_report
-from barstore.report import last_closed_session, session_report
+from barstore.report import _schedule, last_closed_session, session_report
 
 HERE = Path(__file__).parent
 GAP_LIMIT = 0.05  # call out a stock when more than this share of its sessions has problems
@@ -53,7 +53,25 @@ def load_pool(path: Path = HERE / "top10.json") -> tuple[list[str], date, date]:
     return [t["symbol"] for t in d["top10"]], start, end
 
 
+def first_trading_dates(path: Path = HERE / "top10.json") -> dict[str, date]:
+    """First session with IBKR daily bars, for stocks whose missing sessions start at the period's first session
+    (listed after the period began). Mid-period gaps are not listings, so they stay requested."""
+    d = json.loads(path.read_text())
+    start, end = (date.fromisoformat(x) for x in d["period"])
+    sessions = sorted(_schedule(start, end))
+    out = {}
+    for symbol, missing in d.get("stocks_with_missing_bars", {}).items():
+        missing = {date.fromisoformat(x) for x in missing}
+        n = 0
+        while n < len(sessions) and sessions[n] in missing:
+            n += 1
+        if 0 < n < len(sessions):
+            out[symbol] = sessions[n]
+    return out
+
+
 def backfill_pool(source: BarSource, symbols: list[str], start: date, end: date, now: datetime,
+                  first_dates: dict[str, date] | None = None,
                   store_for: Callable[[str], Path] = default_store,
                   clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
                   **kwargs) -> list[StockSummary]:
@@ -67,7 +85,9 @@ def backfill_pool(source: BarSource, symbols: list[str], start: date, end: date,
         if last_request is not None:
             sleep(max(0.0, last_request + PACE - clock()))
         try:
-            result = backfill(source, symbol, store, start, end, fetched_at=now, clock=clock, sleep=sleep,
+            # Sessions before the stock's first trading date are not requested; the report below still counts them as gaps.
+            first = max(start, (first_dates or {}).get(symbol, start))
+            result = backfill(source, symbol, store, first, end, fetched_at=now, clock=clock, sleep=sleep,
                               result=result, **kwargs)
             if result.requests:
                 last_request = clock()
@@ -111,7 +131,7 @@ def main(argv: list[str] | None = None) -> None:
     symbols, start, end = load_pool()
     src = ib_source.IBSource(a.port, a.client_id)
     try:
-        summaries = backfill_pool(src, symbols, start, end, datetime.now(ET), sleep=lambda s: time.sleep(s))
+        summaries = backfill_pool(src, symbols, start, end, datetime.now(ET), first_dates=first_trading_dates(), sleep=lambda s: time.sleep(s))
     finally:
         src.close()
     print_summary(summaries)
