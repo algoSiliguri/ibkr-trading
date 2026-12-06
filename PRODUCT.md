@@ -1,14 +1,15 @@
 # Product
 
-A personal intraday research and signal tool for US equities. Interactive Brokers (IBKR) is the only broker.
+A personal research and signal tool for US equities. Interactive Brokers (IBKR) is the only broker.
 
-The product finds mechanical opening range breakout and retest signals. It tracks how every signal turns out, records the owner's accept or reject decision before the outcome is known, and measures whether that judgment beats the mechanical strategy.
+The product finds mechanical trade signals: strategy #1 (opening range breakout and retest) is parked; strategy #2 (pullback in an uptrend) is in research. It tracks how every signal turns out, records the owner's accept or reject decision before the outcome is known, and measures whether that judgment beats the mechanical strategy.
 
 ## Settled decisions
 
-- **Strategy:** a 15-minute opening range, with breakout and retest confirmed on 5-minute bars. Long and short are researched separately. Parked after variant #1 (see Strategy log); the next strategy is an open question.
-- **Universe:** start with one liquid US stock to build the pipeline. The verdict uses a 10-stock pool (see Decision rules).
-- **Data:** 5-minute bars are required. 1-minute bars are optional and only improve fill simulation. Use free data first. Pay for IBKR market data only after showing it is needed.
+- **Strategy #1:** a 15-minute opening range, with breakout and retest confirmed on 5-minute bars. Long and short are researched separately. Parked after variant #1 (see Strategy log).
+- **Strategy #2:** a 2–4 day pullback in an uptrend on daily bars, long only, flat by Friday, never held through earnings (see Strategy #2 rules). It fits how the owner trades: signals reviewed after the close, orders placed before the open.
+- **Universe:** strategy #1 started with one liquid US stock and gave its verdict on a 10-stock pool (see Decision rules). Strategy #2 uses point-in-time S&P 500 members.
+- **Data:** the bar size follows the strategy: 5-minute bars for strategy #1 (1-minute bars optional, only to improve fill simulation), daily bars for strategy #2. Earnings dates come from SEC EDGAR filings. Use free data first. Pay for IBKR market data only after showing it is needed.
 - **Broker access:** read-only. No order code exists, and nothing executes orders, during research.
 - **UI:** shows signals, the journal and research results. No embedded price charts; the owner checks charts in IBKR. Research results are viewed as a self-contained HTML report rendered from a JSON report the headless engine writes; result charts (cumulative R, R distribution) are fine. A signal shows its supporting evidence, entry, stop, target, how long it stays valid, and risk, and it can be accepted or rejected in one interaction.
 - **Not wanted:** TradingView, local LLM inference, or a separate frontend/backend architecture before a UI is needed.
@@ -29,7 +30,7 @@ Each step needs evidence before the next one starts.
 3. Automated paper trading for at least 2–3 months.
 4. Live trading: off until independently verified and explicitly approved by the owner. Real-money execution always stays under human control.
 
-## Strategy rules (baseline, variant #1)
+## Strategy #1 rules (opening range breakout and retest, variant #1)
 
 Settled with the owner on 2026-12-05. Terms are defined in `GLOSSARY.md`. Times are America/New_York; longs shown, shorts mirror.
 
@@ -49,12 +50,12 @@ Settled with the owner on 2026-12-05. Terms are defined in `GLOSSARY.md`. Times 
 
 ## Research method
 
-- **Held-out period:** the last 6 months of stored history are not looked at while rules are developed, and are run once after the rules are frozen. For one stock this is a sanity check; larger-N validation comes from 10–20 stocks.
+- **Held-out period:** the last 6 months (strategy #2: 12 months) of stored history are not looked at while rules are developed, and are run once after the rules are frozen. For one stock this is a sanity check; larger-N validation comes from 10–20 stocks.
 - **Variant registry:** every rule variant is declared in a committed, append-only file with a one-line hypothesis before it runs. The report shows the count of variants tried.
-- **Evidence:** 95% bootstrap confidence intervals on average net R per trade (10,000 resamples, fixed seed). The bootstrap resamples whole sessions, not single trades, because trades in different stocks on the same day are correlated. For each direction, the resample pool is the sessions with at least one trade in that direction, across every stock being evaluated; sessions with no trade are left out. Each resample draws that many sessions with replacement, keeps all their trades, and takes average net R as total net R over total trades. Every interval is reported with its trade count and its count of distinct sessions. Settled with the owner on 2026-12-05 (#55). A direction with fewer than 100 trades is reported as an insufficient sample, with no verdict; that triggers expanding the universe, not loosening rules.
+- **Evidence:** 95% bootstrap confidence intervals on average net R per trade (10,000 resamples, fixed seed). The bootstrap resamples whole sessions, not single trades, because trades in different stocks on the same day are correlated. For each direction, the resample pool is the sessions with at least one trade in that direction, across every stock being evaluated; sessions with no trade are left out. Each resample draws that many sessions with replacement, keeps all their trades, and takes average net R as total net R over total trades. Every interval is reported with its trade count and its count of distinct sessions. The same method applies to strategy #2. Settled with the owner on 2026-12-05 (#55). A direction with fewer than 100 trades is reported as an insufficient sample, with no verdict; that triggers expanding the universe, not loosening rules.
 - **Current scope:** readiness step 1 only. The journal and live shadow get their own spec.
 
-## Decision rules (step 1 verdict)
+## Decision rules (strategy #1 verdict)
 
 Settled with the owner on 2026-12-05, before any backtest result existed. Each direction (long, short) gets its own verdict.
 
@@ -66,11 +67,40 @@ Settled with the owner on 2026-12-05, before any backtest result existed. Each d
 - **Pass:** run the held-out period once. Average net R above 0 there sends that direction alone to step 2 (live shadow); otherwise no edge.
 - **No edge:** at most 3 more variants, ever, for this strategy, each declared with a hypothesis before it runs and judged by the same rules on the same pool. If none pass, the strategy stops and this file records it as closed. A fourth variant needs a new spec.
 
+## Strategy #2 rules (pullback in an uptrend, variant #1)
+
+Settled with the owner on 2026-12-06 (#88). Long only. Daily bars; times America/New_York. Evidence: short-term reversal (Lehmann 1990; Jegadeesh 1990; Nagel 2012); the RSI(2) threshold is the published one (Connors and Alvarez), not tuned.
+
+- **Universe:** S&P 500 members on each day (point-in-time, rebuilt from the dated change list), price at least $10, 20-day average dollar volume at least $50M.
+- **Signal** at day T's close: close above its 200-day average, and 2-day RSI below 10.
+- **Event filter, known at T only:** events are SEC 8-K Item 2.02 filings (earnings or preliminary results); only filings accepted before T's close are used. Skip the signal if a filing was accepted in the 5 sessions up to and including T (dips caused by earnings are not traded), or if a predicted event window overlaps T+1 through 1 session after the last possible exit. Predictions: each filing accepted 336–392 days before T predicts an event 364 days after it (the same quarter a year later); a company with no filing in that range uses its latest filing plus 91 days. A predicted window is the predicted date ± 5 sessions. Approved by the owner on 2026-12-06 after review (#89), replacing a filter on actual filing dates that looked ahead.
+- **Events the schedule missed** (unscheduled or moved filings during an open trade) stay in the results and are reported on their own line with their trades' net R, never removed.
+- **Orders fixed at T's close,** so they can be placed before the next open: stop = close − 2 × ATR(14); shares = floor(100 / (2 × ATR(14))).
+- **Entry:** day T+1's open, only Monday to Thursday. Skipped and reported if that open is at or above the 5-day average (target already reached) or at or below the stop (a gap of more than 2 ATR).
+- **Exits,** first to happen: stop (a day whose low reaches it; a day opening beyond it fills at its open); target (the first close above the 5-day average, exit at the next open); time stop (close of the 4th session, the entry day counted); Friday rule (close of the week's last session). The stop is checked before close-based exits.
+- **Costs:** as strategy #1 (commission `max($0.35, $0.005 × shares)` per side; slippage $0.01/share per side, $0.02 sensitivity). Signals use dividend-adjusted prices; fills and per-share costs use actual prices.
+- **Risk** = entry open − stop. Results in net R after costs.
+- **As-traded run:** at most 2 new entries a day (lowest RSI first) and at most 6 open positions. The verdict uses every eligible signal; the as-traded run is reported beside it.
+
+## Decision rules (strategy #2 verdict)
+
+Settled with the owner on 2026-12-06 (#88), before any strategy #2 result existed.
+
+- **Periods:** development January 2019 to the start of the held-out period; held-out the last 12 months of stored history.
+- **Edge:** average net R at least +0.10 with the 95% session-bootstrap CI lower bound above 0 at $0.01/share, **and** average net R above 0 at $0.02/share, **and** in the as-traded run a maximum drawdown of at most 20R and a longest losing streak of at most 12 trades. Anything else is **no edge**.
+- **Survivorship:** members the free data cannot serve (mostly acquired or bankrupt companies) are counted and listed. No verdict without survivorship-free data if they exceed 3% of member-days, or if adding every expected missing signal (missing member-days × the observed signal rate) as a −1R trade fails the edge rule. The same run on today's member list is reported beside it, to show the size of the bias.
+- **Data:** no verdict until explained if missing daily bars exceed 1% of member-days, or more than 2% of members have fewer than 3 Item 2.02 filings per 12 months.
+- **Pass:** run the held-out period once. Average net R above 0 there sends strategy #2 to step 2 (live shadow); otherwise no edge.
+- **No edge:** at most 3 more variants, ever, each declared with a hypothesis before it runs and judged by the same rules. If none pass, strategy #2 stops and this file records it as closed.
+
 ## Strategy log
 
 - **Opening range breakout and retest: parked, 2026-12-06.** Variant #1 on the 10-stock pool, development period: no edge in either direction. Long: 1,077 trades in 337 sessions, average net R -0.020 (95% CI lower bound -0.110), -0.039 at $0.02/share. Short: 959 trades in 303 sessions, average net R -0.002 (lower bound -0.103), -0.019 at $0.02/share. Ambiguous-bar check and gaps did not change either verdict. Report: `docs/reports/46-pool-variant1-development.md` (#46). The held-out period was not run.
   The remaining 3 variants are left unspent, reserved for a stocks-in-play variant (trade only on days of unusually high opening volume) on a universe broad enough for at least 100 trades per direction. The 10-stock pool is too small for it: in the development period, opening volume of at least 2x its 14-day average occurred on 5.5% of stock-days, about 50-60 trades per direction (volume only; no outcomes looked at). Resuming needs that universe and its own spec.
 
+- **Pullback in an uptrend chosen as strategy #2, 2026-12-06 (#88).** Chosen to fit the owner's constraints (manual orders around office hours, 2–4 day holds, flat by Friday, no earnings holds, long only, 5–10 signals a week). If it fails, a multi-week trend breakout that lets winners hold over weekends is the declared next candidate; it reuses the same data.
+
 ## Open questions for the owner
 
-- **Strategy #2.** Which strategy replaces the parked one, decided after the owner states holding period (intraday or multi-day), the hours they can watch the market, account constraints and how discretionary the review should be. Until then no strategy work starts.
+- **Account type** (cash or margin, above or below $25k): only changes how same-day stop-outs count under the pattern day trader rule in live use. Not needed for step 1.
+- **SEC contact email:** only needed if SEC's filing API stops accepting a generic client name. Not needed now.
