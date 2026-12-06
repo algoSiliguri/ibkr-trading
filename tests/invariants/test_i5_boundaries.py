@@ -12,11 +12,14 @@ width", "Entry cut-off: the bar closing at 11:30 is the last that can be a retes
 as a stop". Every case runs long and short, for every variant.
 """
 
+import re
 from datetime import date
+from pathlib import Path
 from decimal import Decimal
 
 import pytest
-from hypothesis import given, strategies as st
+import exchange_calendars as xc
+from hypothesis import assume, given, strategies as st
 
 from barstore.report import BAR
 from invariant_support import EPS, VARIANTS, at, make_bar, run, slots_of, variant_settings
@@ -127,8 +130,8 @@ def with_signal(d, entry, stop_hit, target_hit, at_entry):
     d.put(d.slot(1), EPS, EPS, 0, EPS)
     adverse = stop if stop_hit else stop + EPS
     favourable = target if target_hit else target - EPS
-    for i in (2, 3):
-        d.put(d.slot(i), entry, entry, entry, entry)  # quiet: between stop and target
+    d.put(d.slot(2), entry, entry + risk / 2, entry, entry + risk / 2)  # entry bar: its close differs from its open
+    d.put(d.slot(3), entry, entry, entry, entry)  # quiet: between stop and target
     d.put(d.slot(2 if at_entry else 3), entry, favourable, adverse, entry)
     for t in SLOTS:
         if t > d.slot(3):
@@ -143,9 +146,14 @@ def with_signal(d, entry, stop_hit, target_hit, at_entry):
 def test_stop_and_target_are_reached_exactly_at_their_levels(vid, direction, sign, rw, entry_cents, stop_hit,
                                                               target_hit, at_entry, as_target):
     d = Day(direction, *rw)
-    exit_start = with_signal(d, Decimal(entry_cents) / 100, stop_hit, target_hit, at_entry)
+    entry = Decimal(entry_cents) / 100
+    _, costs = variant_settings(vid)
+    assume(entry - d.inside <= costs.risk_per_trade)  # risk small enough to size to at least one share
+    exit_start = with_signal(d, entry, stop_hit, target_hit, at_entry)
     _, trades = d.result(vid, ambiguous_as_target=as_target)
     (trade,) = trades.trades
+    assert trade.entry_time == d.slot(2) and trade.entry_price == d.px(entry) + sign * costs.slippage_per_share
+    assert trade.shares == int(costs.risk_per_trade // (entry - d.inside))
     both = stop_hit and target_hit
     reason = "stop" if stop_hit and not (both and as_target) else "target" if target_hit else "time"
     assert (trade.exit_reason, trade.ambiguous) == (reason, both)
@@ -186,3 +194,50 @@ def test_risk_that_sizes_to_exactly_one_share_trades_a_hair_more_is_skipped(vid,
         assert not trades.trades and [s.reason.startswith("sizing") for s in trades.skipped_signals] == [True]
     else:
         assert [t.shares for t in trades.trades] == [1]
+
+
+def calendar_day(day):
+    cal = xc.get_calendar("XNYS")
+    return cal.session_open(day).to_pydatetime(), cal.session_close(day).to_pydatetime()
+
+
+@pytest.mark.parametrize("day", [DAY, date(2025, 11, 28)])  # a full day and an early close
+def test_the_session_grid_is_the_exchange_calendar_grid(day):
+    open_, close = calendar_day(day)
+    starts = slots_of((day, day))
+    assert starts[0] == open_ and starts[-1] == close - BAR and all(b - a == BAR for a, b in zip(starts, starts[1:]))
+
+
+@pytest.mark.parametrize("vid", VARIANTS)
+@pytest.mark.parametrize("direction,sign", SIDES)
+@given(rw=low_and_width)
+def test_time_exit_is_the_last_regular_bar_of_the_session(vid, direction, sign, rw):
+    d = Day(direction, *rw)
+    with_signal(d, EPS * 10, False, False, False)
+    _, trades = d.result(vid)
+    (trade,) = trades.trades
+    assert trade.exit_reason == "time" and trade.exit_time == calendar_day(DAY)[1] - BAR
+
+
+@pytest.mark.parametrize("vid", VARIANTS)
+@pytest.mark.parametrize("direction,sign", SIDES)
+@pytest.mark.parametrize("problem", ["missing", "duplicate", "bad"])
+@given(rw=low_and_width)
+def test_an_unusable_bar_while_a_trade_is_open_is_a_trade_gap(vid, direction, sign, problem, rw):
+    d = Day(direction, *rw)
+    with_signal(d, EPS * 10, False, False, False)
+    bad_slot = d.slot(4)
+    good = d.bars.pop(bad_slot)
+    extra = {"missing": [], "duplicate": [good, good],
+             "bad": [make_bar(bad_slot, good.open, good.high - EPS, good.low, good.close)]}[problem]  # high below the open
+    _, trades = run(list(d.bars.values()) + extra, SPAN, vid)
+    assert not trades.trades and [g.missing for g in trades.gaps] == [bad_slot]
+
+
+def test_constants_match_the_settled_product_rules():
+    """The cut-off and the target are read from PRODUCT.md, so changing the code constant alone fails."""
+    text = Path("PRODUCT.md").read_text()
+    cutoff = re.search(r"the bar closing at (\d\d):(\d\d) is the last that can be a retest", text)
+    target = re.search(r"Target:\*\* entry open \+ (\d+) . risk", text)
+    assert (LAST_RETEST.hour, LAST_RETEST.minute + 5) == (int(cutoff[1]), int(cutoff[2]))
+    assert TARGET_R == int(target[1])
