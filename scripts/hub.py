@@ -69,12 +69,20 @@ def load_reports(ref="origin/main", git=None):
     return rows
 
 
+def _instant(stamp):
+    """Aware datetime for a commit stamp; unparseable ('unknown') sorts oldest."""
+    try:
+        return datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+
 def last_verdict(rows):
     """Newest readable report: (variant, long verdict, short verdict), or None."""
     good = [r for r in rows if "error" not in r]
     if not good:
         return None
-    r = max(good, key=lambda r: (r["stamp"], r["variant"], r["path"]))
+    r = max(good, key=lambda r: (_instant(r["stamp"]), r["variant"], r["path"]))
     return {"variant": r["variant"], "long": r["long"]["verdict"], "short": r["short"]["verdict"],
             "held_out": r["held_out"]}
 

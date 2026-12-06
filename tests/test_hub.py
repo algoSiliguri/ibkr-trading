@@ -128,6 +128,13 @@ def test_last_verdict_is_the_newest_readable_report():
     assert hub.last_verdict([]) is None
 
 
+def test_last_verdict_compares_mixed_offsets_as_instants():
+    files = {"docs/reports/a.json": report(variant=1), "docs/reports/b.json": report(variant=2)}
+    rows = hub.load_reports(git=fake_git(files, {"docs/reports/a.json": "2026-12-06T14:00:00+00:00",
+                                                 "docs/reports/b.json": "2026-12-06T10:00:00-05:00"}))
+    assert hub.last_verdict(rows)["variant"] == 2  # 15:00Z is newer than 14:00Z
+
+
 # --- dispatcher wiring ------------------------------------------------------------------------
 
 def an_open_item(n, label, pr=False):
