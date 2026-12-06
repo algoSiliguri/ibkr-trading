@@ -77,7 +77,7 @@ def test_report_without_html_on_main_says_so_instead_of_a_dead_link():
 
 def test_saved_page_flags_staleness_in_the_browser_from_its_embedded_timestamp():
     html, _ = page({})
-    assert "Date.parse('2026-12-06T12:00:00+00:00')" in html and "id=stale hidden" in html and "if(m>10)" in html
+    assert "Date.parse('2026-12-06T12:00:00+00:00')" in html and "id=stale hidden" in html and "if(m>10)" in html and "setInterval(chk," in html
 
 
 def test_held_out_report_is_marked():

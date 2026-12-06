@@ -97,9 +97,10 @@ def render(rows, needs_owner, runs, generated_at, now):
     out = [f"<!doctype html><meta charset=utf-8><title>Research hub</title><style>{CSS}</style><h1>Research hub</h1>",
            f"<p class=muted>Generated {generated_at:%Y-%m-%d %H:%M:%S %Z}</p>",
            f"<p class=stale id=stale hidden>Stale: generated <span id=ago></span> ago; the dispatcher may not be ticking.</p>",
-           f"<script>var g=Date.parse('{generated_at.isoformat()}'),m=(Date.now()-g)/60000;"
-           f"if(m>{STALE_S // 60}){{var s=document.getElementById('stale');s.hidden=false;"
-           "document.getElementById('ago').textContent=Math.round(m)+'m'}</script>"]
+           f"<script>var g=Date.parse('{generated_at.isoformat()}');"
+           f"function chk(){{var m=(Date.now()-g)/60000;if(m>{STALE_S // 60}){{var s=document.getElementById('stale');"
+           "s.hidden=false;document.getElementById('ago').textContent=Math.round(m)+'m'}}}}"
+           "chk();setInterval(chk,30000)</script>"]
     if age > STALE_S:
         out.append(f"<p class=stale>Stale: generated {age_text(age)} ago; the dispatcher may not be ticking.</p>")
     out.append("<h2>Needs you</h2>")
