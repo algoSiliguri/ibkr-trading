@@ -17,7 +17,7 @@ CONFIGURED="$(defaults read com.ameba.SwiftBar PluginDirectory 2>/dev/null || tr
 if [ "${1:-}" = uninstall ]; then rm -f "$PLIST" "$PLUGINS/ibkr_status.30s.py"; echo "uninstalled"; exit 0; fi
 
 mkdir -p "$HOME_DIR" "$LOGS" "$HOME/Library/LaunchAgents"
-cp "$SRC/dispatch.py" "$SRC/review_currency.py" "$SRC/dispatch_prompt.md" "$HOME_DIR/"
+cp "$SRC/dispatch.py" "$SRC/review_currency.py" "$SRC/hub.py" "$SRC/dispatch_prompt.md" "$HOME_DIR/"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

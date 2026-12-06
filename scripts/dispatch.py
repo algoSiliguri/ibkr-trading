@@ -38,6 +38,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_currency import CODEX, STATE, verdict  # noqa: E402  same judge as the merge gate
+import hub  # noqa: E402
 
 REPO = os.environ.get("IBKR_REPO", "algoSiliguri/ibkr-trading")
 # The dispatcher's own clone, outside ~/Documents: macOS doesn't let launchd jobs read ~/Documents.
@@ -549,6 +550,32 @@ def pr_facts(p: PR) -> dict:
             "needs_owner": "needs-owner" in p.labels, "conflict": p.conflicted, "locked": p.locked}
 
 
+def read_owner_items() -> List[dict]:
+    """Open issues and PRs labelled needs-owner or merge-ready, for the hub page."""
+    items: Dict[int, dict] = {}
+    for label in ("needs-owner", "merge-ready"):
+        for i in pages(f"repos/{REPO}/issues?state=open&labels={label}&per_page=100"):
+            items.setdefault(i["number"], {
+                "number": i["number"], "title": i["title"], "url": i["html_url"], "label": label,
+                "kind": "PR" if "pull_request" in i else "Issue",
+                "created_at": datetime.fromisoformat(i["created_at"].replace("Z", "+00:00"))})
+    return sorted(items.values(), key=lambda x: x["created_at"])
+
+
+def update_hub(status: dict, live: Dict[int, dict]):
+    """Rebuild hub.html from main (the dispatcher's clone) and GitHub; put the menu-bar facts in the status."""
+    git("fetch", "-q", "origin")
+    items = read_owner_items()
+    now = time.time()
+    runs = [{"issue": l["issue"], "task": "fix" if l["task"].startswith("Fix") else "build",
+             "minutes": int((now - l["started"]) // 60)} for l in live.values()]
+    page, last = hub.build(REPO, lambda *a: git(*a), items, runs)
+    tmp = LOGS / "hub.html.tmp"
+    tmp.write_text(page)
+    os.replace(tmp, LOGS / "hub.html")
+    status.update(needs_owner=len(items), last_verdict=last, hub=str(LOGS / "hub.html"))
+
+
 def read_locks() -> Dict[int, dict]:
     """Locks of runs whose process is alive, read without touching anything (works when the tick failed)."""
     live, now = {}, time.time()
@@ -571,6 +598,7 @@ def write_status(status: dict, error: Optional[str] = None):
         except (OSError, ValueError):
             previous = {}
         status = {"halt": previous.get("halt"), "gateway": previous.get("gateway"), "prs": previous.get("prs", []),
+                  **{k: previous[k] for k in ("needs_owner", "last_verdict", "hub") if k in previous},
                   **status, "error": error}
     # Runs come from the locks as they are now, so a run started by this very tick is listed.
     status = {"updated_at": datetime.now(timezone.utc).isoformat(), "error": None, **status,
@@ -595,6 +623,11 @@ def tick(dry_run: bool, status: Optional[dict] = None) -> str:
     token = read_token()
     blocked = halt_reason(token, notes, dry_run)
     status.update(halt=blocked, gateway=gw, prs=[pr_facts(p) for p in prs])
+    try:
+        if not dry_run:
+            update_hub(status, live)
+    except Exception as e:  # the page is a convenience: a failure is reported, never stops the tick
+        notes.append(f"hub page not updated: {type(e).__name__}: {e}")
     if blocked:
         actions, held = hold_claude_runs(actions, blocked)
         notes += held
