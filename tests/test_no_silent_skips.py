@@ -33,7 +33,7 @@ def _run(tmp_path, ci, suite=SUITE):
                           cwd=tmp_path, env=env, capture_output=True, text=True)
 
 
-@pytest.mark.parametrize("ci", ["true", "1"])
+@pytest.mark.parametrize("ci", ["true", "1", "", "false", "0"])  # set at all = CI
 def test_skip_and_xfail_fail_the_run_in_ci_and_are_named(tmp_path, ci):
     r = _run(tmp_path, ci)
     assert r.returncode == 1, r.stdout
@@ -41,9 +41,14 @@ def test_skip_and_xfail_fail_the_run_in_ci_and_are_named(tmp_path, ci):
     assert "test_sample.py::test_runs" not in r.stdout.split("did not run")[-1]
 
 
-@pytest.mark.parametrize("ci", [None, "", "false", "0"])
-def test_skips_are_allowed_outside_ci(tmp_path, ci):
-    assert _run(tmp_path, ci).returncode == 0
+def test_skips_are_allowed_when_ci_is_unset(tmp_path):
+    assert _run(tmp_path, None).returncode == 0
+
+
+def test_module_skipped_at_collection_fails_in_ci(tmp_path):
+    suite = "import pytest\n\npytest.importorskip('no_such_module_xyz')\n\ndef test_x():\n    assert True\n"
+    r = _run(tmp_path, "true", suite)
+    assert r.returncode == 1 and "test_sample.py" in r.stdout.split("did not run")[-1], r.stdout
 
 
 def test_clean_run_in_ci_passes(tmp_path):
