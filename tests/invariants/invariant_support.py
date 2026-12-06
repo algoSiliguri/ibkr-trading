@@ -49,21 +49,33 @@ def slots_of(span) -> list[datetime]:
     return [t for _, (o, c) in sorted(_schedule(*span).items()) for t in _bar_starts(o, c)]
 
 
+def first_day_start(start, slots):
+    return next(t for t in slots if t.date() == start.date())
+
+
 # Mostly clean bars; some missing, duplicated, with a missing price, or with high/low not bounding the bar.
 _KINDS = ["ok"] * 46 + ["missing", "dup", "none", "bad"]
 
 
 @st.composite
-def scenarios(draw, with_as_of: bool = False, wild: bool = False) -> Scenario:
-    """`wild`: long wicks after the opening range, so bars often reach both stop and target."""
+def scenarios(draw, with_as_of: bool = False, wild: bool = False, repeat: bool = False) -> Scenario:
+    """`wild`: long wicks after the opening range, so bars often reach both stop and target.
+    `repeat`: every session is the first one again, so a problem in one session is in all of them."""
     span = draw(st.sampled_from(SPANS))
     slots = slots_of(span)
     utc = draw(st.booleans())
     base = draw(st.integers(5000, 15000))
-    draws = draw(st.lists(st.tuples(st.sampled_from(_KINDS), st.integers(-60, 60), st.integers(0, 600), st.integers(0, 600)), min_size=len(slots), max_size=len(slots)))
+    one = st.tuples(st.sampled_from(_KINDS), st.integers(-60, 60), st.integers(0, 600), st.integers(0, 600))
+    draws = draw(st.lists(one, min_size=len(slots), max_size=len(slots)))
+    if repeat:  # every session looks like the first
+        first_day = [t for t in slots if t.date() == slots[0].date()]
+        draws = [draws[i] for t in slots for i in [[u for u in slots if u.date() == t.date()].index(t)]
+                 if i < len(first_day)]
     px = lambda x: x * CENT
     bars, price = [], base
     for start, (kind, step, up, down) in zip(slots, draws):
+        if repeat and start == first_day_start(start, slots):
+            price = base
         o, c = price, price + step
         price = c
         if not (wild and start.time() >= FIRST_BREAKOUT):

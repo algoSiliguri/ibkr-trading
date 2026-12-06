@@ -15,11 +15,11 @@ from dataclasses import fields, is_dataclass
 from datetime import datetime
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 
 from barstore.report import BAR, ET, _bar_starts, _schedule
 from invariant_support import SPANS, VARIANTS, run, scenarios, variant_settings
-from research.signals import FIRST_BREAKOUT, LAST_RETEST, OPENING_RANGE
+from research.signals import FIRST_BREAKOUT, LAST_RETEST, OPENING_RANGE, SignalScan, find_signals
 
 
 def oracle(bars, span, tolerance, as_of):
@@ -131,3 +131,20 @@ def test_a_span_with_no_bars_reports_every_session_as_skipped(vid, span):
     assert scan.sessions == len(_schedule(*span))
     assert sorted(s.session for s in scan.skipped_days) == sorted(_schedule(*span))
     assert not scan.signals and not scan.gaps and not trades.trades
+
+
+def test_no_bars_and_no_span_is_an_empty_scan():
+    assert find_signals([]) == SignalScan((), (), ())
+
+
+@pytest.mark.parametrize("vid", VARIANTS)
+@settings(max_examples=300)  # a gap in two sessions of one run is rare in the first examples
+@given(sc=scenarios(repeat=True))
+def test_each_session_reports_the_same_alone_as_in_a_run_of_sessions(vid, sc):
+    """Sessions are independent: scanning a run of them reports exactly what scanning each one alone reports."""
+    tolerance, _ = variant_settings(vid)
+    whole = find_signals(sc.bars, tolerance=tolerance, span=sc.span)
+    parts = [find_signals([b for b in sc.bars if b.date.astimezone(ET).date() == day], tolerance=tolerance,
+                          span=(day, day)) for day in sorted(_schedule(*sc.span))]
+    for field in ("signals", "gaps", "skipped_days"):
+        assert sorted(getattr(whole, field), key=repr) == sorted((x for p in parts for x in getattr(p, field)), key=repr)

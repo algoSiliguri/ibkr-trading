@@ -167,3 +167,22 @@ def test_entry_open_at_the_stop_is_skipped_one_tick_inside_is_a_trade(vid, direc
             d.put(t, entry, entry, entry, entry)
     _, trades = d.result(vid)
     assert (len(trades.trades), len(trades.skipped_signals)) == ((1, 0) if inside else (0, 1))
+
+
+@pytest.mark.parametrize("vid", VARIANTS)
+@pytest.mark.parametrize("direction,sign", SIDES)
+@given(rw=low_and_width, over=st.booleans())
+def test_risk_that_sizes_to_exactly_one_share_trades_a_hair_more_is_skipped(vid, direction, sign, rw, over):
+    d = Day(direction, *rw)
+    _, costs = variant_settings(vid)
+    entry = d.inside + costs.risk_per_trade + (EPS if over else 0)  # risk = the dollars risked per trade (+ a hair)
+    d.put(d.slot(0), EPS, EPS, EPS, EPS)
+    d.put(d.slot(1), EPS, EPS, 0, EPS)
+    for t in SLOTS:
+        if t >= d.slot(2):
+            d.put(t, entry, entry, entry, entry)
+    _, trades = d.result(vid)
+    if over:
+        assert not trades.trades and [s.reason.startswith("sizing") for s in trades.skipped_signals] == [True]
+    else:
+        assert [t.shares for t in trades.trades] == [1]

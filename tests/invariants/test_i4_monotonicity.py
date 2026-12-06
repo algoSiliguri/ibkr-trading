@@ -47,3 +47,16 @@ def test_ambiguous_as_target_never_lowers_net_r(vid, sc):
             assert a == b
         else:
             assert a.exit_reason == "target" and a.ambiguous
+
+
+@pytest.mark.parametrize("vid", VARIANTS)
+@given(sc=scenarios(), more=st.integers(1, 50))
+def test_more_commission_per_share_same_trades_lower_net_r(vid, sc, more):
+    """The raise is large enough that even a one-share trade pays more than the minimum commission."""
+    _, costs = variant_settings(vid)
+    worse = replace(costs, commission_per_share=costs.commission_per_share + costs.commission_min + more * CENT)
+    _, base = run(sc.bars, sc.span, vid)
+    _, charged = run(sc.bars, sc.span, vid, costs=worse)
+    assert [shape(t) for t in base.trades] == [shape(t) for t in charged.trades]
+    for b, c in zip(base.trades, charged.trades):
+        assert c.net_r < b.net_r
