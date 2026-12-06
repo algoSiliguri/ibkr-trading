@@ -1,6 +1,7 @@
 """The 5-minute dispatcher wakes Claude only for actionable work, from GitHub state alone."""
 
 import json
+import os
 import plistlib
 from pathlib import Path
 import subprocess
@@ -333,6 +334,44 @@ def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
     installed = tmp_path / "Library/Application Support/ibkr-dispatcher"
     assert {f.name for f in installed.iterdir()} >= {"dispatch.py", "review_currency.py", "dispatch_prompt.md"}
     assert "bootstrap" in (tmp_path / "launchctl.calls").read_text()
+
+
+def _swiftbar_env(tmp_path, configured=None):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    read = f'echo "{configured}"' if configured else "exit 1"
+    stubs = {
+        "launchctl": "exit 0",
+        "brew": f'echo "brew $@" >> "{calls}"',
+        "open": f'echo "open $@" >> "{calls}"',
+        "defaults": f'if [ "$1" = read ]; then {read}; else echo "defaults $@" >> "{calls}"; fi',
+    }
+    for name, body in stubs.items():
+        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+    script = Path(dispatch.__file__).parent / "install_dispatcher.sh"
+    env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin"}
+    return script, env, calls
+
+
+def test_installer_installs_the_menu_bar_plugin_in_the_default_dir(tmp_path):
+    script, env, calls = _swiftbar_env(tmp_path)
+    subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True)
+    plugin = tmp_path / "Library/Application Support/SwiftBar/Plugins/ibkr_status.30s.py"
+    assert plugin.is_file() and os.access(plugin, os.X_OK)
+    assert "brew install --cask swiftbar" in calls.read_text()  # mocked; real brew never runs
+
+
+def test_installer_uses_and_uninstall_removes_the_configured_plugin_dir(tmp_path):
+    custom = tmp_path / "my plugins"
+    script, env, _ = _swiftbar_env(tmp_path, configured=custom)
+    subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True)
+    plugin = custom / "ibkr_status.30s.py"
+    assert plugin.is_file() and os.access(plugin, os.X_OK)
+    assert not (tmp_path / "Library/Application Support/SwiftBar/Plugins/ibkr_status.30s.py").exists()
+    subprocess.run(["sh", str(script), "uninstall"], env=env, check=True, capture_output=True)
+    assert not plugin.exists()
 
 
 # --- Worktrees resume existing work and never reset it ---------------------------------------

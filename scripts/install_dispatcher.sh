@@ -12,6 +12,8 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 PLUGINS="$HOME/Library/Application Support/SwiftBar/Plugins"
+CONFIGURED="$(defaults read com.ameba.SwiftBar PluginDirectory 2>/dev/null || true)"
+[ -n "$CONFIGURED" ] && PLUGINS="$CONFIGURED"  # keep the owner's existing plugin folder
 if [ "${1:-}" = uninstall ]; then rm -f "$PLIST" "$PLUGINS/ibkr_status.30s.py"; echo "uninstalled"; exit 0; fi
 
 mkdir -p "$HOME_DIR" "$LOGS" "$HOME/Library/LaunchAgents"
@@ -43,8 +45,6 @@ if [ -z "${IBKR_SKIP_SWIFTBAR:-}" ]; then
   if [ ! -d /Applications/SwiftBar.app ] && [ ! -d "$HOME/Applications/SwiftBar.app" ]; then
     brew install --cask swiftbar
   fi
-  CONFIGURED="$(defaults read com.ameba.SwiftBar PluginDirectory 2>/dev/null || true)"
-  [ -n "$CONFIGURED" ] && PLUGINS="$CONFIGURED"  # keep the owner's existing plugin folder
   mkdir -p "$PLUGINS"
   cp "$SRC/ibkr_status.30s.py" "$PLUGINS/"
   chmod +x "$PLUGINS/ibkr_status.30s.py"
