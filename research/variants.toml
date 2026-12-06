@@ -10,3 +10,14 @@ risk_per_trade = "100"        # dollars at risk per trade; shares = floor(risk_p
 commission_per_share = "0.005" # per side
 commission_min = "0.35"       # per side
 slippage_per_share = "0.01"   # per side, against the trade
+
+# Strategy #2 (pullback in an uptrend, PRODUCT.md "Strategy #2 rules"). Ids are global across strategies, so
+# this is strategy #2's variant #1. Entries above predate the `strategy` field and are strategy 1.
+[[variant]]
+id = 2
+strategy = 2
+hypothesis = "Baseline: buying an S&P 500 stock closing above its 200-day average with 2-day RSI below 10 and selling within 4 sessions has positive net expectancy after costs."
+risk_per_trade = "100"
+commission_per_share = "0.005"
+commission_min = "0.35"
+slippage_per_share = "0.01"
