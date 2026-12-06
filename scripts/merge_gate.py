@@ -3,7 +3,7 @@ conflict with main.
 
 Runs from the default branch (so a PR can't change its judge) when CI finishes or Codex comments. It sets the
 `codex-review` commit status, adds or removes the `merge-ready` label, and pings the owner once per head commit.
-The PR description (template) is what the owner reads; the gate adds no card of its own.
+The ping is the PR's own top answer plus the spec it is part of; the gate adds no card of its own.
 """
 
 import fnmatch
@@ -21,8 +21,9 @@ PING = "<!-- merge-ready-ping {sha} -->"
 OWN_JOBS = {"gate", "gate-targets"}
 
 
-def gate(checks, codex, mergeable=True):
-    """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable) -> reasons it is not ready."""
+def gate(checks, codex, mergeable=True, risk_class=None, answer=None):
+    """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable, the PR's risk class and
+    the kind of its top answer) -> reasons it is not ready."""
     reasons = [] if checks else ["CI has not run on this commit"]
     if mergeable is False:
         reasons.append("conflicts with main")
@@ -35,17 +36,40 @@ def gate(checks, codex, mergeable=True):
             reasons.append(f"CI `{c['name']}` {c['conclusion']}")
     if codex[0] != "success":
         reasons.append(codex[1])
+    if risk_class == "changes guardrails" and answer == "nothing":
+        reasons.append('changes guardrails but the PR answers "Nothing, merge"; it must answer "Look at this"')
     return reasons
+
+
+ANSWER_HEADING = re.compile(r"^#+\s*What do you need from me\?\s*$", re.I | re.M)
+
+
+def top_answer(body):
+    """The PR's answer to "What do you need from me?": its first three non-empty lines, up to the next heading."""
+    m = ANSWER_HEADING.search(body or "")
+    if not m:
+        return ""
+    lines = []
+    for line in re.sub(r"<!--.*?-->", "", body[m.end():], flags=re.S).splitlines():
+        if line.startswith(("#", "<details")):
+            break
+        if line.strip():
+            lines.append(line.strip())
+    return "\n".join(lines[:3])
+
+
+def answer_kind(body):
+    """nothing / decision / look, from how the top answer starts; None when it is missing or unrecognised."""
+    first = re.sub(r"[*_`>\s]+", " ", top_answer(body).split("\n")[0]).strip().lower()
+    for kind, start in (("nothing", "nothing"), ("decision", "a decision"), ("look", "look at this")):
+        if first.startswith(start):
+            return kind
+    return None
 
 
 GUARDRAILS = [".github/*", "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/dispatch*", "scripts/install_dispatcher.sh",
               "tests/test_safety.py", "AGENTS.md", "PRODUCT.md", ".agents/skills/*"]
 RESULTS = ["research/*", "barstore/*"]  # fnmatch's * crosses "/", so these cover whole trees
-RISKS = {
-    "changes guardrails": "read the diff yourself",
-    "changes results": "run the Try it command and check the output makes sense",
-    "plumbing": "merge on green",
-}
 
 
 def risk(files):
@@ -62,23 +86,11 @@ def closing_issue(body):
     return int(m.group(1)) if m else None
 
 
-def first_sentence(issue_body):
-    """First sentence of the ticket's "What to build" section."""
-    m = re.search(r"##\s*What to build\s*\n+(.*?)(?:\n\s*\n|\n##|\Z)", issue_body or "", re.S)
-    text = " ".join(m.group(1).split()) if m else ""
-    return re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0] if text else ""
-
-
-def lineage(issue, parent, siblings):
-    """One line: where the PR came from. `siblings` = the parent's sub-issues, in order."""
-    if parent is None:
-        return f"No spec: {issue['title']}"
-    m = re.search(r"\(readiness step (\d+)\)", parent["title"])
-    step = f"Step {m.group(1)}" if m else "Step ?"
-    nums = [s["number"] for s in siblings]
-    k = nums.index(issue["number"]) + 1 if issue["number"] in nums else "?"
-    return (f"{step} › Spec #{parent['number']} {parent['title']} › ticket {k} of {len(nums)} › "
-            f"After this: {first_sentence(issue.get('body'))}")
+def part_of(issue, parent):
+    """The spec's title in plain words, or the ticket's own title when there is no spec."""
+    title = parent["title"] if parent else issue["title"]
+    title = re.sub(r"\s*\(readiness step \d+\)\s*$", "", title)
+    return re.sub(r"^spec:\s*", "", title, flags=re.I)
 
 
 def merge_order(prs):
@@ -95,12 +107,10 @@ def merge_order(prs):
     return [p["number"] for p in sorted(prs, key=key)]
 
 
-def ping_body(sha, pr, line, risk_class, order):
-    text = (f"{PING.format(sha=sha)}\n@{OWNER} #{pr} is ready to merge: CI green and Codex clean on `{sha[:7]}`.\n\n"
-            f"**Where from:** {line}\n**Risk:** {risk_class}. Action: {RISKS[risk_class]}.")
+def ping_body(sha, pr, part, answer, order):
+    text = (f"{PING.format(sha=sha)}\n@{OWNER} #{pr} is ready to merge.\n\n{answer}\n\nPart of: {part}")
     if len(order) > 1:
-        text += (f"\n**Merge order** ({len(order)} merge-ready): " + ", ".join(f"#{n}" for n in order)
-                 + f". Merge #{order[0]} first.")
+        text += f"\n\nMerge order ({len(order)} merge-ready): " + ", ".join(f"#{n}" for n in order) + f". Merge #{order[0]} first."
     return text
 
 
@@ -110,7 +120,7 @@ def gh(*args, data=None):
 
 
 def info(repo, pr):
-    """Lineage inputs and ordering key for one PR, from GitHub links."""
+    """Part-of title and ordering key for one PR, from GitHub links."""
     p = gh("api", f"repos/{repo}/pulls/{pr}")
     files = [x for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page
              for x in (f["filename"], f.get("previous_filename")) if x]  # a rename touches both paths
@@ -133,8 +143,8 @@ def info(repo, pr):
             siblings = [s for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{parent['number']}/sub_issues")
                         for s in page]
     nums = [s["number"] for s in siblings]
-    line = lineage(issue, parent, siblings) if issue else "No spec: no linked issue found"
-    return {"number": pr, "risk": risk(files), "line": line, "spec": parent["number"] if parent else None,
+    line = part_of(issue, parent) if issue else "the linked issue could not be found"
+    return {"number": pr, "risk": risk(files), "line": line, "body": p["body"], "spec": parent["number"] if parent else None,
             "ticket": nums.index(n) if n in nums else 0, "created": p["created_at"]}
 
 
@@ -153,7 +163,9 @@ def main(repo, pr):
               for r in page["check_runs"] if r["name"] not in OWN_JOBS]
     comments = [c for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments") for c in page]
     codex = verdict(head, latest_state(comments))
-    reasons = gate(checks, codex, p["mergeable"])
+    files = [x for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page
+             for x in (f["filename"], f.get("previous_filename")) if x]
+    reasons = gate(checks, codex, p["mergeable"], risk(files), answer_kind(p["body"]))
     gh("api", f"repos/{repo}/statuses/{head}", "-f", f"state={codex[0]}",
        "-f", "context=codex-review", "-f", f"description={codex[1][:140]}")
     labelled = any(l["name"] == "merge-ready" for l in p["labels"])
@@ -169,7 +181,7 @@ def main(repo, pr):
         others = [info(repo, o["number"]) for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/issues?labels=merge-ready&state=open")
                   for o in page if o["number"] != pr and "pull_request" in o
                   and gh("api", f"repos/{repo}/pulls/{o['number']}")["mergeable"] is True]  # not a stale label
-        body = ping_body(head, pr, mine["line"], mine["risk"], merge_order([mine, *others]))
+        body = ping_body(head, pr, mine["line"], top_answer(mine["body"]) or "(the PR has no answer to \"What do you need from me?\")", merge_order([mine, *others]))
         gh("api", f"repos/{repo}/issues/{pr}/comments", "--input", "-", data=json.dumps({"body": body}))
     print(f"#{pr} {head[:7]} ready={not reasons} {reasons}")
 

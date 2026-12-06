@@ -85,7 +85,7 @@ class FakeGitHub:
         if args[:2] == ("api", "repos/o/r/pulls/31"):
             m = self.mergeable.pop(0) if len(self.mergeable) > 1 else self.mergeable[0]
             return {"state": "open", "draft": False, "head": {"sha": "abc"}, "mergeable": m,
-                    "body": "Closes #15", "created_at": "2026-12-04T00:00:00Z",
+                    "body": "Closes #15\n\n## What do you need from me?\nLook at this. Read the diff.\n\n## Details\nx", "created_at": "2026-12-04T00:00:00Z",
                     "labels": [{"name": n} for n in self.labels]}
         if "check-runs" in path:
             return [{"check_runs": GREEN}]
@@ -132,6 +132,22 @@ def test_gate_gives_up_waiting_and_treats_unknown_as_not_ready(monkeypatch):
     assert fake.pr_reads() == 7 and fake.deleted_label()
 
 
+def test_gate_refuses_merge_ready_for_a_guardrail_pr_answering_nothing(monkeypatch):
+    import scripts.merge_gate as mg
+
+    class Fake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            r = super().__call__(*a, data=data)
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r["body"] = "Closes #15\n\n## What do you need from me?\n**Nothing, merge.** Fine."
+            return r
+
+    fake = Fake([True])
+    monkeypatch.setattr(mg, "gh", fake)
+    mg.main("o/r", 31)
+    assert fake.deleted_label()
+
+
 def test_gate_keeps_merge_ready_for_a_clean_mergeable_pr(monkeypatch):
     import scripts.merge_gate as mg
 
@@ -141,7 +157,7 @@ def test_gate_keeps_merge_ready_for_a_clean_mergeable_pr(monkeypatch):
     assert not fake.deleted_label()
 
 
-def test_real_ping_flow_posts_lineage_and_risk(monkeypatch):
+def test_real_ping_flow_posts_the_top_answer_and_part_of(monkeypatch):
     import scripts.merge_gate as mg
 
     posted = {}
@@ -154,11 +170,12 @@ def test_real_ping_flow_posts_lineage_and_risk(monkeypatch):
 
     monkeypatch.setattr(mg, "gh", Recording([True], labels=()))
     mg.main("o/r", 31)
-    assert "ticket 2 of 3" in posted["body"] and "changes guardrails" in posted["body"]
+    assert "Part of: AAPL baseline backtest with report" in posted["body"]
+    assert "Look at this. Read the diff." in posted["body"] and "ticket" not in posted["body"]
 
 
 # --- ping content -----------------------------------------------------------------------------------------------
-from scripts.merge_gate import closing_issue, lineage, merge_order, ping_body, risk  # noqa: E402
+from scripts.merge_gate import answer_kind, closing_issue, merge_order, part_of, ping_body, risk, top_answer  # noqa: E402
 
 SPEC = {"number": 14, "title": "Spec: AAPL baseline backtest with report (readiness step 1)"}
 TICKET = {"number": 15, "title": "Trades carry entry, stop, target",
@@ -167,14 +184,12 @@ TICKET = {"number": 15, "title": "Trades carry entry, stop, target",
 SIBLINGS = [{"number": 13}, {"number": 15}, {"number": 16}]
 
 
-def test_lineage_full_line_for_a_sub_issue_of_a_spec():
-    assert lineage(TICKET, SPEC, SIBLINGS) == (
-        "Step 1 › Spec #14 Spec: AAPL baseline backtest with report (readiness step 1) › ticket 2 of 3 › "
-        "After this: Each signal becomes a trade with entry, stop and target.")
+def test_part_of_is_the_spec_title_in_plain_words():
+    assert part_of(TICKET, SPEC) == "AAPL baseline backtest with report"
 
 
-def test_lineage_without_a_parent_spec_falls_back_to_the_title():
-    assert lineage(TICKET, None, []) == "No spec: Trades carry entry, stop, target"
+def test_part_of_without_a_parent_spec_falls_back_to_the_ticket_title():
+    assert part_of(TICKET, None) == "Trades carry entry, stop, target"
 
 
 def test_closing_issue_is_read_from_the_pr_body():
@@ -211,11 +226,61 @@ def test_merge_order_guardrails_then_ticket_order_then_oldest():
     assert merge_order([_pr(5, "plumbing", None, 0, "2026-12-02"), _pr(4, "plumbing", None, 0, "2026-12-01")]) == [4, 5]
 
 
-def test_ping_names_lineage_risk_and_order():
-    body = ping_body("abcdef1234", 7, "LINE", "changes results", [8, 7])
-    assert "<!-- merge-ready-ping abcdef1234 -->" in body and "LINE" in body
-    assert "changes results" in body and "run the Try it command" in body and "Merge #8 first" in body
-    assert "Merge order" not in ping_body("abcdef1234", 7, "LINE", "plumbing", [7])
+ANSWER = "## What do you need from me?\n**Nothing, merge.** It lets you see why a day was skipped.\nGap: #48.\n\n## Details\nx"
+
+
+def test_ping_is_the_top_answer_and_part_of_and_nothing_else():
+    body = ping_body("abcdef1234", 7, "Backtest report", "Nothing, merge. It lets you see why.\nGap: #48.", [7])
+    assert "<!-- merge-ready-ping abcdef1234 -->" in body
+    assert "Nothing, merge. It lets you see why.\nGap: #48." in body and "Part of: Backtest report" in body
+    for gone in ("Where from", "After this", "ticket", "Risk", "Action", "Merge order"):
+        assert gone not in body
+
+
+def test_ping_gives_merge_order_only_when_several_are_ready():
+    body = ping_body("abcdef1234", 7, "S", "Nothing, merge.", [8, 7])
+    assert "Merge #8 first" in body
+
+
+def test_top_answer_is_at_most_three_lines_and_stops_at_the_next_section():
+    assert top_answer(ANSWER) == "**Nothing, merge.** It lets you see why a day was skipped.\nGap: #48."
+    long = "## What do you need from me?\na\nb\nc\nd\n## Next"
+    assert top_answer(long) == "a\nb\nc"
+    assert top_answer("no section") == ""
+
+
+def test_the_real_template_filled_in_yields_only_the_visible_answer():
+    template = (Path(__file__).resolve().parents[1] / ".github/pull_request_template.md").read_text()
+    filled = template.replace("<!-- Plain words", "**Nothing, merge.** Shows why a day was skipped.\n<!-- Plain words", 1)
+    assert top_answer(filled) == "**Nothing, merge.** Shows why a day was skipped."
+    assert answer_kind(filled) == "nothing"
+    assert answer_kind(template) is None  # unanswered template is not an answer
+
+
+def test_description_edits_rerun_the_gate():
+    import yaml
+
+    assert "edited" in yaml.safe_load(WORKFLOW)[True]["pull_request"]["types"]
+
+
+def test_answer_kinds():
+    assert answer_kind(ANSWER) == "nothing"
+    assert answer_kind("## What do you need from me?\n**A decision.** Which one?") == "decision"
+    assert answer_kind("## What do you need from me?\nLook at this. Open the report.") == "look"
+    assert answer_kind("## What changed\nx") is None
+
+
+def test_guardrail_pr_answering_nothing_merge_is_not_ready():
+    reasons = gate(GREEN, CLEAN, risk_class="changes guardrails", answer="nothing")
+    assert len(reasons) == 1 and "Look at this" in reasons[0]
+
+
+def test_guardrail_pr_answering_look_at_this_is_ready():
+    assert gate(GREEN, CLEAN, risk_class="changes guardrails", answer="look") == []
+
+
+def test_nothing_merge_is_fine_for_a_non_guardrail_pr():
+    assert gate(GREEN, CLEAN, risk_class="plumbing", answer="nothing") == []
 
 
 def test_a_rename_out_of_guardrails_still_changes_guardrails(monkeypatch):
@@ -249,7 +314,7 @@ def test_no_parent_is_a_404_and_gives_the_fallback_line_but_other_errors_fail(mo
 
     fake = Fake([True])
     monkeypatch.setattr(mg, "gh", fake)
-    assert mg.info("o/r", 31)["line"] == "No spec: Trades carry entry, stop, target"
+    assert mg.info("o/r", 31)["line"] == "Trades carry entry, stop, target"
     fake.failure = "HTTP 500"
     import pytest
     with pytest.raises(subprocess.CalledProcessError):
@@ -268,4 +333,4 @@ def test_missing_closing_issue_does_not_stop_the_ping(monkeypatch):
             return super().__call__(*a, data=data)
 
     monkeypatch.setattr(mg, "gh", Fake([True]))
-    assert mg.info("o/r", 31)["line"].startswith("No spec:")
+    assert mg.info("o/r", 31)["line"] == "the linked issue could not be found"
