@@ -27,7 +27,7 @@ def pytest_collectreport(report):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    if _in_ci() and _NOT_RUN and exitstatus == 0:
+    if _in_ci() and _NOT_RUN and exitstatus in (0, 5):  # 5: no tests collected, e.g. every module skipped
         session.exitstatus = 1
 
 

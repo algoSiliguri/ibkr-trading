@@ -45,10 +45,17 @@ def test_skips_are_allowed_when_ci_is_unset(tmp_path):
     assert _run(tmp_path, None).returncode == 0
 
 
+SKIPPED_MODULE = "import pytest\n\npytest.importorskip('no_such_module_xyz')\n\ndef test_x():\n    assert True\n"
+
+
 def test_module_skipped_at_collection_fails_in_ci(tmp_path):
-    suite = "import pytest\n\npytest.importorskip('no_such_module_xyz')\n\ndef test_x():\n    assert True\n"
-    r = _run(tmp_path, "true", suite)
+    (tmp_path / "test_other.py").write_text("def test_ok():\n    assert True\n")  # without the guard: exit 0
+    r = _run(tmp_path, "true", SKIPPED_MODULE)
     assert r.returncode == 1 and "test_sample.py" in r.stdout.split("did not run")[-1], r.stdout
+
+
+def test_run_where_every_module_is_skipped_fails_in_ci(tmp_path):
+    assert _run(tmp_path, "true", SKIPPED_MODULE).returncode == 1  # pytest alone would exit 5
 
 
 def test_clean_run_in_ci_passes(tmp_path):
