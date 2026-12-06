@@ -11,6 +11,8 @@ Rules (AGENTS.md "Agent loop"):
   labelled merge-ready or needs-owner. A head with no review request gets `@codex review` from this script.
 - Otherwise, with fewer than 2 open agent PRs and running builds, build the unblocked ready ticket with the longest
   chain of open tickets behind it (then the oldest); needs-gateway tickets only while 127.0.0.1:4002 listens.
+- An open spec (has sub-issues) whose sub-issues are all closed is closed as completed with one comment. An open
+  plain issue with none of ready-for-agent, needs-owner, blocked gets needs-owner and one comment (once: the label).
 - A ticket whose 2 build runs ended without a PR is labelled needs-owner.
 - Claude runs get the token from the Keychain (item ibkr-dispatcher-claude), in their environment only. A run that
   ends with an authentication error writes a halt file: no new runs until a different token is saved.
@@ -164,6 +166,26 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int)
                 else:
                     actions.append(("build", best.number, f"longest chain behind it: {best.depth}"))
     return actions or [("idle", None, "")]
+
+
+TRIAGE = {"ready-for-agent", "needs-owner", "blocked"}
+CHORE_MARKER = "<!-- dispatch-housekeeping -->"
+UNLABELLED_COMMENT = "No agent will pick this up: add `ready-for-agent`, or close it."
+
+
+def housekeeping(open_issues) -> List[Tuple[str, int]]:
+    """-> [(close_spec | flag_unlabelled, number)] from open issues (no PRs) as GitHub returns them.
+    A spec is an issue with sub-issues; it is finished when all of them are closed. A plain issue with no triage
+    label is flagged by labelling it needs-owner, which is also what keeps it from being flagged again."""
+    out = []
+    for i in open_issues:
+        total, done = i["sub_issues_summary"]["total"], i["sub_issues_summary"]["completed"]
+        if total:
+            if done == total:
+                out.append(("close_spec", i["number"]))
+        elif not TRIAGE & {l["name"] for l in i["labels"]}:
+            out.append(("flag_unlabelled", i["number"]))
+    return out
 
 
 def hold_claude_runs(actions, blocked: str):
@@ -337,6 +359,31 @@ def add_depths(issues: List[Issue]):
                        for c in pages(f"repos/{REPO}/issues/{i.number}/comments?per_page=100"))
 
 
+def read_open_issues():
+    return [i for i in pages(f"repos/{REPO}/issues?state=open&per_page=100") if "pull_request" not in i]
+
+
+def housekeeping_comment(n: int, body: str):
+    """Post the notice unless the dispatcher already did, so a retry after a half-done action doesn't repeat it."""
+    if not any(c["user"]["login"] == OWNER and CHORE_MARKER in (c["body"] or "")
+               for c in pages(f"repos/{REPO}/issues/{n}/comments?per_page=100")):
+        gh_write("issue", "comment", str(n), "-R", REPO, "--body", f"{CHORE_MARKER}\n{body}")
+
+
+def act_housekeeping(kind: str, n: int) -> str:
+    if kind == "close_spec":
+        subs = pages(f"repos/{REPO}/issues/{n}/sub_issues?per_page=100")  # re-read: it may have changed since the list
+        if not subs or any(s["state"] != "closed" for s in subs):
+            return f"spec #{n} not closed: its sub-issues changed"
+        names = ", ".join(f"#{s['number']}" for s in subs)
+        housekeeping_comment(n, f"All tickets are closed: {names}. Closing this spec.")
+        gh_write("issue", "close", str(n), "-R", REPO, "--reason", "completed")
+        return f"closed finished spec #{n} ({names})"
+    housekeeping_comment(n, UNLABELLED_COMMENT)  # comment first: if the label then fails, the next tick retries
+    gh_write("issue", "edit", str(n), "-R", REPO, "--add-label", "needs-owner", "--add-assignee", OWNER)
+    return f"#{n} has no triage label: labelled needs-owner"
+
+
 def gateway_up() -> bool:
     with socket.socket() as s:
         s.settimeout(1)
@@ -499,7 +546,10 @@ def tick(dry_run: bool, status: Optional[dict] = None) -> str:
     notes: List[str] = []
     live = sweep_locks(notes, dry_run)
     status["runs"] = [run_facts(l) for l in live.values()]
+    chores = housekeeping(read_open_issues())
     prs, issues = read_github(live)
+    closing = {n for k, n in chores if k == "close_spec"}
+    issues = [i for i in issues if i.number not in closing]  # a spec closed this tick is not built
     add_depths(issues)
     gw = gateway_up()
     actions = decide(prs, issues, gw, len(live))
@@ -513,8 +563,9 @@ def tick(dry_run: bool, status: Optional[dict] = None) -> str:
              + (",".join(f"#{p.number}:ci-{p.ci}/codex-{p.codex[0]}/r{p.rounds}{'/conflict' if p.conflicted else ''}"
                          f"{'/locked' if p.locked else ''}"
                          for p in prs) or "-"))
+    chores = [f"would {k} #{n}" if dry_run else act_housekeeping(k, n) for k, n in chores]
     done = [f"would {a[0]} {a[1] or ''} {a[2]}".strip() if dry_run else act(a, prs, issues, token) for a in actions]
-    return f"{state} | {'; '.join(notes + done)}"
+    return f"{state} | {'; '.join(notes + chores + done)}"
 
 
 def main(dry_run=False):
