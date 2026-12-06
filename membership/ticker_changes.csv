@@ -1,0 +1,7 @@
+# A company that kept its identity but changed ticker. The build treats old and new as one company, named by the new
+# (latest) symbol; IBKR serves history under the current symbol. effective = date the new ticker began trading.
+old,new,effective,evidence
+WLTW,WTW,2022-01-10,"changes.csv, row of 2022-01-10: Willis Towers Watson changed its ticker symbol from WLTW to WTW."
+BMS,AMCR,2019-06-11,"changes.csv, row of 2019-06-11: BMS changed to AMCR post merger with Amcor."
+DWDP,DD,2019-06-03,"changes.csv, row of 2019-06-03: DWDP changed to DD after spinning off Corteva."
+CDAY,DAY,2024-02-05,"Not in changes.csv, which adds CDAY (Ceridian) on 2021-09-20 and removes DAY (Dayforce) on 2026-02-09. Ceridian renamed itself Dayforce and moved from CDAY to DAY in Feb 2024 (Wikipedia 'Dayforce'). The removal row is the only exit."

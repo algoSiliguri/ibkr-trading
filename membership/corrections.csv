@@ -1,0 +1,5 @@
+# Gaps in the committed source tables, each fixed here by name so the build stays explainable. A correction is only
+# added when the source contradicts itself; the evidence column says where the fix comes from.
+# action: keep = a member the constituents table omits. (remove = a missing "Removed" row, effective date given; none needed so far.)
+symbol,action,effective,evidence
+SATS,keep,,"Added 2026-03-23 in changes.csv (S&P DJI release of 2026-03-06 cited by Wikipedia), no removal row, yet missing from constituents.csv. Treated as a current member; if wrong, member-days after 2026-03-23 are overcounted by one symbol."
