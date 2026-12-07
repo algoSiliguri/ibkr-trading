@@ -110,7 +110,8 @@ def to_request(covered: tuple[date, date] | None, start: date, end: date) -> lis
 @dataclass
 class SeriesResult:
     requests: int = 0
-    errors: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)  # IBKR rejections or timeouts
+    local_errors: list[str] = field(default_factory=list)  # our own integrity checks (duplicates, lost sessions)
     returned: int = 0  # bars IBKR returned for the requested ranges
     out_of_range: list[date] = field(default_factory=list)  # returned outside the requested range: not stored
 
@@ -150,10 +151,10 @@ def fetch_series(source: DailySource, symbol: str, what: str, start: date, end: 
             got = [b for b in got if lo <= b.session <= hi]
             dup = sorted({b.session for b in got if sum(x.session == b.session for x in got) > 1})
             if dup:  # never pick one of two conflicting bars silently
-                result.errors.append(f"duplicate bars for {dup[0]} (and {len(dup) - 1} more sessions): nothing stored")
+                result.local_errors.append(f"duplicate bars for {dup[0]} (and {len(dup) - 1} more sessions): nothing stored")
                 break
             if (lost := sorted(set(old) - {b.session for b in got})):
-                result.errors.append(f"refetch lost {len(lost)} stored sessions (first {lost[0]}): kept the old store")
+                result.local_errors.append(f"refetch lost {len(lost)} stored sessions (first {lost[0]}): kept the old store")
                 break
             result.returned += len(got)
             by_session.update({b.session: b for b in got})

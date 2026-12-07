@@ -10,6 +10,7 @@ counted per symbol and in total as a share of member-days; nothing is filled.
 
 import argparse
 import csv
+import json
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ from membership import build, resolve
 WARMUP_START = date(2018, 1, 1)  # a year before the first strategy session, for the 200-day average
 GAP_LIMIT = 0.01  # PRODUCT.md: no verdict above 1% of member-days
 REPORT = Path(__file__).resolve().parent.parent / "docs" / "reports" / "93-daily-bars.md"
+MANIFEST = REPORT.with_suffix(".manifest.json")
 # IBKR codes meaning "this contract has no such history", not a transient failure.
 NO_DATA_CODES = ("200:",)  # 162 is a generic history error (also a cancelled query): retryable, never "no data"
 
@@ -33,6 +35,8 @@ NO_DATA_CODES = ("200:",)  # 162 is a generic history error (also a cancelled qu
 class SymbolRun:
     symbol: str
     requests: int = 0
+    returned: int = 0  # bars IBKR returned in range: the symbol was actually retrieved
+    refused: bool = False  # IBKR rejected or timed out a request (not a local failure)
     error: str | None = None  # transient or unexplained: rerun resumes
     unservable: str | None = None  # IBKR has no daily bars for this symbol: reason
     out_of_range: int = 0  # bars returned outside the requested range, not stored
@@ -58,12 +62,17 @@ def fetch_all(source, spells, contracts, end: date, fetched_at: datetime, only: 
                 res: SeriesResult = fetch_series(source, symbol, what, start, stop, fetched_at, last_start=last_start, **kwargs)
                 run.requests += res.requests
                 returned += res.returned
+                run.returned += res.returned
                 run.out_of_range += len(res.out_of_range)
+                if res.local_errors and not res.errors:
+                    run.error = f"local check failed: {res.local_errors[0]}"
+                    break
                 if res.errors:
                     codes = [e for e in res.errors if e.startswith(NO_DATA_CODES)]
                     if len(codes) == len(res.errors):
                         run.unservable = f"no daily bars from IBKR: {codes[0]}"
                     else:
+                        run.refused = True
                         run.error = f"{len(res.errors)} IBKR errors, first: {res.errors[0]}"
                     break
             else:
@@ -73,6 +82,7 @@ def fetch_all(source, spells, contracts, end: date, fetched_at: datetime, only: 
             if e.errors and all(x.startswith(NO_DATA_CODES) for x in e.errors):
                 run.unservable = f"no daily bars from IBKR: {e.errors[0]}"
             else:
+                run.refused = bool(e.errors)  # IBKR reported errors (e.g. a timeout) while qualifying
                 run.error = f"{type(e).__name__}: {e}"
         except (Exception, SystemExit) as e:
             run.error = f"{type(e).__name__}: {e}"
@@ -168,16 +178,46 @@ def report_text(cov: dict[str, Coverage], runs: list[SymbolRun], days: list[date
     return "\n".join(lines) + "\n"
 
 
+def manifest(cov: dict[str, Coverage], runs: list[SymbolRun], end: date, newly_unservable: dict[str, str],
+             requests: int, elapsed: float | None) -> dict:
+    """Machine-readable run record, committed beside the report as the run ticket's evidence.
+    "refused" counts symbols whose requests IBKR rejected or timed out (run.error); a rerun resumes them."""
+    total = sum(c.member_days for c in cov.values())
+    either = sum(len(set(c.missing["TRADES"]) | set(c.missing["ADJUSTED_LAST"])) for c in cov.values())
+    share = either / total if total else 0.0
+    return {
+        "end_date": end.isoformat(),
+        "symbols_fetched": sorted(r.symbol for r in runs if r.returned and not r.error),
+        "member_days": total,
+        "missing_share": {**{k: (sum(len(c.missing[k]) for c in cov.values()) / total if total else 0.0) for k in KINDS},
+                          "either": share},
+        "gap_limit": GAP_LIMIT,
+        "within_gap_limit": share <= GAP_LIMIT,
+        "out_of_range": sum(r.out_of_range for r in runs),
+        "refused": sum(1 for r in runs if r.refused),
+        "local_failures": sum(1 for r in runs if r.error and not r.refused),
+        "newly_unservable": dict(sorted(newly_unservable.items())),
+        "requests": requests,
+        "elapsed_seconds": elapsed,
+    }
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=4002, help="4002 = IB Gateway paper")
     p.add_argument("--client-id", type=int, default=20)
     p.add_argument("--report", action="store_true", help="no Gateway: report from stored bars")
     p.add_argument("--only", nargs="*", help="limit to these symbols (for trial runs)")
+    p.add_argument("--end", type=date.fromisoformat, help="pin the end date (YYYY-MM-DD) so a paused run resumes on it; "
+                   "default: the latest closed session")
     a = p.parse_args(argv)
     spells = build.read()
     now = datetime.now(ET)
-    end = last_closed_session(now)
+    end = a.end or last_closed_session(now)
+    if end > last_closed_session(now):
+        raise SystemExit(f"REFUSED: --end {end} is not a closed session (latest is {last_closed_session(now)})")
+    if end not in resolve.sessions(end=end):
+        raise SystemExit(f"REFUSED: --end {end} is not a trading session on or after the first membership session {build.START}")
     runs: list[SymbolRun] = []
     requests, elapsed, newly = 0, None, {}
     if not a.report:
@@ -199,6 +239,7 @@ def main(argv: list[str] | None = None) -> None:
     text = report_text(cov, runs, days, newly, requests, elapsed)
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(text)
+    MANIFEST.write_text(json.dumps(manifest(cov, runs, end, newly, requests, elapsed), indent=2) + "\n")
     print(text)
     if any(r.error for r in runs):
         raise SystemExit(1)
