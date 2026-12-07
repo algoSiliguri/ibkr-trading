@@ -186,7 +186,11 @@ def has_decision_block(text) -> bool:
     """True when one text holds Decision:, Options: and Recommendation: lines, each with content (the
     owner-decision shape of AGENTS.md). Only such an item may wait on the owner."""
     text = text or ""
-    return all(re.search(rf"^[\s>*_#-]*{w}[*_]*\s*:[*_]*[ \t]*\S", text, re.M | re.I) for w in DECISION_WORDS)
+    names = "|".join(DECISION_WORDS + ("Blocked until answered",))
+    return all(
+        (m := re.search(rf"^[\s>*_#-]*{w}[*_]*\s*:(.*?)(?=^[\s>*_#-]*(?:{names})[*_]*\s*:|\Z)", text, re.M | re.S | re.I))
+        and re.search(r"[^\s*_]", m.group(1))
+        for w in DECISION_WORDS)
 
 
 def build_attempts(comments, events) -> int:

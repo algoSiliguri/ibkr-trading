@@ -740,6 +740,7 @@ def test_decision_block_needs_all_three_lines_with_content():
     assert not dispatch.has_decision_block("Gateway login needed")
     assert not dispatch.has_decision_block("Decision: x\nOptions: y\nRecommendation:")
     assert not dispatch.has_decision_block(None)
+    assert dispatch.has_decision_block("Decision: x\nOptions:\n- a\n- b\nRecommendation:\na, because y")
 
 
 def open_item(n, body, labels=("needs-owner",), comments=0):
