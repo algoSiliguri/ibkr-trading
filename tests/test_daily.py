@@ -304,3 +304,36 @@ def test_every_returned_bar_is_stored_or_reported(prior, returned):
     assert sorted(stored + r.out_of_range) == sorted(returned)  # same sessions, none invented, none lost
     assert all(C_START <= d <= C_END for d in stored)
     assert set(prior) <= set(stored)  # an extension never loses a session it had
+
+
+def test_resume_with_same_pinned_end_after_a_new_session_makes_no_request():
+    src = Src([date(2024, 1, 2)])
+    fetch_all(src, SPELLS, CONTRACTS, date(2024, 1, 5), NOW, sleep=lambda s: None)
+    n = len(src.calls)
+    runs = fetch_all(src, SPELLS, CONTRACTS, date(2024, 1, 5), NOW + timedelta(days=3), sleep=lambda s: None)
+    assert len(src.calls) == n and sum(r.requests for r in runs) == 0
+    assert all(c[3] == date(2024, 1, 5) for c in src.calls)  # every request used the pinned end
+
+
+def test_main_uses_pinned_end_and_writes_manifest(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(daily_run, "REPORT", tmp_path / "r.md")
+    monkeypatch.setattr(daily_run, "MANIFEST", tmp_path / "r.manifest.json")
+    monkeypatch.setattr(daily_run.build, "read", lambda: SPELLS)
+    monkeypatch.setattr(daily_run.resolve, "read_contracts", lambda: CONTRACTS)
+    daily_run.main(["--report", "--end", "2024-01-05"])
+    m = json.loads((tmp_path / "r.manifest.json").read_text())
+    assert m["end_date"] == "2024-01-05" and "2024-01-05" in (tmp_path / "r.md").read_text()
+    for k in ("symbols_fetched", "member_days", "missing_share", "out_of_range", "refused", "newly_unservable",
+              "requests", "elapsed_seconds"):
+        assert k in m
+    assert set(m["missing_share"]) == {"TRADES", "ADJUSTED_LAST", "either"}
+
+
+def test_manifest_counts_fetch_outcomes():
+    cov = {"AAA": daily_run.Coverage(member_days=100, missing={"TRADES": [date(2024, 1, 2)], "ADJUSTED_LAST": []})}
+    runs = [SymbolRun("AAA", requests=2, out_of_range=3), SymbolRun("BAD", error="x"), SymbolRun("GONE", unservable="r")]
+    m = daily_run.manifest(cov, runs, date(2024, 1, 5), {"GONE": "r"}, 2, 12.5)
+    assert (m["symbols_fetched"], m["out_of_range"], m["refused"], m["newly_unservable"], m["requests"]) == \
+        (["AAA"], 3, 1, {"GONE": "r"}, 2)
+    assert m["missing_share"]["either"] == 0.01 and m["within_gap_limit"] is True
