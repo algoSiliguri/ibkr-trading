@@ -1,0 +1,73 @@
+"""Gateway health for the dispatcher: healthy means a history request answers, not that port 4002 is open.
+
+Stdlib only (the dispatcher runs on system python). The probe itself runs in the project environment
+(`uv run python -m barstore.gateway_probe`). State lives in one small JSON file between ticks.
+"""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+NOTIFY_AFTER = 3  # consecutive failures before the owner hears about it
+STALL_SECONDS = 15 * 60  # a gateway run whose log has been quiet this long looks stalled
+PROBE_TIMEOUT_S = 60  # outer limit; the probe's own request limit is 30 s
+FRESH = {"fails": 0, "notified": False, "ok": False}
+
+
+def load(path: Path) -> dict:
+    try:
+        s = json.loads(Path(path).read_text())
+        return {"fails": int(s["fails"]), "notified": bool(s["notified"]), "ok": bool(s["ok"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return dict(FRESH)
+
+
+def save(path: Path, state: dict) -> None:
+    tmp = Path(path).with_name(Path(path).name + ".tmp")
+    tmp.write_text(json.dumps(state))
+    os.replace(tmp, path)
+
+
+def record(state: dict, ok: bool):
+    """-> (new state, notify). A pass resets everything; the owner is told once, at the 3rd consecutive failure."""
+    if ok:
+        return {"fails": 0, "notified": False, "ok": True}, False
+    fails = state["fails"] + 1
+    notify = fails >= NOTIFY_AFTER and not state["notified"]
+    return {"fails": fails, "notified": state["notified"] or notify, "ok": False}, notify
+
+
+def needs_check(issues, live_locks, now, log_age) -> bool:
+    """Check only when gateway work waits (ready, unblocked, no PR, not running) or a gateway run looks stalled.
+    log_age(lock) -> seconds since the run's log changed, or None."""
+    gw = {i.number for i in issues if "needs-gateway" in i.labels}
+    waiting = any(i.number in gw and "ready-for-agent" in i.labels and "needs-owner" not in i.labels
+                  and not i.blocked_by and not i.has_pr and not i.locked for i in issues)
+    stalled = any(n in gw and (log_age(lock) or 0) > STALL_SECONDS for n, lock in live_locks.items())
+    return waiting or stalled
+
+
+def run_probe(cwd: Path) -> bool:
+    try:
+        r = subprocess.run(["uv", "run", "python", "-m", "barstore.gateway_probe"], cwd=cwd, capture_output=True,
+                           text=True, timeout=PROBE_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and r.stdout.strip().endswith("ok")
+
+
+def check(state_path, checkout, issues, live_locks, now, log_age, notify, probe=run_probe):
+    """-> (gateway_ok, note). gateway_ok is True only when the last probe passed. No check, no change: the last result
+    stands (a never-checked gateway counts as down, so gateway work waits for its first passing probe)."""
+    state = load(state_path)
+    if not needs_check(issues, live_locks, now, log_age):
+        return state["ok"], "gateway not checked (no gateway work waiting)"
+    ok = probe(checkout)
+    state, send = record(state, ok)
+    save(state_path, state)
+    note = f"gateway probe {'passed' if ok else f'failed ({state['fails']} in a row)'}"
+    if send:
+        notify("Gateway login needed", "IB Gateway has not answered a history request 3 times in a row.")
+        note += "; owner notified"
+    return ok, note

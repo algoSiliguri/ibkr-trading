@@ -168,7 +168,7 @@ def _tick_env(tmp_path, monkeypatch, lock_after):
     monkeypatch.setattr(dispatch, "sweep_locks", lambda n, d: {})
     monkeypatch.setattr(dispatch, "read_open_issues", lambda: [])
     monkeypatch.setattr(dispatch, "read_github", lambda live: ([], []))
-    monkeypatch.setattr(dispatch, "gateway_up", lambda: False)
+    monkeypatch.setattr(dispatch, "gateway_ok", lambda *a: False)
     monkeypatch.setattr(dispatch, "read_token", lambda: None)
     monkeypatch.setattr(dispatch, "halt_reason", lambda *a: None)
     monkeypatch.setattr(dispatch, "read_locks", lambda: lock_after)

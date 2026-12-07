@@ -96,7 +96,7 @@ def test_dry_run_writes_no_status(tmp_path, monkeypatch):
     monkeypatch.setattr(dispatch, "sweep_locks", lambda *a: {})
     monkeypatch.setattr(dispatch, "read_github", lambda live: ([], []))
     monkeypatch.setattr(dispatch, "add_depths", lambda i: None)
-    monkeypatch.setattr(dispatch, "gateway_up", lambda: False)
+    monkeypatch.setattr(dispatch, "gateway_ok", lambda *a: False)
     monkeypatch.setattr(dispatch, "read_token", lambda: "t")
     dispatch.main(dry_run=True)
     assert not (tmp_path / "logs" / "status.json").exists()
@@ -214,7 +214,7 @@ def test_a_run_started_by_this_tick_is_listed(tmp_path, monkeypatch):
     monkeypatch.setattr(dispatch, "sweep_locks", lambda *a: {})
     monkeypatch.setattr(dispatch, "read_github", lambda live: ([], []))
     monkeypatch.setattr(dispatch, "add_depths", lambda i: None)
-    monkeypatch.setattr(dispatch, "gateway_up", lambda: True)
+    monkeypatch.setattr(dispatch, "gateway_ok", lambda *a: True)
     monkeypatch.setattr(dispatch, "read_token", lambda: "t")
     monkeypatch.setattr(dispatch, "decide", lambda *a: [("build", 20, "x")])
 

@@ -10,7 +10,8 @@ Rules (AGENTS.md "Agent loop"):
 - Nothing wakes for a PR whose CI is running, whose latest `@codex review` Codex hasn't answered, or that is
   labelled merge-ready or needs-owner. A head with no review request gets `@codex review` from this script.
 - Otherwise, with fewer than 2 open agent PRs and running builds, build the unblocked ready ticket with the longest
-  chain of open tickets behind it (then the oldest); needs-gateway tickets only while 127.0.0.1:4002 listens.
+  chain of open tickets behind it (then the oldest); needs-gateway tickets only while the last gateway health probe
+  (a read-only SPY history request, scripts/gateway_health.py) passed.
 - An open spec (has sub-issues) whose sub-issues are all closed is closed as completed with one comment. An open
   plain issue with none of ready-for-agent, needs-owner, blocked gets needs-owner and one comment (once: the label).
 - A ticket whose 2 build runs ended without a PR is labelled needs-owner.
@@ -27,7 +28,6 @@ import json
 import os
 import re
 import signal
-import socket
 import subprocess
 import sys
 import time
@@ -38,7 +38,8 @@ from typing import Dict, List, Optional, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_currency import CODEX, STATE, verdict  # noqa: E402  same judge as the merge gate
-import door_check  # noqa: E402  same judge as the door-check Action
+import door_check  # noqa: E402
+import gateway_health  # noqa: E402  same judge as the door-check Action
 import hub  # noqa: E402
 import notify  # noqa: E402
 
@@ -427,10 +428,19 @@ def act_housekeeping(kind: str, n: int) -> str:
     return f"#{n} has no triage label: labelled needs-owner"
 
 
-def gateway_up() -> bool:
-    with socket.socket() as s:
-        s.settimeout(1)
-        return s.connect_ex(("127.0.0.1", 4002)) == 0
+def log_age(lock: dict) -> Optional[float]:
+    try:
+        return time.time() - Path(lock["log"]).stat().st_mtime
+    except (OSError, KeyError, TypeError):
+        return None
+
+
+def gateway_ok(issues, live, notes) -> bool:
+    """Healthy = a read-only history request answered, checked only when gateway work waits or a run looks stalled."""
+    ok, note = gateway_health.check(LOGS / "gateway_health.json", CHECKOUT, issues, live, time.time(), log_age,
+                                    lambda title, msg: notify.send(title, msg, (LOGS / "hub.html").resolve().as_uri()))
+    notes.append(note)
+    return ok
 
 
 # --- Worktrees and runs ----------------------------------------------------------------------
@@ -644,7 +654,8 @@ def tick(dry_run: bool, status: Optional[dict] = None) -> str:
     closing = {n for k, n in chores if k == "close_spec"}
     issues = [i for i in issues if i.number not in closing]  # a spec closed this tick is not built
     add_depths(issues)
-    gw = gateway_up()
+    # A dry run never connects or notifies: it reads the last result.
+    gw = gateway_health.load(LOGS / "gateway_health.json")["ok"] if dry_run else gateway_ok(issues, live, notes)
     actions = decide(prs, issues, gw, len(live))
     token = read_token()
     blocked = halt_reason(token, notes, dry_run)
