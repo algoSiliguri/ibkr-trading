@@ -9,4 +9,9 @@ jobs:
           fetch-depth: 0  # all branches, so origin/main exists for the registry append-only test
       - run: git rev-parse --verify origin/main  # fail rather than let the append-only test skip
       - uses: astral-sh/setup-uv@v6
-      - run: uv run pytest
+      - run: uv run pytest --junitxml=test-results/junit.xml
+      - uses: actions/upload-artifact@v4   # the merge gate reads these to check each cited test passed on this commit
+        if: always()
+        with:
+          name: test-results
+          path: test-results/junit.xml

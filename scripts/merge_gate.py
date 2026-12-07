@@ -7,13 +7,17 @@ The ping is the PR's own top answer plus the spec it is part of; the gate adds n
 """
 
 import fnmatch
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
+import zipfile
 
+from scripts.evidence_gate import evidence_reasons, parse_junit, visible
 from scripts.review_currency import latest_state, verdict
 
 OWNER = "algoSiliguri"
@@ -21,7 +25,7 @@ PING = "<!-- merge-ready-ping {sha} -->"
 OWN_JOBS = {"gate", "gate-targets"}
 
 
-def gate(checks, codex, mergeable=True, risk_class=None, answer=None):
+def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=()):
     """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable, the PR's risk class and
     the kind of its top answer) -> reasons it is not ready."""
     reasons = [] if checks else ["CI has not run on this commit"]
@@ -38,7 +42,7 @@ def gate(checks, codex, mergeable=True, risk_class=None, answer=None):
         reasons.append(codex[1])
     if risk_class == "changes guardrails" and answer == "nothing":
         reasons.append('changes guardrails but the PR answers "Nothing, merge"; it must answer "Look at this"')
-    return reasons
+    return reasons + list(evidence)
 
 
 ANSWER_HEADING = re.compile(r"^#+\s*What do you need from me\?\s*$", re.I | re.M)
@@ -67,7 +71,7 @@ def answer_kind(body):
     return None
 
 
-GUARDRAILS = [".github/*", "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/door_check.py", "scripts/run_allowlist.json", "scripts/dispatch*", "scripts/install_dispatcher.sh",
+GUARDRAILS = [".github/*", "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/evidence_gate.py", "scripts/door_check.py", "scripts/run_allowlist.json", "scripts/dispatch*", "scripts/install_dispatcher.sh",
               "tests/test_safety.py", "AGENTS.md", "PRODUCT.md", ".agents/skills/*",
               # Verification harness (ADR 0003): invariants and step 1 integrity rules hold across every variant.
               "tests/invariants/*", "tests/conftest.py", "tests/test_no_silent_skips.py", "tests/test_variants.py",
@@ -151,6 +155,51 @@ def info(repo, pr):
             "ticket": nums.index(n) if n in nums else 0, "created": p["created_at"]}
 
 
+def download(repo, artifact):
+    """The zip bytes of one workflow artifact."""
+    return subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{artifact}/zip"], check=True, capture_output=True).stdout
+
+
+def published_results(repo, head):
+    """Test outcomes CI published for this commit: [(module path, test, outcome)], [] when there are none.
+    A commit has a push run and a pull_request run; both must be readable, so a test counts as passed only if every
+    published copy passed it."""
+    out = []
+    for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs?head_sha={head}"):
+        for run in page["workflow_runs"]:
+            # push runs check out the exact head; pull_request runs test a merge with main, whose extra tests prove nothing here
+            if run["name"] != "check" or run["status"] != "completed" or run["event"] != "push":
+                continue
+            for pg in gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs/{run['id']}/artifacts"):
+                for art in pg["artifacts"]:
+                    if art["name"] != "test-results" or art["expired"]:
+                        continue
+                    with zipfile.ZipFile(io.BytesIO(download(repo, art["id"]))) as z:
+                        out += [r for n in z.namelist() if n.endswith(".xml") for r in parse_junit(z.read(n))]
+    return out
+
+
+def evidence(repo, p, head, files):
+    """Reasons the PR's evidence table does not show every criterion of its closing issue met."""
+    n = closing_issue(visible(p["body"]))
+    issue = None
+    if n:
+        try:
+            issue = gh("api", f"repos/{repo}/issues/{n}")
+        except subprocess.CalledProcessError as e:
+            if "404" not in (e.stderr or ""):
+                raise
+    if issue is None or "pull_request" in issue:
+        return evidence_reasons(None, p["body"], [], set())
+    try:
+        results = published_results(repo, head)
+    except (subprocess.CalledProcessError, zipfile.BadZipFile, ET.ParseError) as e:
+        return [f"CI test results for this commit could not be read ({type(e).__name__})"]
+    if not results:
+        return ["CI has not published test results for this commit"]
+    return evidence_reasons(issue.get("body") or "", p["body"], results, set(files))
+
+
 def main(repo, pr):
     p = gh("api", f"repos/{repo}/pulls/{pr}")
     for _ in range(6):  # GitHub computes mergeability lazily after main or the PR moves
@@ -168,7 +217,7 @@ def main(repo, pr):
     codex = verdict(head, latest_state(comments))
     files = [x for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page
              for x in (f["filename"], f.get("previous_filename")) if x]
-    reasons = gate(checks, codex, p["mergeable"], risk(files), answer_kind(p["body"]))
+    reasons = gate(checks, codex, p["mergeable"], risk(files), answer_kind(p["body"]), evidence(repo, p, head, files))
     gh("api", f"repos/{repo}/statuses/{head}", "-f", f"state={codex[0]}",
        "-f", "context=codex-review", "-f", f"description={codex[1][:140]}")
     labelled = any(l["name"] == "merge-ready" for l in p["labels"])
