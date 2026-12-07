@@ -44,6 +44,7 @@ import door_check  # noqa: E402
 import gateway_health  # noqa: E402  same judge as the door-check Action
 import hub  # noqa: E402
 import notify  # noqa: E402
+import run_executor  # noqa: E402
 
 REPO = os.environ.get("IBKR_REPO", "algoSiliguri/ibkr-trading")
 # The dispatcher's own clone, outside ~/Documents: macOS doesn't let launchd jobs read ~/Documents.
@@ -59,6 +60,7 @@ RUN_LIMIT_S, KILL_AFTER_S = 90 * 60, 5 * 60  # measured in awake time, not wall-
 TICK_CAP_S, SLEEP_GAP_S = 6 * 60, 10 * 60  # most awake time one tick adds; a longer gap since last_seen means sleep
 TOKEN_SERVICE = "ibkr-dispatcher-claude"  # Keychain item holding the `claude setup-token` token
 HALT = LOGS / "HALTED"
+JOBS = LOGS / "jobs"  # one state file per run ticket (scripts/run_executor.py)
 AUTH_ERROR = re.compile(r"Failed to authenticate|Not logged in|OAuth .*(expired|revoked)|Invalid (API key|bearer token)"
                         r"|authentication_error|token.{0,20}expired", re.I)
 OWN_JOBS = {"gate", "gate-targets"}
@@ -89,6 +91,8 @@ class Issue:
     depth: int = 0             # longest chain of open issues it blocks
     builds: int = 0            # build runs started on it (marker comments)
     title: str = field(default="", compare=False)
+    run_target: Optional[str] = None  # run ticket: the allowlist name from its body (a name only, never a command)
+    job: Optional[str] = None         # its background job's status: new|running|paused|retry|done|stuck, or None
 
 
 # --- Pure decisions ------------------------------------------------------------------------------
@@ -131,8 +135,8 @@ def depths(blocking: Dict[int, List[int]]) -> Dict[int, int]:
     return {n: d(n) for n in blocking}
 
 
-def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int):
-    """-> list of (kind, number, reason). Kinds: request_review, stuck, fix, build, issue_stuck, idle."""
+def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int, jobs_active: int = 0):
+    """-> list of (kind, number, reason). Kinds: request_review, stuck, fix, build, start_job, issue_stuck, idle."""
     actions, fixes = [], []
     for p in prs:
         if p.locked or p.labels & {"needs-owner", "stuck"}:
@@ -158,6 +162,13 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int)
         else:
             fixes.append(("fix", p.number, f"{reason}; fix round {p.rounds + 1} of {MAX_ROUNDS}"))
 
+    # A run ticket's job starts outside the Claude run and build-slot limits; one job at a time (one Gateway client).
+    starts = [i for i in issues if i.run_target and i.job is None and "ready-for-agent" in i.labels
+              and "needs-owner" not in i.labels and not i.blocked_by and not i.has_pr and not i.locked]
+    if starts and gateway_up and not jobs_active:
+        best = min(starts, key=lambda i: (-i.depth, i.number))
+        actions.append(("start_job", best.number, f"run target {best.run_target}"))
+
     builds_running = live_runs - sum(p.locked for p in prs)
     if live_runs < MAX_RUNS:
         if fixes:
@@ -165,7 +176,8 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int)
         elif len(prs) + builds_running < MAX_ACTIVE:
             ready = [i for i in issues if "ready-for-agent" in i.labels and not i.labels & {"needs-owner", "stuck"}
                      and not i.blocked_by and not i.has_pr and not i.locked
-                     and (gateway_up or "needs-gateway" not in i.labels)]
+                     and (gateway_up or "needs-gateway" not in i.labels or i.job == "done")  # hand-off reads saved output
+                     and (not i.run_target or i.job == "done")]  # a run ticket builds only to hand off its output
             if ready:
                 best = min(ready, key=lambda i: (-i.depth, i.number))
                 if best.builds >= MAX_BUILDS:
@@ -398,6 +410,11 @@ def read_github(live: Dict[int, dict]):
     issues = [Issue(n, {l["name"] for l in i["labels"]} - ({"needs-owner"} if n in INVALID_OWNER else set()),
                     i["issue_dependencies_summary"]["blocked_by"],
                     n in with_pr, n in live, title=i["title"]) for n, i in ready.items()]
+    for i in issues:
+        body = ready[i.number]["body"] or ""
+        i.run_target = door_check.run_target(body) if door_check.issue_type(i.title, body) == "run" else None
+        state = run_executor.load(JOBS / f"{i.number}.json")
+        i.job = state["status"] if state else None
     for i in issues:  # the door check may still be queued: judge the current body here, so a malformed ticket never builds
         if i.has_pr or i.locked:
             continue
@@ -480,12 +497,54 @@ def log_age(lock: dict) -> Optional[float]:
         return None
 
 
-def gateway_ok(issues, live, notes) -> bool:
+def gateway_ok(issues, live, notes, jobs_active: bool = False) -> bool:
     """Healthy = a read-only history request answered, checked only when gateway work waits or a run looks stalled."""
     ok, note = gateway_health.check(LOGS / "gateway_health.json", CHECKOUT, issues, live, time.time(), log_age,
-                                    lambda title, msg: notify.send(title, msg, (LOGS / "hub.html").resolve().as_uri()))
+                                    lambda title, msg: notify.send(title, msg, (LOGS / "hub.html").resolve().as_uri()),
+                                    jobs_active=jobs_active)
     notes.append(note)
     return ok
+
+
+def last_closed_session_date(cwd: Path) -> str:
+    code = ("from datetime import datetime; from barstore.fetch import ET; from barstore.report import last_closed_session; "
+            "print(last_closed_session(datetime.now(ET)))")
+    return subprocess.run(["uv", "run", "python", "-c", code], cwd=cwd, check=True, capture_output=True,
+                          text=True).stdout.strip().splitlines()[-1]
+
+
+def manage_jobs(gateway: bool, notes: List[str], dry_run: bool, eligible: Optional[Set[int]] = None) -> int:
+    """Advance every background job one tick. -> jobs still going (running, paused or waiting for a retry)."""
+    active = 0
+    for f in sorted(JOBS.glob("*.json")):
+        state = run_executor.load(f)
+        if not state or state["status"] == "done":
+            continue
+        if state["status"] == "stuck" and state.get("reported") and not run_executor.is_alive(state):
+            continue
+        if dry_run:
+            active += state["status"] not in ("done", "stuck")
+            continue
+        n = state["issue"]
+        if eligible is not None and n not in eligible and state["status"] != "stuck":
+            # authorization withdrawn (closed, unlabelled, blocked, needs-owner): stop it, never resume it
+            if run_executor.is_alive(state):
+                run_executor.stop(state)
+                notes.append(f"job #{n} stopped: ticket no longer ready")
+            active += run_executor.is_alive(state)
+            continue
+        state, note = run_executor.tick(f, LOGS / "runs", worktree_for(n, None, ""), gateway)
+        notes.append(note)
+        if state["status"] == "stuck" and not state.get("reported"):
+            gh_write("issue", "edit", str(n), "-R", REPO, "--add-label", "stuck", "--remove-label", "ready-for-agent")
+            gh_write("issue", "comment", str(n), "-R", REPO, "--body",
+                     f"Dispatcher: job `{state['target']}` spent {state['retries']} retries (crash or no progress "
+                     f"with Gateway healthy). Labelled `stuck`. Log: `{state['log']}`.")
+            state["reported"] = True
+            run_executor.save(f, state)
+        # a stuck job still holds its slot (Gateway client, store lock) until its process group is gone
+        active += state["status"] not in ("done", "stuck") or run_executor.is_alive(state)
+    return active
 
 
 # --- Worktrees and runs ----------------------------------------------------------------------
@@ -584,11 +643,29 @@ def act(action, prs: List[PR], issues: List[Issue], token: Optional[str]) -> str
         pid = start_claude(p.issue, f"Fix PR #{n} (branch {p.branch}) for issue #{p.issue}: {reason}.", cwd, token,
                            marker)
         return f"started fix run for PR #{n} (pid {pid}; {reason})"
+    if kind == "start_job":
+        i = next(i for i in issues if i.number == n)
+        allow = door_check.load_allowlist()
+        cwd = worktree_for(n, None, i.title)
+        end = last_closed_session_date(cwd) if allow.get(i.run_target, {}).get("end_date_flag") else None
+        state = run_executor.pin(n, i.run_target, allow, time.time(), end)  # KeyError: not allowlisted
+        run_executor.save(JOBS / f"{n}.json", state)
+        state, note = run_executor.tick(JOBS / f"{n}.json", LOGS / "runs", cwd, True)
+        gh_write("issue", "comment", str(n), "-R", REPO, "--body",
+                 f"Dispatcher: started background job `{i.run_target}`: `{' '.join(state['argv'])}` (pinned; every resume "
+                 f"reuses it). Log: `{state['log']}`.")
+        return f"started job for #{n} ({note})"
     if kind == "build":
         i = next(i for i in issues if i.number == n)
         cwd = worktree_for(n, None, i.title)
         marker = post_marker(n, f"{BUILD_MARKER}\nDispatcher: started build run {i.builds + 1} of {MAX_BUILDS} ({reason}).")
-        pid = start_claude(n, f"Build issue #{n}: {i.title}.", cwd, token, marker)
+        task = f"Build issue #{n}: {i.title}."
+        if i.run_target:
+            state = run_executor.load(JOBS / f"{n}.json")
+            task = (f"Finish run ticket #{n}: {i.title}. Its background job `{i.run_target}` has finished (log: "
+                    f"{state['log']}; pinned command: {' '.join(state['argv'])}). Make no code changes to the run. Check "
+                    "the output against the ticket's criteria, then open the PR with the manifest and the real output.")
+        pid = start_claude(n, task, cwd, token, marker)
         return f"started build run for #{n} (pid {pid}; {reason})"
     return "idle"
 
@@ -697,8 +774,11 @@ def tick(dry_run: bool, status: Optional[dict] = None) -> str:
     issues = [i for i in issues if i.number not in closing]  # a spec closed this tick is not built
     add_depths(issues)
     # A dry run never connects or notifies: it reads the last result.
-    gw = gateway_health.load(LOGS / "gateway_health.json")["ok"] if dry_run else gateway_ok(issues, live, notes)
-    actions = decide(prs, issues, gw, len(live))
+    jobs = len([f for f in JOBS.glob("*.json") if (st := run_executor.load(f)) and st["status"] not in ("done", "stuck")])
+    gw = gateway_health.load(LOGS / "gateway_health.json")["ok"] if dry_run else gateway_ok(issues, live, notes, jobs > 0)
+    jobs = manage_jobs(gw, notes, dry_run, {i.number for i in issues if "ready-for-agent" in i.labels
+                                          and "needs-owner" not in i.labels and not i.blocked_by})
+    actions = decide(prs, issues, gw, len(live), jobs)
     token = read_token()
     blocked = halt_reason(token, notes, dry_run)
     status.update(halt=blocked, gateway=gw, prs=[pr_facts(p) for p in prs])

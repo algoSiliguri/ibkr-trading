@@ -1,6 +1,7 @@
 {
   "daily-bars": {
     "command": ["uv", "run", "python", "-m", "barstore.daily_run"],
-    "args": ["--port", "4002"]
+    "args": ["--port", "4002"],
+    "end_date_flag": "--end"
   }
 }
