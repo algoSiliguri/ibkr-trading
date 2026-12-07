@@ -267,3 +267,40 @@ def test_out_of_range_bars_reach_the_symbol_run():
             return [bar(d) for d in self.days]
     runs = fetch_all(Wide([date(2017, 12, 29), date(2024, 1, 2)]), SPELLS[:1], CONTRACTS, date(2024, 1, 5), NOW, sleep=lambda s: None)
     assert runs[0].out_of_range == 2  # 2017-12-29 for each of TRADES and ADJUSTED_LAST
+
+
+# --- AC6: conservation. Every bar IBKR returns is stored or reported; nothing is filled, merged or dropped silently.
+
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+C_START, C_END = date(2024, 1, 8), date(2024, 1, 19)
+C_DAYS = st.dates(min_value=date(2024, 1, 1), max_value=date(2024, 1, 26))
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=200, deadline=None)
+@given(prior=st.lists(st.dates(min_value=C_START, max_value=C_END - timedelta(days=3)), unique=True),
+       returned=st.lists(C_DAYS))
+def test_every_returned_bar_is_stored_or_reported(prior, returned):
+    """requested-range bars + out-of-range bars = what IBKR returned; a refused response leaves the store as it was."""
+    store = daily.daily_store("CONS", "TRADES")
+    store.unlink(missing_ok=True)
+    if prior:  # an earlier run covered part of the range, so this run is an extension (whole refetch)
+        daily.save_daily(store, "CONS", "TRADES", [bar(d, "1") for d in sorted(prior)], (C_START, C_END - timedelta(days=3)), NOW)
+    before = load_daily(store) if store.exists() else ([], None)
+
+    class Raw(Src):
+        def fetch_daily_bars(self, symbol, what, start, end):
+            self.calls.append((symbol, what, start, end))
+            return [bar(d, "2") for d in returned]  # as IBKR answered: may repeat or overrun the range
+
+    r = fetch_series(Raw(), "CONS", "TRADES", C_START, C_END, NOW, sleep=lambda s: None)
+    after = load_daily(store) if store.exists() else ([], None)
+    if r.errors:  # duplicates, or a refetch that lost stored sessions: refused and reported, store untouched
+        assert after == before
+        return
+    stored = [b.session for b in after[0]]
+    assert len(returned) == len(stored) + len(r.out_of_range) == r.returned + len(r.out_of_range)
+    assert sorted(stored + r.out_of_range) == sorted(returned)  # same sessions, none invented, none lost
+    assert all(C_START <= d <= C_END for d in stored)
+    assert set(prior) <= set(stored)  # an extension never loses a session it had
