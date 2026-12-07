@@ -14,6 +14,17 @@ git log --oneline -15             # what has landed
 
 Continue from the issue and PR comments. A session that changed something (a push, a PR, a label) ends with one short comment on its issue: what changed, what was observed and what is next. A review-only run, such as `codex review`, posts nothing to GitHub; its findings go back to the agent that ran it.
 
+## Ticket types
+
+Every issue is one of four types; `scripts/door_check.py` checks each opened or edited issue (GitHub Action `door-check`).
+
+- **Agent ticket:** an agent finishes it alone in one run. Numbered criteria `AC1:`, `AC2:`… (at least one), each met by a test or file in the PR.
+- **Run ticket:** a long job against live IBKR data, no code changes. Same numbered criteria, a `Run target: <name>` line naming an entry in `scripts/run_allowlist.json`, and the `needs-gateway` label. Code a run needs is a separate agent ticket that blocks it: build and run are split.
+- **Spec:** the plan and its tickets; needs neither criteria nor a decision block. Title starts `Spec:`.
+- **Decision:** `Decision:` / `Options:` / `Recommendation:` lines, for the owner.
+
+`Blocked by:` lines in the body must match the native blocking links, both ways. `needs-gateway` appears only on run tickets. A failing issue gets a comment listing the problems, `needs-triage`, and loses `ready-for-agent`; fix the metadata (labels, links, criterion numbers; never criterion text or scope) and the next check clears `needs-triage`. `needs-split` marks a ticket too big for one run, to split interactively: a split maps every original criterion to exactly one child. `stuck` marks exhausted retries.
+
 ## Safety (non-negotiable)
 
 - Broker access is read-only. Connect to IBKR with `readonly=True`, on the paper account.

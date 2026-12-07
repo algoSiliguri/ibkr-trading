@@ -41,6 +41,10 @@ Give each ticket its **blocking edges**: the other tickets that must complete be
 
 **Wide refactors are the exception to vertical slicing.** A **wide refactor** is one mechanical change (rename a column, retype a shared symbol) whose **blast radius** fans across the whole codebase, so a single edit breaks thousands of call sites at once and no vertical slice can land green. Don't force it into a tracer bullet; sequence it as **expand–contract**. First expand: add the new form beside the old so nothing breaks. Then migrate the call sites over in batches sized by blast radius (per package, per directory), each batch its own ticket blocked by the expand, keeping CI green batch to batch because the old form still exists. Finally contract: delete the old form once no caller remains, in a ticket blocked by every migrate batch. When even the batches can't stay green alone, keep the sequence but let them share an integration branch that all block a final integrate-and-verify ticket; green is promised only there.
 
+### Ticket types
+
+Every ticket is an **agent ticket** (an agent finishes it alone in one run) or a **run ticket** (a long live-data job, no code changes; needs a `Run target: <name>` from `scripts/run_allowlist.json` and `needs-gateway`). Split build from run: code a run needs is its own agent ticket blocking the run ticket. Number criteria `AC1:`, `AC2:`…; the door check refuses anything else. Set blockers as native links and repeat them in a `Blocked by:` line. When splitting an oversized ticket, map every original criterion to exactly one child.
+
 ### 4. Quiz the user
 
 Present the proposed breakdown as a numbered list. For each ticket, show:
@@ -95,8 +99,8 @@ The end-to-end behaviour this ticket makes work, from the user's perspective, no
 
 ## Acceptance criteria
 
-- [ ] Criterion 1
-- [ ] Criterion 2
+- [ ] AC1: Criterion 1
+- [ ] AC2: Criterion 2
 
 ## Blocked by
 

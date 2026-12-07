@@ -18,6 +18,10 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## Ticket types and the door check
+
+Four types: agent ticket, run ticket, spec, decision (see `AGENTS.md` "Ticket types"). Agent and run tickets carry numbered criteria `AC1:`, `AC2:`…; a run ticket also has a `Run target:` line from `scripts/run_allowlist.json` and is the only type with `needs-gateway`. Build and run are separate tickets: code goes in an agent ticket that blocks the run ticket. The `door-check` Action checks every opened or edited issue, and keeps body `Blocked by:` lines and native links in step both ways. On failure it comments the problems, adds `needs-triage` and removes `ready-for-agent`. Other labels: `needs-split` (too big for one run; a split maps every original criterion to exactly one child), `stuck` (retries exhausted).
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
