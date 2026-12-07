@@ -5,7 +5,6 @@ missing OHLC, or gain a bar off the NYSE grid. Nothing here knows the strategy's
 calendar and `barstore.report`, rule settings from the variant registry.
 """
 
-from dataclasses import replace
 from datetime import UTC, date, timedelta
 from zoneinfo import ZoneInfo
 
@@ -15,7 +14,7 @@ from decimal import Decimal
 from hypothesis import strategies as st
 
 from barstore.bars import Bar
-from tests.invariants.bar_builder import defective_bar, make_bar
+from tests.invariants.bar_builder import defective_bar, make_bar, rebuild
 from barstore.report import BAR
 from research.trades import load_costs
 from research.variants import load_registry
@@ -104,14 +103,14 @@ def sessions(draw, defects: bool = True, day: date | None = None):
             ]))
         out.append(b)
         if i in doubled:
-            out.append(b)  # the slot twice
+            out.append(rebuild(b))  # the slot twice, as a separate record
     if draw(st.booleans()) and draw(st.booleans()):  # a bar with no NYSE slot: between bar starts, or on a weekend
         slot = times[draw(idx)]
         t = draw(st.sampled_from([slot + timedelta(minutes=2), slot.replace(year=WEEKEND[day].year,
                                   month=WEEKEND[day].month, day=WEEKEND[day].day)]))
         out.append(bar(t, Decimal(100), Decimal(100), Decimal(100), Decimal(100)))
     if draw(st.booleans()):
-        out = [replace(b, date=b.date.astimezone(UTC)) for b in out]  # the store's UTC form
+        out = [rebuild(b, date=b.date.astimezone(UTC)) for b in out]  # the store's UTC form
     return day, out
 
 
@@ -119,7 +118,7 @@ def reflect(bars: list[Bar], k: Decimal) -> list[Bar]:
     """Each price p becomes k - p, high and low swap: a long market becomes the matching short one."""
     def m(p):
         return None if p is None else k - p
-    return [replace(b, open=m(b.open), high=m(b.low), low=m(b.high), close=m(b.close), average=m(b.average))
+    return [rebuild(b, open=m(b.open), high=m(b.low), low=m(b.high), close=m(b.close), average=m(b.average))
             for b in bars]
 
 

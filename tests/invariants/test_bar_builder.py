@@ -49,6 +49,11 @@ def test_a_non_new_york_timestamp_is_refused():
         make_bar(datetime(2025, 11, 24, 14, 30, tzinfo=timezone.utc), D(1), D(1), D(1), D(1))
 
 
+def test_a_same_offset_non_new_york_zone_is_refused():
+    with pytest.raises(ImpossibleBar, match="New_York"):  # Bogota is UTC-5 in November, like New York
+        make_bar(datetime(2025, 11, 24, 9, 30, tzinfo=ZoneInfo("America/Bogota")), D(1), D(1), D(1), D(1))
+
+
 def test_the_daily_builder_refuses_impossible_bars_too():
     with pytest.raises(ImpossibleBar):
         make_daily_bar(date(2025, 11, 24), D(10), D(9), D(8), D(9))
@@ -61,14 +66,33 @@ def test_defective_bar_is_the_explicit_way_to_build_one():
 
 
 def violations(source: str) -> list[int]:
-    """Line numbers where `source` calls a bar constructor (by name or as an attribute)."""
-    return [n.lineno for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call)
-            and (getattr(n.func, "id", None) or getattr(n.func, "attr", None)) in CONSTRUCTORS]
+    """Line numbers where `source` calls a bar constructor (also under an import alias) or a `replace` that sets a
+    bar field, which rebuilds a bar without checking it."""
+    tree = ast.parse(source)
+    names = set(CONSTRUCTORS) | {"replace"}
+    bar_fields = {"date", "open", "high", "low", "close", "volume", "average", "barCount"}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom | ast.Import):
+            names |= {a.asname for a in n.names if a.asname and a.name in names}
+    def called(f) -> str | None:
+        if isinstance(f, ast.Name):
+            return f.id
+        if isinstance(f, ast.Attribute):  # `bars.DailyBar(...)`, `dataclasses.replace(...)`; not `text.replace(...)`
+            return f.attr if f.attr != "replace" or getattr(f.value, "id", None) == "dataclasses" else None
+    def is_bar_call(n) -> bool:  # `replace` is only a bar rebuild when it sets a bar field
+        name = called(n.func)
+        return name in names and (name != "replace" or bool(bar_fields & {k.arg for k in n.keywords}))
+    return [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call) and is_bar_call(n)]
 
 
 def test_the_check_finds_a_direct_construction_and_names_its_line():
     assert violations("x = 1\nb = Bar(t, 1, 1, 1, 1, 1, 1, 1)\nd = bars.DailyBar(d, 1, 1, 1, 1, 1)\n") == [2, 3]
     assert violations("b = make_bar(t, 1, 1, 1, 1)\n") == []
+
+
+def test_the_check_finds_an_aliased_constructor_and_a_replace():
+    src = "from barstore.bars import Bar as IntradayBar\nb = IntradayBar(t, 1, 1, 1, 1, 1, 1, 1)\nc = replace(b, high=0)\n"
+    assert violations(src) == [2, 3]
 
 
 def test_no_test_module_builds_a_bar_except_through_the_builder():

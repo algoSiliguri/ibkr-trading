@@ -18,7 +18,7 @@ from barstore.report import ET, _schedule
 from research.signals import FIRST_BREAKOUT, LAST_RETEST, OPENING_RANGE, find_signals
 from research.trades import simulate_trades
 from tests.invariants.bars import BAR, CENT, DAYS, VARIANTS, bar, costs, sessions, slots
-from tests.invariants.bar_builder import defective_bar
+from tests.invariants.bar_builder import defective_bar, rebuild
 
 pytestmark = pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"variant{v.id}")
 STRATEGIES = {1, 2}  # strategies this invariant covers; strategy #2 properties: test_s2_invariants.py
@@ -128,7 +128,7 @@ def test_a_doubled_or_bad_bar_while_a_trade_is_open_turns_it_into_a_reported_gap
             continue  # exited on the entry bar itself
         t = open_slots[pick % len(open_slots)]
         b = next(x for x in bars if x.date == t)
-        spoiled = b if kind == "doubled" else defective_bar(t, b.open, b.low - CENT, b.high, b.close)
+        spoiled = rebuild(b) if kind == "doubled" else defective_bar(t, b.open, b.low - CENT, b.high, b.close)
         holed = [*bars, spoiled] if kind == "doubled" else [spoiled if x.date == t else x for x in bars]
         run = simulate_trades(holed, [trade.signal], costs(variant))
         assert run.trades == () and [g.missing for g in run.gaps] == [t]

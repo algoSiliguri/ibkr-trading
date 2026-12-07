@@ -27,7 +27,7 @@ def at(day: date, hhmm: str) -> datetime:
 
 
 def session(given: dict, day: date = DAY, omit: tuple = (), quiet=("100", "100", "100", "100"),
-            defective: bool = False) -> list[Bar]:
+            defective: tuple = ()) -> list[Bar]:
     """78 five-minute bars 09:30-15:55; `given` overrides OHLC by start time; `omit` leaves slots out."""
     bars = []
     for i in range(78):
@@ -37,7 +37,7 @@ def session(given: dict, day: date = DAY, omit: tuple = (), quiet=("100", "100",
             continue
         ohlc = {**OR, **given}.get(key, quiet)
         o, h, l, c = (None if v is None else D(v) for v in ohlc)
-        build = defective_bar if defective or None in (o, h, l, c) else make_bar  # only for tests of a defect
+        build = defective_bar if key in defective or None in (o, h, l, c) else make_bar  # only the named slots may be defective
         bars.append(build(t, o, h, l, c))
     return bars
 
@@ -198,7 +198,7 @@ def test_bar_with_no_nyse_slot_is_listed():
 
 def test_inconsistent_ohlc_cannot_confirm_a_retest():
     scan = find_signals(session({"09:45": ("100.5", "101.6", "100.4", "101.5"),
-                                 "09:50": ("101.5", "101.7", "101.6", "101.4")}, defective=True))  # low 101.6 above close 101.4
+                                 "09:50": ("101.5", "101.7", "101.6", "101.4")}, defective=("09:50",)))  # low 101.6 above close 101.4
     assert scan.signals == ()
     assert [(g.direction, f"{g.missing:%H:%M}", g.reason) for g in scan.gaps] == [
         ("long", "09:50", "bar with inconsistent OHLC")]

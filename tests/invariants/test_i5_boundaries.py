@@ -60,9 +60,9 @@ def flat(t, p):
     return bar(t, p, p, p, p)
 
 
-def build(day, high, low, given: dict[datetime, tuple], after: Decimal | None = None):
+def build(day, high, low, given: dict[datetime, tuple], after: Decimal | None = None, defective=frozenset()):
     """One session: the opening range (high, low), quiet bars inside it until the first `given` slot, `given` bars,
-    then flat bars at `after` (default: inside the range)."""
+    then flat bars at `after` (default: inside the range). Only the slots in `defective` may be impossible bars."""
     times = slots(day)
     mid = (high + low) / 2
     first = min(given)
@@ -70,7 +70,7 @@ def build(day, high, low, given: dict[datetime, tuple], after: Decimal | None = 
     out += [flat(t, mid) for t in times[2:len(OPENING_RANGE)]]
     for t in times[len(OPENING_RANGE):]:
         if t in given:
-            out.append(defective_bar(t, *given[t]))  # `given` carries the unusable bars under test
+            out.append((defective_bar if t in defective else bar)(t, *given[t]))
         else:
             out.append(flat(t, mid if t < first or after is None else after))
     return out
@@ -258,7 +258,7 @@ def test_an_unusable_entry_bar_skips_the_signal_with_a_reason(variant, r):
     b = at(day, FIRST_BREAKOUT)
     retest = (high + CENT, high + CENT, high, high + CENT)
     bars = build(day, high, low, {b: up(high + CENT), b + BAR: retest, b + 2 * BAR: (high, high - CENT, high, high)},
-                 after=high)
+                 after=high, defective={b + 2 * BAR})
     scan = find_signals(bars, tolerance=variant.tolerance)
     run = simulate_trades(bars, [x for x in scan.signals if x.direction == "long"], costs(variant))
     assert run.trades == () and [(x.signal.direction, bool(x.reason)) for x in run.skipped_signals] == [("long", True)]
@@ -272,5 +272,5 @@ def test_an_unusable_bar_at_the_last_retest_time_is_listed_and_the_next_is_not(v
     last = at(day, LAST_RETEST)
     for t, listed in ((last, True), (last + BAR, False)):
         mid = (high + low) / 2
-        bars = build(day, high, low, {t: (mid, low, high, mid)})  # high below low
+        bars = build(day, high, low, {t: (mid, low, high, mid)}, defective={t})  # high below low
         assert (t in {x for x, _ in find_signals(bars, tolerance=variant.tolerance).ignored}) == listed
