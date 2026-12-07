@@ -387,10 +387,10 @@ def test_local_integrity_failure_is_not_counted_as_a_broker_refusal():
     class Dup(Src):
         def fetch_daily_bars(self, symbol, what, lo, hi):
             super().fetch_daily_bars(symbol, what, lo, hi)
-            b = daily.Bar(session=date(2024, 1, 2), open=1, high=1, low=1, close=1, volume=1) if hasattr(daily, "Bar") else None
+            b = bar(date(2024, 1, 2))
             return [b, b]
     runs = fetch_all(Dup([date(2024, 1, 2)]), SPELLS, CONTRACTS, date(2024, 1, 5), NOW, sleep=lambda s: None)
-    assert runs[0].error and not runs[0].refused
+    assert "duplicate bars" in runs[0].error and not runs[0].refused
 
 
 def test_qualification_timeout_counts_as_a_broker_refusal():
