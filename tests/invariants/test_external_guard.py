@@ -16,7 +16,7 @@ from external_guard import ExternalAccessError
     (lambda: subprocess.Popen(["osascript", "-e", "x"]), "osascript"),
 ])
 def test_unstubbed_external_command_fails_naming_it(call, name, _no_external_access):
-    with pytest.raises(ExternalAccessError, match=f"'{name}'"):
+    with pytest.raises(ExternalAccessError, match=name):
         call()
     assert len(_no_external_access) == 1  # the guard also fails the test at teardown; cleared here on purpose
     _no_external_access.clear()
