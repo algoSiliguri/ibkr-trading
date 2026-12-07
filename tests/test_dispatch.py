@@ -735,7 +735,8 @@ DECISION = "Decision: pick one\nOptions: a; b\nRecommendation: a, because x\nBlo
 
 def test_decision_block_needs_all_three_lines_with_content():
     assert dispatch.has_decision_block(DECISION)
-    assert dispatch.has_decision_block("intro", "**Decision:** x\n**Options:** y\n**Recommendation:** z")
+    assert dispatch.has_decision_block("intro\n**Decision:** x\n**Options:** y\n**Recommendation:** z")
+    assert not dispatch.has_decision_block("Decision: x\nOptions: y")
     assert not dispatch.has_decision_block("Gateway login needed")
     assert not dispatch.has_decision_block("Decision: x\nOptions: y\nRecommendation:")
     assert not dispatch.has_decision_block(None)
@@ -804,3 +805,17 @@ def test_stuck_pr_gets_the_stuck_label_not_needs_owner(monkeypatch):
     dispatch.act(("stuck", 30, "CI failed, after 2 fix rounds"), [pr()], [], "t")
     edit = next(c for c in gh.calls if c[:2] == ("pr", "edit"))
     assert "stuck" in edit and "needs-owner" not in edit
+
+
+def test_a_flagged_issue_whose_triage_label_was_cleared_is_not_flagged_again(monkeypatch):
+    gh = StuckGitHub(monkeypatch)
+    monkeypatch.setattr(dispatch, "pages", lambda *a, **k: [{"user": {"login": dispatch.OWNER}, "body": dispatch.CHORE_MARKER}])
+    assert "left alone" in dispatch.act_housekeeping("flag_unlabelled", 104) and gh.calls == []
+
+
+def test_builder_prompt_routes_a_run_that_stops_without_a_pr():
+    text = dispatch.PROMPT.read_text()
+    for needle in ("native blocking link", "label `blocked`", "label `needs-split`", "KEEP `ready-for-agent`",
+                   "delete the dispatcher's latest `<!-- dispatch-build -->`", "`stuck`", "never `needs-owner`"):
+        assert needle in text
+    assert "label the issue needs-owner" not in text

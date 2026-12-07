@@ -178,14 +178,14 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int)
 TRIAGE = {"ready-for-agent", "needs-owner", "blocked", "needs-triage", "needs-split", "stuck"}
 CHORE_MARKER = "<!-- dispatch-housekeeping -->"
 UNLABELLED_COMMENT = ("No agent will pick this up: it has no triage label. A triage run may only add labels, "
-                      "links and criterion numbers (never criterion text or scope), then `ready-for-agent`; or close it.")
+                      "links and criterion numbers (never criterion text or scope).")
 DECISION_WORDS = ("Decision", "Options", "Recommendation")
 
 
-def has_decision_block(*texts) -> bool:
-    """True when the texts together hold Decision:, Options: and Recommendation: lines, each with content (the
+def has_decision_block(text) -> bool:
+    """True when one text holds Decision:, Options: and Recommendation: lines, each with content (the
     owner-decision shape of AGENTS.md). Only such an item may wait on the owner."""
-    text = "\n".join(t or "" for t in texts)
+    text = text or ""
     return all(re.search(rf"^[\s>*_#-]*{w}[*_]*\s*:[*_]*[ \t]*\S", text, re.M | re.I) for w in DECISION_WORDS)
 
 
@@ -434,7 +434,7 @@ def check_needs_owner(notes: List[str]):
         if "needs-owner" not in {l["name"] for l in i["labels"]}:
             continue
         comments = pages(f"repos/{REPO}/issues/{i['number']}/comments?per_page=100") if i.get("comments") else []
-        if not has_decision_block(i.get("body"), *(c["body"] for c in comments)):
+        if not any(has_decision_block(t) for t in [i.get("body"), *(c["body"] for c in comments)]):
             INVALID_OWNER.add(i["number"])
             i["labels"] = [l for l in i["labels"] if l["name"] != "needs-owner"]
             notes.append(f"needs-owner on #{i['number']} is invalid: no Decision / Options / Recommendation block")
@@ -461,8 +461,11 @@ def act_housekeeping(kind: str, n: int) -> str:
         housekeeping_comment(n, f"All tickets are closed: {names}. Closing this spec.")
         gh_write("issue", "close", str(n), "-R", REPO, "--reason", "completed")
         return f"closed finished spec #{n} ({names})"
-    housekeeping_comment(n, UNLABELLED_COMMENT)  # comment first: if the label then fails, the next tick retries
-    gh_write("issue", "edit", str(n), "-R", REPO, "--add-label", "needs-triage")
+    if any(c["user"]["login"] == OWNER and CHORE_MARKER in (c["body"] or "")  # flagged before: the door check may have
+           for c in pages(f"repos/{REPO}/issues/{n}/comments?per_page=100")):  # cleared the label; don't flap
+        return f"#{n} was flagged before: left alone"
+    gh_write("issue", "edit", str(n), "-R", REPO, "--add-label", "needs-triage")  # label first: a failed label retries
+    housekeeping_comment(n, UNLABELLED_COMMENT)
     return f"#{n} has no triage label: labelled needs-triage"
 
 
@@ -559,13 +562,13 @@ def act(action, prs: List[PR], issues: List[Issue], token: Optional[str]) -> str
         return f"requested Codex review on PR #{n} ({reason})"
     if kind == "stuck":
         body = (f"Dispatcher stopped: {reason}. Automatic retries are capped at 2, so this PR is `stuck`: it needs "
-                "a person to read the open findings on the head commit. Remove `stuck` to resume.")
+                "a person to read the open findings on the head commit. Fix it by hand; `stuck` stays until the PR merges or closes.")
         gh_write("pr", "comment", str(n), "-R", REPO, "--body", body)
         gh_write("pr", "edit", str(n), "-R", REPO, "--add-label", "stuck")
         return f"PR #{n} labelled stuck ({reason})"
     if kind == "issue_stuck":
         body = (f"Dispatcher stopped: {reason}. Automatic retries are capped at 2, so this is `stuck`. "
-                "Read the run logs in ~/Library/Logs/ibkr-dispatcher/runs/; relabelling `ready-for-agent` resets the count.")
+                "Read the run logs in ~/Library/Logs/ibkr-dispatcher/runs/; to try again, remove `stuck` and relabel `ready-for-agent` (that resets the count).")
         gh_write("issue", "comment", str(n), "-R", REPO, "--body", body)
         gh_write("issue", "edit", str(n), "-R", REPO, "--add-label", "stuck", "--remove-label", "ready-for-agent")
         return f"#{n} labelled stuck ({reason})"
@@ -682,8 +685,9 @@ def tick(dry_run: bool, status: Optional[dict] = None) -> str:
     notes: List[str] = []
     live = sweep_locks(notes, dry_run)
     status["runs"] = [run_facts(l) for l in live.values()]
-    chores = housekeeping(read_open_issues())
-    check_needs_owner(notes)
+    open_issues = read_open_issues()
+    check_needs_owner(notes)  # first: housekeeping and scheduling see only needs-owner labels that are real decisions
+    chores = housekeeping(open_issues)
     prs, issues = read_github(live)
     closing = {n for k, n in chores if k == "close_spec"}
     issues = [i for i in issues if i.number not in closing]  # a spec closed this tick is not built

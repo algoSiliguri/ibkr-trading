@@ -15,7 +15,8 @@ If you stop without a PR, swap `ready-for-agent` for the one label that says why
 - It depends on code that isn't merged yet: add the native blocking link to the open issue or PR that provides it (`Blocked by:` line in the body too), label `blocked`.
 - It is too big for one run: label `needs-split`.
 - It needs live IBKR data and nothing listens on 127.0.0.1:4002: finish everything else, comment "Gateway login needed to finish <criterion>" and KEEP `ready-for-agent` (the dispatcher pauses `needs-gateway` tickets while the Gateway is down; no label change).
-- Anything else: leave `ready-for-agent`; after 2 runs without a PR the dispatcher labels the ticket `stuck`.
+- A Gateway pause is not a failed build: also delete the dispatcher's latest `<!-- dispatch-build -->` comment on the issue, so it doesn't count toward the 2-attempt cap.
+- Otherwise choose one of the routes above. Only a run that dies before it can record a route is left for the dispatcher: after 2 runs without a PR it labels the ticket `stuck`.
 A missing triage label is `needs-triage`, never `needs-owner`; a triage run may only add labels, links and criterion numbers, never criterion text or scope.
 
 Before stopping, leave one short comment on the issue you touched: what changed, what was observed, what is next. Finish with a one-line summary.
