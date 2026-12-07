@@ -15,7 +15,7 @@ from pathlib import Path
 MARKER = "<!-- door-check -->"
 ALLOWLIST = Path(__file__).resolve().parent / "run_allowlist.json"
 CRITERION = re.compile(r"^\s*-\s*\[[ xX]\]\s*(.*)$")
-NUMBERED = re.compile(r"^AC(\d+)\b")
+NUMBERED = re.compile(r"^AC(\d+):\s*\S")
 
 
 def load_allowlist():
@@ -29,9 +29,9 @@ def issue_type(title, body):
         return m.group(1).lower()
     if re.match(r"\s*spec\b\s*:", title, re.I):
         return "spec"
-    if re.match(r"\s*\**decision\**\s*:", body, re.I):
+    if re.search(r"^\s*\**Decision\**\s*:", body, re.M | re.I):
         return "decision"
-    if re.search(r"^#+\s*What to run\b", body, re.M | re.I):
+    if re.search(r"^#+\s*What to run\b", body, re.M | re.I) or re.search(r"^\s*Run target:", body, re.M | re.I):
         return "run"
     return "agent"
 
@@ -71,9 +71,14 @@ def check(title, body, labels, native_blockers, allowlist):
             if not m or int(m.group(1)) != i:
                 problems.append(f"Criterion {i} must start `AC{i}:` (found `{text[:40]}`).")
     if kind == "decision":
-        for word in ("Decision", "Options", "Recommendation"):
-            if not re.search(rf"^\s*\**{word}\**\s*:", body, re.M | re.I):
+        for word, nxt in (("Decision", "Options|Recommendation"), ("Options", "Recommendation|Decision"),
+                          ("Recommendation", "Options|Decision")):
+            m = re.search(rf"^\s*\**{word}\**\s*:(.*?)(?=^\s*\**(?:{nxt}|Blocked until answered)\**\s*:|\Z)", body,
+                          re.M | re.S | re.I)
+            if not m:
                 problems.append(f"Decision issue is missing its `{word}:` line.")
+            elif not m.group(1).strip():
+                problems.append(f"Decision issue has an empty `{word}:` field.")
     named = body_blockers(body)
     for n in sorted(named - native_blockers):
         problems.append(f"Body says blocked by #{n} but no native blocking link exists.")
@@ -82,6 +87,8 @@ def check(title, body, labels, native_blockers, allowlist):
     if "needs-gateway" in labels and kind != "run":
         problems.append("`needs-gateway` is only for run tickets.")
     if kind == "run":
+        if "needs-gateway" not in labels:
+            problems.append("Run tickets need the `needs-gateway` label.")
         target = run_target(body)
         if target is None:
             problems.append("Run ticket names no target: add a `Run target: <name>` line.")
@@ -128,5 +135,14 @@ def main(n):
     print(f"#{n}: " + ("; ".join(problems) if problems else "ok"))
 
 
+def sweep():
+    """Recheck every open issue (catches repairs that raise no issue event, like a native link change)."""
+    repo = os.environ["REPO"]
+    for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/issues?state=open&per_page=100") or []:
+        for i in page:
+            if "pull_request" not in i:
+                main(i["number"])
+
+
 if __name__ == "__main__":
-    main(int(sys.argv[1]))
+    sweep() if sys.argv[1] == "all" else main(int(sys.argv[1]))

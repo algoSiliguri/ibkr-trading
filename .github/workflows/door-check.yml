@@ -1,9 +1,12 @@
 name: door-check
 # Every opened, edited or relabelled issue is checked against its type. The check's code comes from the default
 # branch (issue events always run there), so an issue edit can't change its judge.
+# A native link change raises no issue event, so every 30 minutes all open issues are rechecked as well.
 on:
   issues:
-    types: [opened, edited, labeled, reopened]
+    types: [opened, edited, labeled, unlabeled, reopened]
+  schedule:
+    - cron: "*/30 * * * *"
 permissions:
   contents: read
   issues: write
@@ -12,7 +15,7 @@ jobs:
     # Labels set by this job use GITHUB_TOKEN, which doesn't start further runs.
     runs-on: ubuntu-latest
     concurrency:
-      group: door-${{ github.event.issue.number }}
+      group: door-${{ github.event.issue.number || 'sweep' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,4 +25,4 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           if [ ! -f scripts/door_check.py ]; then echo "door check not on the default branch yet"; exit 0; fi
-          PYTHONPATH=. python3 -m scripts.door_check "${{ github.event.issue.number }}"
+          PYTHONPATH=. python3 -m scripts.door_check "${{ github.event.issue.number || 'all' }}"

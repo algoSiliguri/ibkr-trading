@@ -43,7 +43,7 @@ Give each ticket its **blocking edges**: the other tickets that must complete be
 
 ### Ticket types
 
-Every ticket is an **agent ticket** (an agent finishes it alone in one run) or a **run ticket** (a long live-data job, no code changes; needs a `Run target: <name>` from `scripts/run_allowlist.json` and `needs-gateway`). Split build from run: code a run needs is its own agent ticket blocking the run ticket. Number criteria `AC1:`, `AC2:`…; the door check refuses anything else. Set blockers as native links and repeat them in a `Blocked by:` line. When splitting an oversized ticket, map every original criterion to exactly one child.
+Every issue is one of four types: **agent ticket**, **run ticket**, **spec** (title starts `Spec:`; needs neither criteria nor a decision block) or **decision** (`Decision:` / `Options:` / `Recommendation:` lines, for the owner). Tickets are almost always an **agent ticket** (an agent finishes it alone in one run) or a **run ticket** (a long live-data job, no code changes; needs a `Run target: <name>` from `scripts/run_allowlist.json` and `needs-gateway`). Split build from run: code a run needs is its own agent ticket blocking the run ticket. Number criteria `AC1:`, `AC2:`…; the door check refuses anything else. Set blockers as native links and repeat them in a `Blocked by:` line. When splitting an oversized ticket, map every original criterion to exactly one child.
 
 ### 4. Quiz the user
 
@@ -104,7 +104,7 @@ The end-to-end behaviour this ticket makes work, from the user's perspective, no
 
 ## Blocked by
 
-- A reference to each blocking ticket, or "None (can start immediately)". Omit this section when blockers were set as native edges.
+- A reference to each blocking ticket (also set as a native edge; the door check needs both), or "None (can start immediately)".
 
 </issue-template>
 
