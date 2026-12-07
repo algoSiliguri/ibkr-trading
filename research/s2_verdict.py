@@ -89,23 +89,36 @@ def as_traded_stats(trades: list) -> dict:
 
 
 def fill_in(base: list, sens: list, missing_days: int, servable_days: int, resamples: int = RESAMPLES,
-            observed: int | None = None) -> dict:
+            observed: int | None = None, limited: list | None = None) -> dict:
     """Add every expected missing trade as -1R. Expected = missing member-days x the observed rate (`observed`
     trades and data-gap trades, default the trades, per evaluated member-day). The added trades are spread over the
-    observed trade sessions in turn. With nothing to add, the check passes: the edge rule is judged on the real trades."""
+    observed trade sessions in turn. `limited` (the position-limited trades) gets the same added -1R trades, spread
+    evenly through its exit order, and must stay within the as-traded drawdown and losing-streak limits. With nothing to add, the check passes: the edge rule is judged on the real trades."""
     n = round(missing_days * (len(base) if observed is None else observed) / servable_days) if servable_days else 0
     r, r2 = [float(t.net_r) for t in base], [float(t.net_r) for t in sens]
     days = [t.signal.session for t in base]
     pool = sorted(set(days))
     if n and not pool:
         return {"added_trades": n, "trades": 0, "sessions": 0, "average_r": None, "ci_low": None,
-                "average_r_at_0_02": None, "passes": False}
+                "average_r_at_0_02": None, "stress_max_drawdown_r": None, "stress_longest_losing_streak": None,
+                "passes": False}
+    lim = [float(t.net_r) for t in sorted(limited or [], key=lambda t: (t.exit_time, t.entry_time, t.signal.symbol))]
+    stressed = list(lim)
+    for i in range(n):  # evenly spread: the i-th added loss goes after position (i + 1) * len / (n + 1)
+        stressed.insert((i + 1) * len(lim) // (n + 1) + i, -1.0)
+    run = streak = 0
+    for x in stressed:
+        run = run + 1 if x < 0 else 0
+        streak = max(streak, run)
+    dd = metrics(stressed)["max_drawdown_r"] if stressed else None
+    within = limited is None or n == 0 or (dd is not None and dd <= EDGE_MAX_DRAWDOWN_R and streak <= EDGE_MAX_STREAK)
     days += [pool[i % len(pool)] for i in range(n)]
     r, r2 = r + [-1.0] * n, r2 + [-1.0] * n
     lo = session_bootstrap(r, days, resamples)[0] if r else None
     avg, avg2 = (sum(r) / len(r), sum(r2) / len(r2)) if r else (None, None)
     return {"added_trades": n, "trades": len(r), "sessions": len(set(days)), "average_r": avg, "ci_low": lo,
-            "average_r_at_0_02": avg2, "passes": n == 0 or (bool(r) and avg >= EDGE_AVG_R and lo > 0 and avg2 > 0)}
+            "average_r_at_0_02": avg2, "stress_max_drawdown_r": dd, "stress_longest_losing_streak": streak if stressed else None,
+            "passes": n == 0 or (bool(r) and avg >= EDGE_AVG_R and lo > 0 and avg2 > 0 and within)}
 
 
 def edge_failures(s: dict, at: dict | None) -> list[str]:
@@ -236,7 +249,8 @@ def analyze(actual: dict, adjusted: dict, spells: list, not_servable: dict[str, 
     main = stats(pit_trades, pit_sens, resamples)
     pit_gaps = [g for g in base.gaps if pit(g.signal.symbol, g.signal.session)]
     at = as_traded_stats(list(pb.as_traded(pit_trades, pit_gaps).trades))
-    fi = fill_in(pit_trades, pit_sens, sum(ns_md.values()), servable_md, resamples, observed=len(pit_trades) + len(pit_gaps))
+    fi = fill_in(pit_trades, pit_sens, sum(ns_md.values()), servable_md, resamples, observed=len(pit_trades) + len(pit_gaps),
+                 limited=list(pb.as_traded(pit_trades, pit_gaps).trades))
     today_stats = stats(today_trades, today_sens, resamples)
 
     no_cik, thin = earnings["no_cik"], earnings["thin"]

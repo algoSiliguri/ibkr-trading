@@ -368,6 +368,8 @@
       "average_r": -0.05842489418318046,
       "ci_low": -0.09529329296354687,
       "average_r_at_0_02": -0.06444151122398335,
+      "stress_max_drawdown_r": 1486.8289443330523,
+      "stress_longest_losing_streak": 19,
       "passes": false
     },
     "today_list": {

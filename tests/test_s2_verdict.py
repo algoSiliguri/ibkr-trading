@@ -216,3 +216,13 @@ def test_fill_in_rate_counts_data_gap_trades_as_observed_signals():
     trades = [fake(0.5, date(2025, 1, 1) + timedelta(days=i)) for i in range(100)]
     f = v.fill_in(trades, trades, missing_days=100, servable_days=1000, resamples=200, observed=150)
     assert f["added_trades"] == 15 and (f["trades"], f["sessions"]) == (115, 100)
+
+
+def test_fill_in_fails_when_added_losses_break_as_traded_limits():
+    trades = [fake(0.5, date(2025, 1, 1) + timedelta(days=i)) for i in range(100)]
+    ok = v.fill_in(trades, trades, missing_days=100, servable_days=1000, resamples=200, limited=trades)
+    assert ok["passes"] and ok["stress_longest_losing_streak"] == 1
+    # 30 added -1R losses on 5 limited trades: expectancy is fine on the 100 trades, but the limited run's drawdown is far past 20R
+    few = trades[:5]
+    bad = v.fill_in(trades, trades, missing_days=300, servable_days=1000, resamples=200, limited=few)
+    assert bad["added_trades"] == 30 and bad["stress_max_drawdown_r"] > v.EDGE_MAX_DRAWDOWN_R and not bad["passes"]
