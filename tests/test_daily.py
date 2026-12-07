@@ -332,8 +332,43 @@ def test_main_uses_pinned_end_and_writes_manifest(tmp_path, monkeypatch):
 
 def test_manifest_counts_fetch_outcomes():
     cov = {"AAA": daily_run.Coverage(member_days=100, missing={"TRADES": [date(2024, 1, 2)], "ADJUSTED_LAST": []})}
-    runs = [SymbolRun("AAA", requests=2, out_of_range=3), SymbolRun("BAD", error="x"), SymbolRun("GONE", unservable="r")]
+    runs = [SymbolRun("AAA", requests=2, returned=5, out_of_range=3), SymbolRun("TIMEOUT", requests=1, error="x", refused=True),
+            SymbolRun("LOCK", error="locked"), SymbolRun("GONE", unservable="r")]
     m = daily_run.manifest(cov, runs, date(2024, 1, 5), {"GONE": "r"}, 2, 12.5)
-    assert (m["symbols_fetched"], m["out_of_range"], m["refused"], m["newly_unservable"], m["requests"]) == \
-        (["AAA"], 3, 1, {"GONE": "r"}, 2)
+    assert (m["symbols_fetched"], m["out_of_range"], m["refused"], m["local_failures"], m["newly_unservable"],
+            m["requests"]) == (["AAA"], 3, 1, 1, {"GONE": "r"}, 2)
     assert m["missing_share"]["either"] == 0.01 and m["within_gap_limit"] is True
+
+
+def _cli(monkeypatch, tmp_path, src, latest):
+    monkeypatch.setattr(daily_run, "REPORT", tmp_path / "r.md")
+    monkeypatch.setattr(daily_run, "MANIFEST", tmp_path / "r.manifest.json")
+    monkeypatch.setattr(daily_run.build, "read", lambda: SPELLS)
+    monkeypatch.setattr(daily_run.resolve, "read_contracts", lambda: CONTRACTS)
+    monkeypatch.setattr(daily_run.resolve, "sessions", lambda start=date(2024, 1, 2), end=None: [date(2024, 1, 2)])
+    monkeypatch.setattr(daily_run, "last_closed_session", lambda now: latest[0])
+    monkeypatch.setattr(daily_run, "mark_unservable", lambda runs: 0)
+    monkeypatch.setattr(daily_run.time, "sleep", lambda s: None)
+    src.con_ids, src.close = {}, lambda: None
+    monkeypatch.setattr(daily_run.ib_source, "IBSource", lambda port, cid: src)
+
+
+def test_cli_pinned_end_resumes_after_a_new_session_closes(tmp_path, monkeypatch):
+    src, latest = Src([date(2024, 1, 2)]), [date(2024, 1, 5)]
+    _cli(monkeypatch, tmp_path, src, latest)
+    daily_run.main(["--end", "2024-01-05", "--only", "AAA"])
+    first = len(src.calls)
+    assert first and all(c[3] == date(2024, 1, 5) for c in src.calls)  # AC1: the pin, not the latest session
+    latest[0] = date(2024, 1, 8)  # a new session closed
+    daily_run.main(["--end", "2024-01-05", "--only", "AAA"])
+    assert len(src.calls) == first  # AC2: nothing refetched
+    import json
+    assert json.loads((tmp_path / "r.manifest.json").read_text())["requests"] == 0
+
+
+def test_cli_refuses_an_end_that_has_not_closed(tmp_path, monkeypatch):
+    src = Src()
+    _cli(monkeypatch, tmp_path, src, [date(2024, 1, 5)])
+    with pytest.raises(SystemExit, match="not a closed session"):
+        daily_run.main(["--end", "2024-01-08"])
+    assert not src.calls

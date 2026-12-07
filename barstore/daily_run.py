@@ -35,6 +35,8 @@ NO_DATA_CODES = ("200:",)  # 162 is a generic history error (also a cancelled qu
 class SymbolRun:
     symbol: str
     requests: int = 0
+    returned: int = 0  # bars IBKR returned in range: the symbol was actually retrieved
+    refused: bool = False  # IBKR rejected or timed out a request (not a local failure)
     error: str | None = None  # transient or unexplained: rerun resumes
     unservable: str | None = None  # IBKR has no daily bars for this symbol: reason
     out_of_range: int = 0  # bars returned outside the requested range, not stored
@@ -60,12 +62,14 @@ def fetch_all(source, spells, contracts, end: date, fetched_at: datetime, only: 
                 res: SeriesResult = fetch_series(source, symbol, what, start, stop, fetched_at, last_start=last_start, **kwargs)
                 run.requests += res.requests
                 returned += res.returned
+                run.returned += res.returned
                 run.out_of_range += len(res.out_of_range)
                 if res.errors:
                     codes = [e for e in res.errors if e.startswith(NO_DATA_CODES)]
                     if len(codes) == len(res.errors):
                         run.unservable = f"no daily bars from IBKR: {codes[0]}"
                     else:
+                        run.refused = True
                         run.error = f"{len(res.errors)} IBKR errors, first: {res.errors[0]}"
                     break
             else:
@@ -179,14 +183,15 @@ def manifest(cov: dict[str, Coverage], runs: list[SymbolRun], end: date, newly_u
     share = either / total if total else 0.0
     return {
         "end_date": end.isoformat(),
-        "symbols_fetched": sorted(r.symbol for r in runs if r.requests),
+        "symbols_fetched": sorted(r.symbol for r in runs if r.returned and not r.error),
         "member_days": total,
         "missing_share": {**{k: (sum(len(c.missing[k]) for c in cov.values()) / total if total else 0.0) for k in KINDS},
                           "either": share},
         "gap_limit": GAP_LIMIT,
         "within_gap_limit": share <= GAP_LIMIT,
         "out_of_range": sum(r.out_of_range for r in runs),
-        "refused": sum(1 for r in runs if r.error),
+        "refused": sum(1 for r in runs if r.refused),
+        "local_failures": sum(1 for r in runs if r.error and not r.refused),
         "newly_unservable": dict(sorted(newly_unservable.items())),
         "requests": requests,
         "elapsed_seconds": elapsed,
@@ -205,6 +210,10 @@ def main(argv: list[str] | None = None) -> None:
     spells = build.read()
     now = datetime.now(ET)
     end = a.end or last_closed_session(now)
+    if end > last_closed_session(now):
+        raise SystemExit(f"REFUSED: --end {end} is not a closed session (latest is {last_closed_session(now)})")
+    if not resolve.sessions(end=end):
+        raise SystemExit(f"REFUSED: --end {end} is before the first membership session {build.START}")
     runs: list[SymbolRun] = []
     requests, elapsed, newly = 0, None, {}
     if not a.report:
