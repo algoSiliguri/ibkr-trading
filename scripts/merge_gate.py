@@ -71,7 +71,7 @@ def answer_kind(body):
     return None
 
 
-GUARDRAILS = [".github/*", "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/evidence_gate.py", "scripts/door_check.py", "scripts/run_allowlist.json", "scripts/dispatch*", "scripts/install_dispatcher.sh",
+GUARDRAILS = [".github/*", "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/evidence_gate.py", "scripts/door_check.py", "scripts/run_allowlist.json", "scripts/run_executor.py", "scripts/dispatch*", "scripts/install_dispatcher.sh",
               "tests/test_safety.py", "AGENTS.md", "PRODUCT.md", ".agents/skills/*",
               # Verification harness (ADR 0003): invariants and step 1 integrity rules hold across every variant.
               "tests/invariants/*", "tests/conftest.py", "tests/test_no_silent_skips.py", "tests/test_variants.py",

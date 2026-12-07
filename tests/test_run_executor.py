@@ -231,3 +231,17 @@ def test_stuck_job_with_a_surviving_group_keeps_its_slot_and_is_escalated(tmp_pa
     monkeypatch.setattr(dispatch.run_executor, "tick", lambda f, *a, **k: (ticks.append(f), (rx.load(f), "n"))[1])
     monkeypatch.setattr(dispatch, "worktree_for", lambda *a: tmp_path)
     assert dispatch.manage_jobs(True, [], False) == 1 and len(ticks) == 1
+
+
+def test_a_recycled_pid_is_not_the_job(monkeypatch):
+    """Codex P1 on #126: a pid reused by an unrelated process-group leader must not count as the job (or be killed).
+    While a process group lives its id is never reused as a pid, so a different start time means the group is gone."""
+    monkeypatch.setattr(rx, "started_at", lambda pid: "Mon Dec  7 20:00:00 2026")
+    monkeypatch.setattr(rx.os, "killpg", lambda pid, sig: None)  # the unrelated group answers signal 0
+    assert not rx.is_alive({"pid": 4242, "lstart": "Mon Dec  7 15:03:04 2026"})
+
+
+def test_a_group_outliving_its_wrapper_is_still_alive(monkeypatch):
+    monkeypatch.setattr(rx, "started_at", lambda pid: None)  # wrapper gone, pid unused
+    monkeypatch.setattr(rx.os, "killpg", lambda pid, sig: None)  # a child is left in the group
+    assert rx.is_alive({"pid": 4242, "lstart": "Mon Dec  7 15:03:04 2026"})

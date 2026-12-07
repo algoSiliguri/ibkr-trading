@@ -103,8 +103,11 @@ def is_alive(state: dict) -> bool:
     pid = state.get("pid")
     if not pid:
         return False
-    if started_at(pid) == state.get("lstart"):
+    now = started_at(pid)
+    if now == state.get("lstart"):
         return True
+    if now is not None:  # pid reused: an id is never reused while its process group lives, so the job's group is gone
+        return False
     try:
         os.killpg(pid, 0)
         return True
