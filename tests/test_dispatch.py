@@ -10,6 +10,8 @@ import time
 
 import pytest
 
+pytestmark = pytest.mark.allow_exec("ps", "caffeinate")  # lock checks ask `ps` about real pids; caffeinate -w exits with its pid
+
 import scripts.dispatch as dispatch
 from scripts.dispatch import PR, Issue, ci_state, decide, depths, fix_markers, lock_alive, slug, started_at, sweep_locks
 
@@ -321,6 +323,7 @@ def test_held_runs_still_let_github_only_actions_through():
     assert dispatch.hold_claude_runs([("build", 20, "")], "no token")[0] == [("idle", None, "")]
 
 
+@pytest.mark.allow_exec("sh")  # runs the installer script against stub tools
 def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -328,6 +331,8 @@ def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
     (bin_dir / "launchctl").chmod(0o755)
     (bin_dir / "terminal-notifier").write_text("#!/bin/sh\n")  # present, so brew never runs
     (bin_dir / "terminal-notifier").chmod(0o755)
+    (bin_dir / "defaults").write_text("#!/bin/sh\nexit 1\n")  # no real SwiftBar preferences
+    (bin_dir / "defaults").chmod(0o755)
     script = Path(dispatch.__file__).parent / "install_dispatcher.sh"
     env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin", "IBKR_SKIP_SWIFTBAR": "1"}
     subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True)
@@ -363,6 +368,7 @@ def _swiftbar_env(tmp_path, configured=None):
     return script, env, calls
 
 
+@pytest.mark.allow_exec("sh")  # runs the installer script against stub tools
 def test_installer_installs_the_menu_bar_plugin_in_the_default_dir(tmp_path):
     script, env, calls = _swiftbar_env(tmp_path)
     subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True)
@@ -371,6 +377,7 @@ def test_installer_installs_the_menu_bar_plugin_in_the_default_dir(tmp_path):
     assert "brew install --cask swiftbar" in calls.read_text()  # mocked; real brew never runs
 
 
+@pytest.mark.allow_exec("sh")  # runs the installer script against stub tools
 def test_installer_uses_and_uninstall_removes_the_configured_plugin_dir(tmp_path):
     custom = tmp_path / "my plugins"
     script, env, _ = _swiftbar_env(tmp_path, configured=custom)
@@ -714,7 +721,7 @@ def test_caffeinate_is_spawned_detached_for_the_run(tmp_path, monkeypatch):
     calls = []
     real = subprocess.Popen
     monkeypatch.setattr(dispatch.subprocess, "Popen",
-                        lambda cmd, **kw: calls.append((cmd, kw)) or real(["true"]) if cmd[0] == "caffeinate"
+                        lambda cmd, **kw: calls.append((cmd, kw)) or real([sys.executable, "-c", "pass"]) if cmd[0] == "caffeinate"
                         else real(cmd, **kw))
     pid = dispatch.start_claude(20, "Build issue #20.", tmp_path, TOKEN)
     (cmd, kw), = calls

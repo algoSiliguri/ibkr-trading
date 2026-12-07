@@ -18,3 +18,5 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "-p pytester"
+markers = ["allow_exec(*names): this test may run these real executables (see tests/invariants/external_guard.py)"]
