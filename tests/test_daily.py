@@ -160,7 +160,7 @@ def test_duplicate_bars_for_a_session_are_refused_not_merged():
     src = Src()
     src.fetch_daily_bars = lambda s, w, a, b: [bar(date(2024, 1, 2), "10"), bar(date(2024, 1, 2), "11")]
     r = fetch_series(src, "AAA", "TRADES", date(2024, 1, 1), date(2024, 1, 5), NOW)
-    assert "duplicate" in r.errors[0] and not daily.daily_store("AAA", "TRADES").exists()
+    assert "duplicate" in r.local_errors[0] and not daily.daily_store("AAA", "TRADES").exists()
 
 
 def test_adjusted_refetch_that_loses_stored_sessions_keeps_the_old_store():
@@ -168,7 +168,7 @@ def test_adjusted_refetch_that_loses_stored_sessions_keeps_the_old_store():
     fetch_series(src, "AAA", "ADJUSTED_LAST", date(2024, 1, 1), date(2024, 1, 5), NOW)
     src.days = []  # an empty answer with no error
     r = fetch_series(src, "AAA", "ADJUSTED_LAST", date(2024, 1, 1), date(2024, 1, 9), NOW, sleep=lambda s: None)
-    assert "lost 2 stored sessions" in r.errors[0]
+    assert "lost 2 stored sessions" in r.local_errors[0]
     bars, covered = load_daily(daily.daily_store("AAA", "ADJUSTED_LAST"))
     assert len(bars) == 2 and covered == (date(2024, 1, 1), date(2024, 1, 5))
 
@@ -296,7 +296,7 @@ def test_every_returned_bar_is_stored_or_reported(prior, returned):
 
     r = fetch_series(Raw(), "CONS", "TRADES", C_START, C_END, NOW, sleep=lambda s: None)
     after = load_daily(store) if store.exists() else ([], None)
-    if r.errors:  # duplicates, or a refetch that lost stored sessions: refused and reported, store untouched
+    if r.errors or r.local_errors:  # duplicates, or a refetch that lost stored sessions: refused and reported, store untouched
         assert after == before
         return
     stored = [b.session for b in after[0]]
@@ -345,7 +345,7 @@ def _cli(monkeypatch, tmp_path, src, latest):
     monkeypatch.setattr(daily_run, "MANIFEST", tmp_path / "r.manifest.json")
     monkeypatch.setattr(daily_run.build, "read", lambda: SPELLS)
     monkeypatch.setattr(daily_run.resolve, "read_contracts", lambda: CONTRACTS)
-    monkeypatch.setattr(daily_run.resolve, "sessions", lambda start=date(2024, 1, 2), end=None: [date(2024, 1, 2)])
+    monkeypatch.setattr(daily_run.resolve, "sessions", lambda start=date(2024, 1, 2), end=None: [date(2024, 1, 2), date(2024, 1, 5)])
     monkeypatch.setattr(daily_run, "last_closed_session", lambda now: latest[0])
     monkeypatch.setattr(daily_run, "mark_unservable", lambda runs: 0)
     monkeypatch.setattr(daily_run.time, "sleep", lambda s: None)
@@ -372,3 +372,22 @@ def test_cli_refuses_an_end_that_has_not_closed(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="not a closed session"):
         daily_run.main(["--end", "2024-01-08"])
     assert not src.calls
+
+
+def test_main_refuses_end_that_is_not_a_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(daily_run, "REPORT", tmp_path / "r.md")
+    monkeypatch.setattr(daily_run, "MANIFEST", tmp_path / "r.manifest.json")
+    monkeypatch.setattr(daily_run.build, "read", lambda: SPELLS)
+    with pytest.raises(SystemExit, match="REFUSED"):
+        daily_run.main(["--report", "--end", "2024-01-06"])  # a Saturday
+    assert not (tmp_path / "r.manifest.json").exists()
+
+
+def test_local_integrity_failure_is_not_counted_as_a_broker_refusal():
+    class Dup(Src):
+        def fetch_daily_bars(self, symbol, what, lo, hi):
+            super().fetch_daily_bars(symbol, what, lo, hi)
+            b = daily.Bar(session=date(2024, 1, 2), open=1, high=1, low=1, close=1, volume=1) if hasattr(daily, "Bar") else None
+            return [b, b]
+    runs = fetch_all(Dup([date(2024, 1, 2)]), SPELLS, CONTRACTS, date(2024, 1, 5), NOW, sleep=lambda s: None)
+    assert runs[0].error and not runs[0].refused

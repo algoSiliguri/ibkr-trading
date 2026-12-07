@@ -64,6 +64,9 @@ def fetch_all(source, spells, contracts, end: date, fetched_at: datetime, only: 
                 returned += res.returned
                 run.returned += res.returned
                 run.out_of_range += len(res.out_of_range)
+                if res.local_errors and not res.errors:
+                    run.error = f"local check failed: {res.local_errors[0]}"
+                    break
                 if res.errors:
                     codes = [e for e in res.errors if e.startswith(NO_DATA_CODES)]
                     if len(codes) == len(res.errors):
@@ -212,8 +215,8 @@ def main(argv: list[str] | None = None) -> None:
     end = a.end or last_closed_session(now)
     if end > last_closed_session(now):
         raise SystemExit(f"REFUSED: --end {end} is not a closed session (latest is {last_closed_session(now)})")
-    if not resolve.sessions(end=end):
-        raise SystemExit(f"REFUSED: --end {end} is before the first membership session {build.START}")
+    if end not in resolve.sessions(end=end):
+        raise SystemExit(f"REFUSED: --end {end} is not a trading session on or after the first membership session {build.START}")
     runs: list[SymbolRun] = []
     requests, elapsed, newly = 0, None, {}
     if not a.report:
