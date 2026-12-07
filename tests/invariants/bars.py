@@ -5,6 +5,7 @@ missing OHLC, or gain a bar off the NYSE grid. Nothing here knows the strategy's
 calendar and `barstore.report`, rule settings from the variant registry.
 """
 
+from dataclasses import replace
 from datetime import UTC, date, timedelta
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,7 @@ from decimal import Decimal
 from hypothesis import strategies as st
 
 from barstore.bars import Bar
+from tests.invariants.bar_builder import defective_bar, make_bar
 from barstore.report import BAR
 from research.trades import load_costs
 from research.variants import load_registry
@@ -50,7 +52,7 @@ def slots(day: date):
 
 
 def bar(t, o, h, low, c) -> Bar:
-    return Bar(t, o, h, low, c, Decimal(1000), c, 10)
+    return make_bar(t, o, h, low, c)
 
 
 @st.composite
@@ -97,20 +99,19 @@ def sessions(draw, defects: bool = True, day: date | None = None):
             continue
         if i in bad:
             b = draw(st.sampled_from([
-                bar(b.date, b.open, b.low - CENT, b.high, b.close),  # high below low
-                bar(b.date, None, b.high, b.low, b.close),  # IBKR sent no open
+                defective_bar(b.date, b.open, b.low - CENT, b.high, b.close),  # high below low
+                defective_bar(b.date, None, b.high, b.low, b.close),  # IBKR sent no open
             ]))
         out.append(b)
         if i in doubled:
-            out.append(bar(b.date, b.open, b.high, b.low, b.close))
+            out.append(b)  # the slot twice
     if draw(st.booleans()) and draw(st.booleans()):  # a bar with no NYSE slot: between bar starts, or on a weekend
         slot = times[draw(idx)]
         t = draw(st.sampled_from([slot + timedelta(minutes=2), slot.replace(year=WEEKEND[day].year,
                                   month=WEEKEND[day].month, day=WEEKEND[day].day)]))
         out.append(bar(t, Decimal(100), Decimal(100), Decimal(100), Decimal(100)))
     if draw(st.booleans()):
-        out = [Bar(b.date.astimezone(UTC), b.open, b.high, b.low, b.close, b.volume, b.average, b.barCount)
-               for b in out]
+        out = [replace(b, date=b.date.astimezone(UTC)) for b in out]  # the store's UTC form
     return day, out
 
 
@@ -118,7 +119,7 @@ def reflect(bars: list[Bar], k: Decimal) -> list[Bar]:
     """Each price p becomes k - p, high and low swap: a long market becomes the matching short one."""
     def m(p):
         return None if p is None else k - p
-    return [Bar(b.date, m(b.open), m(b.low), m(b.high), m(b.close), b.volume, m(b.average), b.barCount)
+    return [replace(b, open=m(b.open), high=m(b.low), low=m(b.high), close=m(b.close), average=m(b.average))
             for b in bars]
 
 

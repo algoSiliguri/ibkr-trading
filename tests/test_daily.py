@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 
 from barstore import daily, daily_run
+from tests.invariants.bar_builder import make_daily_bar
 from barstore.daily import DailyBar, fetch_series, load_daily, to_request
 from barstore.daily_run import (SymbolRun, coverage_by_symbol, fetch_all, mark_unservable, report_text,
                                 request_range)
@@ -14,7 +15,7 @@ NOW = datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
 
 
 def bar(d, c="10"):
-    return DailyBar(d, Decimal(c), Decimal(c), Decimal(c), Decimal(c), Decimal("100"))
+    return make_daily_bar(d, Decimal(c), Decimal(c), Decimal(c), Decimal(c), Decimal("100"))
 
 
 class Src:

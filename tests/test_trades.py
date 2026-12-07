@@ -14,6 +14,7 @@ from decimal import Decimal as D
 from zoneinfo import ZoneInfo
 
 from barstore.bars import Bar
+from tests.invariants.bar_builder import make_bar
 from research.signals import find_signals
 from research.trades import load_costs, simulate_trades
 
@@ -42,11 +43,11 @@ def session(given: dict, day: date = DAY, n: int = 78, omit: tuple = (), quiet=Q
         if key in omit:
             continue
         o, h, l, c = (D(v) for v in {**OR, **given}.get(key, quiet))
-        bars.append(Bar(t, o, h, l, c, D(1000), c, 10))
+        bars.append(make_bar(t, o, h, l, c))
     return bars
 
 
-LATEST = [Bar(at(date(2026, 6, 1), "09:30"), D(1), D(1), D(1), D(1), D(1), D(1), 1)]
+LATEST = [make_bar(at(date(2026, 6, 1), "09:30"), D(1), D(1), D(1), D(1), D(1), D(1), 1)]
 # A store's latest session fixes the held-out period (6 months back); this one keeps the test sessions in development.
 
 

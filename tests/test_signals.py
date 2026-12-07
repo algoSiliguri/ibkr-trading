@@ -11,6 +11,7 @@ from decimal import Decimal as D
 from zoneinfo import ZoneInfo
 
 from barstore.bars import Bar
+from tests.invariants.bar_builder import defective_bar, make_bar
 from research.signals import find_signals
 from tests.test_trades import LATEST
 
@@ -25,7 +26,8 @@ def at(day: date, hhmm: str) -> datetime:
     return datetime(day.year, day.month, day.day, h, m, tzinfo=ET)
 
 
-def session(given: dict, day: date = DAY, omit: tuple = (), quiet=("100", "100", "100", "100")) -> list[Bar]:
+def session(given: dict, day: date = DAY, omit: tuple = (), quiet=("100", "100", "100", "100"),
+            defective: bool = False) -> list[Bar]:
     """78 five-minute bars 09:30-15:55; `given` overrides OHLC by start time; `omit` leaves slots out."""
     bars = []
     for i in range(78):
@@ -35,7 +37,8 @@ def session(given: dict, day: date = DAY, omit: tuple = (), quiet=("100", "100",
             continue
         ohlc = {**OR, **given}.get(key, quiet)
         o, h, l, c = (None if v is None else D(v) for v in ohlc)
-        bars.append(Bar(t, o, h, l, c, D(1000), c, 10))
+        build = defective_bar if defective or None in (o, h, l, c) else make_bar  # only for tests of a defect
+        bars.append(build(t, o, h, l, c))
     return bars
 
 
@@ -189,13 +192,13 @@ def test_duplicate_bars_before_a_breakout_are_listed_not_silently_skipped():
 
 
 def test_bar_with_no_nyse_slot_is_listed():
-    bars = session({}) + [Bar(at(DAY, "09:46"), D(100), D(100), D(100), D(100), D(1), D(100), 1)]
+    bars = session({}) + [make_bar(at(DAY, "09:46"), D(100), D(100), D(100), D(100), D(1), D(100), 1)]
     assert ignored(find_signals(bars)) == [("09:46", "no NYSE slot")]
 
 
 def test_inconsistent_ohlc_cannot_confirm_a_retest():
     scan = find_signals(session({"09:45": ("100.5", "101.6", "100.4", "101.5"),
-                                 "09:50": ("101.5", "101.7", "101.6", "101.4")}))  # low 101.6 above close 101.4
+                                 "09:50": ("101.5", "101.7", "101.6", "101.4")}, defective=True))  # low 101.6 above close 101.4
     assert scan.signals == ()
     assert [(g.direction, f"{g.missing:%H:%M}", g.reason) for g in scan.gaps] == [
         ("long", "09:50", "bar with inconsistent OHLC")]

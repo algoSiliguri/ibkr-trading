@@ -19,6 +19,7 @@ from hypothesis import strategies as st
 from research.signals import FIRST_BREAKOUT, LAST_RETEST, OPENING_RANGE, find_signals
 from research.trades import simulate_trades
 from tests.invariants.bars import BAR, CENT, DAYS, VARIANTS, bar, costs, reflect, slots
+from tests.invariants.bar_builder import defective_bar
 
 pytestmark = pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"variant{v.id}")
 STRATEGIES = {1, 2}  # strategies this invariant covers; strategy #2 properties: test_s2_invariants.py
@@ -69,7 +70,7 @@ def build(day, high, low, given: dict[datetime, tuple], after: Decimal | None = 
     out += [flat(t, mid) for t in times[2:len(OPENING_RANGE)]]
     for t in times[len(OPENING_RANGE):]:
         if t in given:
-            out.append(bar(t, *given[t]))
+            out.append(defective_bar(t, *given[t]))  # `given` carries the unusable bars under test
         else:
             out.append(flat(t, mid if t < first or after is None else after))
     return out

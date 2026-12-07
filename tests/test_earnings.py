@@ -153,13 +153,13 @@ def test_coverage_lists_missing_cik_with_reason_and_never_guesses():
 
 
 def _bars(sessions, volumes, per_day=78):
-    from barstore.bars import Bar
+    from tests.invariants.bar_builder import make_bar
     from decimal import Decimal
     out = []
     for x, v in zip(sessions, volumes):
         for k in range(per_day):
             t = datetime(x.year, x.month, x.day, 9, 30, tzinfo=ET) + __import__("datetime").timedelta(minutes=5 * k)
-            out.append(Bar(t, *[Decimal(1)] * 4, v, None, 1))
+            out.append(make_bar(t, *[Decimal(1)] * 4, v, barCount=1))
     return out
 
 

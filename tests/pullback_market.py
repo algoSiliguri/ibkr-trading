@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 
 from barstore.bars import Bar
+from tests.invariants.bar_builder import make_bar
 from barstore.report import ET
 from research.pullback import make_calendar
 
@@ -23,7 +24,7 @@ T_GOOD_FRIDAY_WEEK = date(2025, 4, 15)  # entry Wed 16; Friday 18 is a holiday: 
 
 def bar(d: date, o, h, low, c, volume=1_000_000) -> Bar:
     o, h, low, c = (D(str(x)) for x in (o, h, low, c))
-    return Bar(datetime(d.year, d.month, d.day, tzinfo=ET), o, h, low, c, D(volume), c, 1)
+    return make_bar(datetime(d.year, d.month, d.day, tzinfo=ET), o, h, low, c, D(volume), barCount=1)
 
 
 class Market:
