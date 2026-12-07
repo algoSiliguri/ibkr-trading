@@ -91,13 +91,14 @@ def test_codex_findings_on_head_wake_a_fix():
     assert kinds(decide([pr(codex=("failure", "findings"))], [], True, 0)) == [("fix", 30)]
 
 
-def test_a_fix_run_that_left_the_head_unchanged_stops_with_needs_owner():
-    assert kinds(decide([pr(ci="failed", tried_head=True)], [], True, 0)) == [("needs_owner", 30)]
+def test_a_fix_run_that_left_the_head_unchanged_makes_the_pr_stuck():
+    assert kinds(decide([pr(ci="failed", tried_head=True)], [], True, 0)) == [("stuck", 30)]
 
 
-def test_third_round_done_stops_with_needs_owner():
-    assert kinds(decide([pr(ci="failed", rounds=2)], [], True, 0)) == [("fix", 30)]
-    assert kinds(decide([pr(ci="failed", rounds=3)], [], True, 0)) == [("needs_owner", 30)]
+def test_second_round_done_makes_the_pr_stuck_not_needs_owner():
+    assert kinds(decide([pr(ci="failed", rounds=1)], [], True, 0)) == [("fix", 30)]
+    assert kinds(decide([pr(ci="failed", rounds=2)], [], True, 0)) == [("stuck", 30)]
+    assert kinds(decide([pr(ci="failed", rounds=2, labels={"stuck"})], [], True, 0)) == [("idle", None)]
 
 
 def test_fix_comes_before_a_new_build():
@@ -141,9 +142,10 @@ def test_depths_follow_blocking_edges_among_open_issues():
     assert (d[20], d[8], d[19]) == (5, 1, 0)
 
 
-def test_ticket_whose_builds_never_opened_a_pr_stops_with_needs_owner():
+def test_ticket_whose_builds_never_opened_a_pr_becomes_stuck():
     assert kinds(decide([], [issue(builds=1)], True, 0)) == [("build", 20)]
-    assert kinds(decide([], [issue(builds=2)], True, 0)) == [("issue_needs_owner", 20)]
+    assert kinds(decide([], [issue(builds=2)], True, 0)) == [("issue_stuck", 20)]
+    assert kinds(decide([], [issue(builds=2, labels={"ready-for-agent", "stuck"})], True, 0)) == [("idle", None)]
 
 
 def test_branch_slug():
@@ -476,15 +478,15 @@ def test_only_the_owners_requests_count():
 
 def test_conflict_with_main_is_fix_work_even_on_a_merge_ready_pr():
     acts = decide([pr(conflicted=True, labels={"merge-ready"})], [], True, 0)
-    assert acts == [("fix", 30, "conflicts with main; fix round 1 of 3")]
+    assert acts == [("fix", 30, "conflicts with main; fix round 1 of 2")]
 
 
 def test_conflict_fix_waits_for_nothing_but_a_free_worktree_and_respects_the_stop():
     assert kinds(decide([pr(conflicted=True, ci="running", codex=("pending", "x"))], [], True, 0)) == [("fix", 30)]
     assert kinds(decide([pr(conflicted=True, locked=True)], [], True, 1)) == [("idle", None)]
     assert kinds(decide([pr(conflicted=True, labels={"needs-owner"})], [], True, 0)) == [("idle", None)]
-    assert kinds(decide([pr(conflicted=True, tried_head=True)], [], True, 0)) == [("needs_owner", 30)]
-    assert kinds(decide([pr(conflicted=True, rounds=3)], [], True, 0)) == [("needs_owner", 30)]
+    assert kinds(decide([pr(conflicted=True, tried_head=True)], [], True, 0)) == [("stuck", 30)]
+    assert kinds(decide([pr(conflicted=True, rounds=2)], [], True, 0)) == [("stuck", 30)]
 
 
 def test_fix_prompt_says_merge_main_never_rebase():
@@ -507,7 +509,7 @@ def test_spec_with_all_sub_issues_closed_is_closed_and_one_with_an_open_one_is_n
 def test_unlabelled_plain_issue_is_flagged_but_labelled_issues_and_specs_are_left_alone():
     issues = [gh_issue(59), gh_issue(61, ["ready-for-agent"]), gh_issue(62, ["needs-owner"]),
               gh_issue(63, ["blocked"]), gh_issue(64, ["verification-change"]), gh_issue(5, total=3, completed=1)]
-    assert dispatch.housekeeping(issues) == [("flag_unlabelled", 59), ("flag_unlabelled", 64)]
+    assert dispatch.housekeeping(issues) == [("flag_unlabelled", 59), ("flag_unlabelled", 64)]  # #104: no triage label
 
 
 class FakeGitHub:
@@ -535,7 +537,7 @@ class FakeGitHub:
         elif a[:2] == ("issue", "close"):
             del self.issues[n]
         elif a[:2] == ("issue", "edit"):
-            self.issues[n]["labels"].append({"name": "needs-owner"})
+            self.issues[n]["labels"].append({"name": a[a.index("--add-label") + 1]})
 
 
 def run_tick(monkeypatch, gh):
@@ -577,7 +579,8 @@ def test_retry_after_a_failed_label_does_not_repeat_the_comment(monkeypatch):
         pass
     monkeypatch.setattr(dispatch, "gh_write", real)
     dispatch.act_housekeeping("flag_unlabelled", 59)
-    assert len(gh.comments[59]) == 1 and {"name": "needs-owner"} in gh.issues[59]["labels"]
+    assert len(gh.comments[59]) == 1 and {"name": "needs-triage"} in gh.issues[59]["labels"]
+    assert {"name": "needs-owner"} not in gh.issues[59]["labels"]
 
 
 # --- Sleep (#66) ---------------------------------------------------------------------------------
@@ -723,3 +726,97 @@ def test_caffeinate_is_spawned_detached_for_the_run(tmp_path, monkeypatch):
 def test_run_the_dispatcher_timed_out_stays_charged_after_sleep(tmp_path, monkeypatch):
     notes, deleted = sweep_dead(tmp_path, monkeypatch, result=False, slept=True, timed_out=True)
     assert deleted == []
+
+
+# --- needs-owner is only for decisions (#112) ---------------------------------------------------
+
+DECISION = "Decision: pick one\nOptions: a; b\nRecommendation: a, because x\nBlocked until answered: #1"
+
+
+def test_decision_block_needs_all_three_lines_with_content():
+    assert dispatch.has_decision_block(DECISION)
+    assert dispatch.has_decision_block("intro\n**Decision:** x\n**Options:** y\n**Recommendation:** z")
+    assert not dispatch.has_decision_block("Decision: x\nOptions: y")
+    assert not dispatch.has_decision_block("Gateway login needed")
+    assert not dispatch.has_decision_block("Decision: x\nOptions: y\nRecommendation:")
+    assert not dispatch.has_decision_block(None)
+    assert dispatch.has_decision_block("Decision: x\nOptions:\n- a\n- b\nRecommendation:\na, because y")
+
+
+def open_item(n, body, labels=("needs-owner",), comments=0):
+    return {"number": n, "body": body, "labels": [{"name": l} for l in labels], "comments": comments}
+
+
+def test_needs_owner_without_a_decision_block_is_reported_invalid_and_ignored(monkeypatch):
+    items = [open_item(1, "stuck, please look"), open_item(2, DECISION), open_item(3, "see comment", comments=1)]
+    monkeypatch.setattr(dispatch, "OPEN_ITEMS", items)
+    monkeypatch.setattr(dispatch, "pages", lambda path, key=None: [{"body": DECISION}])
+    notes = []
+    dispatch.check_needs_owner(notes)
+    assert dispatch.INVALID_OWNER == {1}
+    assert notes == ["needs-owner on #1 is invalid: no Decision / Options / Recommendation block"]
+    assert [i["number"] for i in dispatch.owner_items([dict(i, title="t", html_url="u", created_at="2026-01-01T00:00:00Z")
+                                                       for i in items])] == [2, 3]
+
+
+def ev(name, at):
+    return {"event": "labeled", "label": {"name": name}, "created_at": at}
+
+
+def mark(at):
+    return {"user": {"login": dispatch.OWNER}, "body": dispatch.BUILD_MARKER, "created_at": at}
+
+
+def test_build_attempts_reset_when_the_ticket_is_relabelled_ready_for_agent():
+    comments = [mark("2026-01-02"), mark("2026-01-03")]
+    events = [ev("ready-for-agent", "2026-01-01"), ev("needs-triage", "2026-01-04")]
+    assert dispatch.build_attempts(comments, events) == 2
+    assert dispatch.build_attempts(comments, events + [ev("ready-for-agent", "2026-01-05")]) == 0
+    assert dispatch.build_attempts(comments + [mark("2026-01-06")], events + [ev("ready-for-agent", "2026-01-05")]) == 1
+
+
+class StuckGitHub:
+    def __init__(self, monkeypatch):
+        self.calls = []
+        monkeypatch.setattr(dispatch, "gh_write", lambda *a: self.calls.append(a))
+
+
+def test_102_dependency_on_unmerged_code_routes_without_needs_owner(monkeypatch):
+    # The builder marks it blocked with a native link (prompt rule); the dispatcher then never builds it,
+    # and a ticket that keeps ending without a PR goes to stuck.
+    assert kinds(decide([], [issue(labels={"blocked"}, blocked_by=1)], True, 0)) == [("idle", None)]
+    assert kinds(decide([], [issue(blocked_by=1)], True, 0)) == [("idle", None)]
+    gh = StuckGitHub(monkeypatch)
+    out = dispatch.act(("issue_stuck", 20, "2 build runs ended without a PR"), [], [], "t")
+    assert "stuck" in out and "needs-owner" not in out
+    edit = next(c for c in gh.calls if c[:2] == ("issue", "edit"))
+    assert "stuck" in edit and "--remove-label" in edit and "needs-owner" not in edit
+
+
+def test_104_unlabelled_issue_gets_needs_triage_never_needs_owner(monkeypatch):
+    gh = StuckGitHub(monkeypatch)
+    monkeypatch.setattr(dispatch, "pages", lambda *a, **k: [])
+    assert dispatch.act_housekeeping("flag_unlabelled", 104) == "#104 has no triage label: labelled needs-triage"
+    edit = next(c for c in gh.calls if c[:2] == ("issue", "edit"))
+    assert "needs-triage" in edit and "needs-owner" not in edit and "triage run may only add labels" in dispatch.UNLABELLED_COMMENT
+
+
+def test_stuck_pr_gets_the_stuck_label_not_needs_owner(monkeypatch):
+    gh = StuckGitHub(monkeypatch)
+    dispatch.act(("stuck", 30, "CI failed, after 2 fix rounds"), [pr()], [], "t")
+    edit = next(c for c in gh.calls if c[:2] == ("pr", "edit"))
+    assert "stuck" in edit and "needs-owner" not in edit
+
+
+def test_a_flagged_issue_whose_triage_label_was_cleared_is_not_flagged_again(monkeypatch):
+    gh = StuckGitHub(monkeypatch)
+    monkeypatch.setattr(dispatch, "pages", lambda *a, **k: [{"user": {"login": dispatch.OWNER}, "body": dispatch.CHORE_MARKER}])
+    assert "left alone" in dispatch.act_housekeeping("flag_unlabelled", 104) and gh.calls == []
+
+
+def test_builder_prompt_routes_a_run_that_stops_without_a_pr():
+    text = dispatch.PROMPT.read_text()
+    for needle in ("native blocking link", "label `blocked`", "label `needs-split`", "KEEP `ready-for-agent`",
+                   "delete the dispatcher's latest `<!-- dispatch-build -->`", "`stuck`", "never `needs-owner`"):
+        assert needle in text
+    assert "label the issue needs-owner" not in text
