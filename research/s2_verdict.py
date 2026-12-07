@@ -288,7 +288,7 @@ def blocks(rep: dict) -> list:
     m, at, sk, sv, ev, da, vd = (rep[k] for k in ("every_signal", "as_traded", "skips", "survivorship", "events", "data", "verdict"))
     pct = lambda x: "n/a" if x is None else f"{100 * x:.1f}%"
     table = lambda d: [[k, f"{n:,}"] for k, n in d.items()] or [["none", "0"]]
-    out = [("h1", f"Strategy #2 variant #{rep['variant']}: verdict on development data ({rep['span'][0]} to {rep['span'][1]})"),
+    out = [("h1", f"Strategy #2 variant #1 (registry id {rep['variant']}): verdict on development data ({rep['span'][0]} to {rep['span'][1]})"),
            ("p", f"Verdict: {vd['verdict']}. Deciding rule: {vd['rule']}."),
            ("p", f"Long only. Net R after commission and slippage ($0.01/share per side; $0.02 sensitivity). "
                  f"Intervals: 95% bootstrap over whole sessions, {rep['bootstrap']['resamples']:,} resamples, seed {rep['bootstrap']['seed']}. "

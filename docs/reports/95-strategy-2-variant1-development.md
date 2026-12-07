@@ -1,4 +1,4 @@
-# Strategy #2 variant #2: verdict on development data (2019-01-02 to 2025-12-03)
+# Strategy #2 variant #1 (registry id 2): verdict on development data (2019-01-02 to 2025-12-03)
 
 Verdict: No verdict. Deciding rule: data: 171 of 648 members (26.4%) have fewer than 3 Item 2.02 filings per 12 months or no CIK, over the 2% limit.
 
