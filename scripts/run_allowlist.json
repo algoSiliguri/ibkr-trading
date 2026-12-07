@@ -1,0 +1,6 @@
+{
+  "daily-bars": {
+    "command": ["uv", "run", "python", "-m", "barstore.daily_run"],
+    "args": ["--port", "4002"]
+  }
+}

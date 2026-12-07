@@ -38,6 +38,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_currency import CODEX, STATE, verdict  # noqa: E402  same judge as the merge gate
+import door_check  # noqa: E402  same judge as the door-check Action
 import hub  # noqa: E402
 import notify  # noqa: E402
 
@@ -171,7 +172,7 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int)
     return actions or [("idle", None, "")]
 
 
-TRIAGE = {"ready-for-agent", "needs-owner", "blocked"}
+TRIAGE = {"ready-for-agent", "needs-owner", "blocked", "needs-triage", "needs-split", "stuck"}
 CHORE_MARKER = "<!-- dispatch-housekeeping -->"
 UNLABELLED_COMMENT = "No agent will pick this up: add `ready-for-agent`, or close it."
 
@@ -371,6 +372,12 @@ def read_github(live: Dict[int, dict]):
     with_pr = {p.issue for p in prs}
     issues = [Issue(n, {l["name"] for l in i["labels"]}, i["issue_dependencies_summary"]["blocked_by"],
                     n in with_pr, n in live, title=i["title"]) for n, i in ready.items()]
+    for i in issues:  # the door check may still be queued: judge the current body here, so a malformed ticket never builds
+        if i.has_pr or i.locked:
+            continue
+        native = {b["number"] for b in gh_json("api", f"repos/{REPO}/issues/{i.number}/dependencies/blocked_by") or []}
+        if door_check.check(i.title, ready[i.number]["body"], i.labels, native, door_check.load_allowlist()):
+            i.labels = (i.labels - {"ready-for-agent"}) | {"needs-triage"}
     return prs, issues
 
 
