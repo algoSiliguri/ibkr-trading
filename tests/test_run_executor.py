@@ -10,6 +10,8 @@ import scripts.gateway_health as gh
 from scripts import run_executor as rx
 from scripts.dispatch import Issue, decide
 
+pytestmark = pytest.mark.allow_exec("sh", "ps")  # jobs are real detached sh processes; liveness asks ps (test guard, #118)
+
 ALLOW = {"daily-bars": {"command": ["uv", "run", "python", "-m", "barstore.daily_run"], "args": ["--port", "4002"]},
          "dated": {"command": ["echo"], "args": ["x"], "end_date_flag": "--end"}}
 NOW = 1_800_000_000.0

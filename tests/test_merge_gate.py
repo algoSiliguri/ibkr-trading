@@ -73,6 +73,16 @@ def test_every_trigger_judges_each_pr_in_one_per_pr_queue():
     assert gate_job["name"] == "gate"  # matches OWN_JOBS, so the gate's own runs never count as CI
 
 
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _evidence_is_tested_in_test_evidence_gate(monkeypatch):
+    import scripts.merge_gate as mg
+
+    monkeypatch.setattr(mg, "evidence", lambda *a: [])
+
+
 class FakeGitHub:
     """Answers the gate's gh calls; `mergeable` values are served in turn for each read of the PR."""
 

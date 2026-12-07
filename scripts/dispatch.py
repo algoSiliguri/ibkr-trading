@@ -5,16 +5,18 @@
 
 Rules (AGENTS.md "Agent loop"):
 - An agent PR (branch <issue>-..., issue labelled ready-for-agent) with failed CI or Codex findings on its head, or
-  a conflict with main (even if labelled merge-ready), gets a fix run. Each fix run is recorded as a marker comment on the PR; after 3, or when a fix run left the head
-  unchanged, the PR is labelled needs-owner instead.
+  a conflict with main (even if labelled merge-ready), gets a fix run. Each fix run is recorded as a marker comment on the PR; after 2, or when a fix run left the head
+  unchanged, the PR is labelled stuck instead.
 - Nothing wakes for a PR whose CI is running, whose latest `@codex review` Codex hasn't answered, or that is
-  labelled merge-ready or needs-owner. A head with no review request gets `@codex review` from this script.
+  labelled merge-ready, needs-owner or stuck. `needs-owner` counts only with a Decision / Options / Recommendation
+  block in the item's body or comments; without one the tick reports it as invalid and ignores the label. A head with no review request gets `@codex review` from this script.
 - Otherwise, with fewer than 2 open agent PRs and running builds, build the unblocked ready ticket with the longest
   chain of open tickets behind it (then the oldest); needs-gateway tickets only while the last gateway health probe
   (a read-only SPY history request, scripts/gateway_health.py) passed.
 - An open spec (has sub-issues) whose sub-issues are all closed is closed as completed with one comment. An open
-  plain issue with none of ready-for-agent, needs-owner, blocked gets needs-owner and one comment (once: the label).
-- A ticket whose 2 build runs ended without a PR is labelled needs-owner.
+  plain issue with no triage label gets needs-triage and one comment (once: the label).
+- A ticket whose 2 build runs ended without a PR (counted since it was last labelled ready-for-agent) loses
+  ready-for-agent and is labelled stuck.
 - Claude runs get the token from the Keychain (item ibkr-dispatcher-claude), in their environment only. A run that
   ends with an authentication error writes a halt file: no new runs until a different token is saved.
 - At most 2 Claude runs at once, one per worktree. A lock holds the run's PID and process start time: a finished
@@ -53,7 +55,7 @@ PROMPT = Path(__file__).resolve().parent / "dispatch_prompt.md"
 OWNER = "algoSiliguri"
 MARKER = "<!-- dispatch-fix {sha} -->"
 BUILD_MARKER = "<!-- dispatch-build -->"
-MAX_RUNS, MAX_ACTIVE, MAX_ROUNDS, MAX_BUILDS = 2, 2, 3, 2
+MAX_RUNS, MAX_ACTIVE, MAX_ROUNDS, MAX_BUILDS = 2, 2, 2, 2
 RUN_LIMIT_S, KILL_AFTER_S = 90 * 60, 5 * 60  # measured in awake time, not wall-clock
 TICK_CAP_S, SLEEP_GAP_S = 6 * 60, 10 * 60  # most awake time one tick adds; a longer gap since last_seen means sleep
 TOKEN_SERVICE = "ibkr-dispatcher-claude"  # Keychain item holding the `claude setup-token` token
@@ -134,10 +136,10 @@ def depths(blocking: Dict[int, List[int]]) -> Dict[int, int]:
 
 
 def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int, jobs_active: int = 0):
-    """-> list of (kind, number, reason). Kinds: request_review, needs_owner, fix, build, idle."""
+    """-> list of (kind, number, reason). Kinds: request_review, stuck, fix, build, start_job, issue_stuck, idle."""
     actions, fixes = [], []
     for p in prs:
-        if p.locked or "needs-owner" in p.labels:
+        if p.locked or p.labels & {"needs-owner", "stuck"}:
             continue
         if p.conflicted:  # nothing else can move until it merges main; a merge-ready label may be stale
             reason = "conflicts with main"
@@ -154,9 +156,9 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int,
         else:
             continue
         if p.tried_head:
-            actions.append(("needs_owner", p.number, f"{reason}, and the last fix run left the head unchanged"))
+            actions.append(("stuck", p.number, f"{reason}, and the last fix run left the head unchanged"))
         elif p.rounds >= MAX_ROUNDS:
-            actions.append(("needs_owner", p.number, f"{reason}, after {p.rounds} fix rounds"))
+            actions.append(("stuck", p.number, f"{reason}, after {p.rounds} fix rounds"))
         else:
             fixes.append(("fix", p.number, f"{reason}; fix round {p.rounds + 1} of {MAX_ROUNDS}"))
 
@@ -172,14 +174,14 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int,
         if fixes:
             actions.append(fixes[0])
         elif len(prs) + builds_running < MAX_ACTIVE:
-            ready = [i for i in issues if "ready-for-agent" in i.labels and "needs-owner" not in i.labels
+            ready = [i for i in issues if "ready-for-agent" in i.labels and not i.labels & {"needs-owner", "stuck"}
                      and not i.blocked_by and not i.has_pr and not i.locked
                      and (gateway_up or "needs-gateway" not in i.labels or i.job == "done")  # hand-off reads saved output
                      and (not i.run_target or i.job == "done")]  # a run ticket builds only to hand off its output
             if ready:
                 best = min(ready, key=lambda i: (-i.depth, i.number))
                 if best.builds >= MAX_BUILDS:
-                    actions.append(("issue_needs_owner", best.number, f"{best.builds} build runs ended without a PR"))
+                    actions.append(("issue_stuck", best.number, f"{best.builds} build runs ended without a PR"))
                 else:
                     actions.append(("build", best.number, f"longest chain behind it: {best.depth}"))
     return actions or [("idle", None, "")]
@@ -187,13 +189,34 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int,
 
 TRIAGE = {"ready-for-agent", "needs-owner", "blocked", "needs-triage", "needs-split", "stuck"}
 CHORE_MARKER = "<!-- dispatch-housekeeping -->"
-UNLABELLED_COMMENT = "No agent will pick this up: add `ready-for-agent`, or close it."
+UNLABELLED_COMMENT = ("No agent will pick this up: it has no triage label. A triage run may only add labels, "
+                      "links and criterion numbers (never criterion text or scope).")
+DECISION_WORDS = ("Decision", "Options", "Recommendation")
+
+
+def has_decision_block(text) -> bool:
+    """True when one text holds Decision:, Options: and Recommendation: lines, each with content (the
+    owner-decision shape of AGENTS.md). Only such an item may wait on the owner."""
+    text = text or ""
+    names = "|".join(DECISION_WORDS + ("Blocked until answered",))
+    return all(
+        (m := re.search(rf"^[\s>*_#-]*{w}[*_]*\s*:(.*?)(?=^[\s>*_#-]*(?:{names})[*_]*\s*:|\Z)", text, re.M | re.S | re.I))
+        and re.search(r"[^\s*_]", m.group(1))
+        for w in DECISION_WORDS)
+
+
+def build_attempts(comments, events) -> int:
+    """Build runs started since the ticket was last labelled ready-for-agent (relabelling resets the count)."""
+    since = max((e["created_at"] for e in events if e.get("event") == "labeled"
+                 and (e.get("label") or {}).get("name") == "ready-for-agent"), default="")
+    return sum(c["user"]["login"] == OWNER and BUILD_MARKER in (c["body"] or "") and c["created_at"] > since
+               for c in comments)
 
 
 def housekeeping(open_issues) -> List[Tuple[str, int]]:
     """-> [(close_spec | flag_unlabelled, number)] from open issues (no PRs) as GitHub returns them.
     A spec is an issue with sub-issues; it is finished when all of them are closed. A plain issue with no triage
-    label is flagged by labelling it needs-owner, which is also what keeps it from being flagged again."""
+    label is flagged by labelling it needs-triage, which is also what keeps it from being flagged again."""
     out = []
     for i in open_issues:
         total, done = i["sub_issues_summary"]["total"], i["sub_issues_summary"]["completed"]
@@ -379,11 +402,13 @@ def read_github(live: Dict[int, dict]):
         committed = gh_json("api", f"repos/{REPO}/commits/{head}")["commit"]["committer"]["date"]
         requested = review_requested(comments, pages(f"repos/{REPO}/pulls/{n}/reviews?per_page=100"), committed)
         rounds, tried = fix_markers(comments, head)
-        prs.append(PR(n, issue, p["headRefName"], {l["name"] for l in p["labels"]}, ci_state(checks),
+        labels = {l["name"] for l in p["labels"]} - ({"needs-owner"} if n in INVALID_OWNER else set())
+        prs.append(PR(n, issue, p["headRefName"], labels, ci_state(checks),
                       verdict(head, latest_codex_state(comments)), requested, rounds, tried, issue in live,
                       p["mergeable"] == "CONFLICTING"))
     with_pr = {p.issue for p in prs}
-    issues = [Issue(n, {l["name"] for l in i["labels"]}, i["issue_dependencies_summary"]["blocked_by"],
+    issues = [Issue(n, {l["name"] for l in i["labels"]} - ({"needs-owner"} if n in INVALID_OWNER else set()),
+                    i["issue_dependencies_summary"]["blocked_by"],
                     n in with_pr, n in live, title=i["title"]) for n, i in ready.items()]
     for i in issues:
         body = ready[i.number]["body"] or ""
@@ -415,8 +440,25 @@ def add_depths(issues: List[Issue]):
     d = depths(blocking)
     for i in candidates:
         i.depth = d.get(i.number, 0)
-        i.builds = sum(c["user"]["login"] == OWNER and BUILD_MARKER in (c["body"] or "")
-                       for c in pages(f"repos/{REPO}/issues/{i.number}/comments?per_page=100"))
+        i.builds = build_attempts(pages(f"repos/{REPO}/issues/{i.number}/comments?per_page=100"),
+                                  pages(f"repos/{REPO}/issues/{i.number}/events?per_page=100"))
+
+
+INVALID_OWNER: Set[int] = set()  # open items labelled needs-owner without a Decision block, this tick
+
+
+def check_needs_owner(notes: List[str]):
+    """needs-owner means "the owner must decide": an item without the Decision / Options / Recommendation block is
+    reported and its label ignored (not waited on, not shown in the hub or notified)."""
+    INVALID_OWNER.clear()
+    for i in OPEN_ITEMS:
+        if "needs-owner" not in {l["name"] for l in i["labels"]}:
+            continue
+        comments = pages(f"repos/{REPO}/issues/{i['number']}/comments?per_page=100") if i.get("comments") else []
+        if not any(has_decision_block(t) for t in [i.get("body"), *(c["body"] for c in comments)]):
+            INVALID_OWNER.add(i["number"])
+            i["labels"] = [l for l in i["labels"] if l["name"] != "needs-owner"]
+            notes.append(f"needs-owner on #{i['number']} is invalid: no Decision / Options / Recommendation block")
 
 
 def read_open_issues():
@@ -440,9 +482,12 @@ def act_housekeeping(kind: str, n: int) -> str:
         housekeeping_comment(n, f"All tickets are closed: {names}. Closing this spec.")
         gh_write("issue", "close", str(n), "-R", REPO, "--reason", "completed")
         return f"closed finished spec #{n} ({names})"
-    housekeeping_comment(n, UNLABELLED_COMMENT)  # comment first: if the label then fails, the next tick retries
-    gh_write("issue", "edit", str(n), "-R", REPO, "--add-label", "needs-owner", "--add-assignee", OWNER)
-    return f"#{n} has no triage label: labelled needs-owner"
+    if any(c["user"]["login"] == OWNER and CHORE_MARKER in (c["body"] or "")  # flagged before: the door check may have
+           for c in pages(f"repos/{REPO}/issues/{n}/comments?per_page=100")):  # cleared the label; don't flap
+        return f"#{n} was flagged before: left alone"
+    gh_write("issue", "edit", str(n), "-R", REPO, "--add-label", "needs-triage")  # label first: a failed label retries
+    housekeeping_comment(n, UNLABELLED_COMMENT)
+    return f"#{n} has no triage label: labelled needs-triage"
 
 
 def log_age(lock: dict) -> Optional[float]:
@@ -578,23 +623,18 @@ def act(action, prs: List[PR], issues: List[Issue], token: Optional[str]) -> str
     if kind == "request_review":
         gh_write("pr", "comment", str(n), "-R", REPO, "--body", "@codex review")
         return f"requested Codex review on PR #{n} ({reason})"
-    if kind == "needs_owner":
-        p = next(p for p in prs if p.number == n)
-        body = (f"Dispatcher stopped: {reason}.\n\nDecision: how to continue PR #{n}.\n"
-                "Options: fix it by hand or in an interactive session; split the ticket; close the PR.\n"
-                "Recommendation: read the open findings on the head commit; the fix loop has not converged.\n"
-                f"Blocked until answered: #{p.issue}")
+    if kind == "stuck":
+        body = (f"Dispatcher stopped: {reason}. Automatic retries are capped at 2, so this PR is `stuck`: it needs "
+                "a person to read the open findings on the head commit. Fix it by hand; `stuck` stays until the PR merges or closes.")
         gh_write("pr", "comment", str(n), "-R", REPO, "--body", body)
-        gh_write("pr", "edit", str(n), "-R", REPO, "--add-label", "needs-owner", "--add-assignee", OWNER)
-        return f"PR #{n} labelled needs-owner ({reason})"
-    if kind == "issue_needs_owner":
-        body = (f"Dispatcher stopped: {reason}.\n\nDecision: how to continue #{n}.\n"
-                "Options: build it in an interactive session; split or clarify the ticket.\n"
-                "Recommendation: read the run logs in ~/Library/Logs/ibkr-dispatcher/runs/ for this issue.\n"
-                f"Blocked until answered: #{n}")
+        gh_write("pr", "edit", str(n), "-R", REPO, "--add-label", "stuck")
+        return f"PR #{n} labelled stuck ({reason})"
+    if kind == "issue_stuck":
+        body = (f"Dispatcher stopped: {reason}. Automatic retries are capped at 2, so this is `stuck`. "
+                "Read the run logs in ~/Library/Logs/ibkr-dispatcher/runs/; to try again, remove `stuck` and relabel `ready-for-agent` (that resets the count).")
         gh_write("issue", "comment", str(n), "-R", REPO, "--body", body)
-        gh_write("issue", "edit", str(n), "-R", REPO, "--add-label", "needs-owner", "--add-assignee", OWNER)
-        return f"#{n} labelled needs-owner ({reason})"
+        gh_write("issue", "edit", str(n), "-R", REPO, "--add-label", "stuck", "--remove-label", "ready-for-agent")
+        return f"#{n} labelled stuck ({reason})"
     if kind == "fix":
         p = next(p for p in prs if p.number == n)
         head = gh_json("pr", "view", str(n), "-R", REPO, "--json", "headRefOid")["headRefOid"]
@@ -726,7 +766,9 @@ def tick(dry_run: bool, status: Optional[dict] = None) -> str:
     notes: List[str] = []
     live = sweep_locks(notes, dry_run)
     status["runs"] = [run_facts(l) for l in live.values()]
-    chores = housekeeping(read_open_issues())
+    open_issues = read_open_issues()
+    check_needs_owner(notes)  # first: housekeeping and scheduling see only needs-owner labels that are real decisions
+    chores = housekeeping(open_issues)
     prs, issues = read_github(live)
     closing = {n for k, n in chores if k == "close_spec"}
     issues = [i for i in issues if i.number not in closing]  # a spec closed this tick is not built

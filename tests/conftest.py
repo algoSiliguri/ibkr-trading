@@ -2,6 +2,7 @@
 With `CI` unset, skips are allowed."""
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -60,3 +61,15 @@ def _no_real_notifications(monkeypatch):
     except ImportError:
         return
     monkeypatch.setattr(dispatch.notify, "send", lambda *a: (_ for _ in ()).throw(AssertionError("real notification")))
+
+
+import importlib.util  # noqa: E402
+import sys  # noqa: E402
+
+_GUARD = Path(__file__).parent / "invariants" / "external_guard.py"
+if _GUARD.exists():  # absent when test_no_silent_skips copies this file alone into a temp dir
+    _spec = importlib.util.spec_from_file_location("external_guard", _GUARD)
+    _guard = importlib.util.module_from_spec(_spec)
+    sys.modules["external_guard"] = _guard
+    _spec.loader.exec_module(_guard)
+    _no_external_access = _guard._no_external_access  # locked autouse guard

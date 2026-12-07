@@ -6,8 +6,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
 import scripts.dispatch as dispatch
 from scripts.dispatch import PR
+
+pytestmark = pytest.mark.allow_exec("ps", "caffeinate")  # lock checks ask `ps`; caffeinate -w exits with its pid
 
 spec = importlib.util.spec_from_file_location("plugin", Path(dispatch.__file__).parent / "ibkr_status.30s.py")
 plugin = importlib.util.module_from_spec(spec)
