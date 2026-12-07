@@ -1,0 +1,64 @@
+"""Meta-test for the external-access guard: unstubbed brew and outbound sockets fail; stubbed calls pass."""
+
+from pathlib import Path
+import socket
+import subprocess
+
+import pytest
+
+from external_guard import ExternalAccessError
+
+
+@pytest.mark.parametrize("call, name", [
+    (lambda: subprocess.run(["brew", "install", "x"]), "brew"),
+    (lambda: subprocess.check_output(["/opt/homebrew/bin/brew", "list"]), "brew"),
+    (lambda: subprocess.check_call("brew list", shell=True), "brew"),
+    (lambda: subprocess.Popen(["osascript", "-e", "x"]), "osascript"),
+])
+def test_unstubbed_external_command_fails_naming_it(call, name, _no_external_access):
+    with pytest.raises(ExternalAccessError, match=f"'{name}'"):
+        call()
+    assert len(_no_external_access) == 1  # the guard also fails the test at teardown; cleared here on purpose
+    _no_external_access.clear()
+
+
+def test_outbound_socket_fails(_no_external_access):
+    s = socket.socket()
+    try:
+        with pytest.raises(ExternalAccessError, match="93.184.216.34"):
+            socket.create_connection(("93.184.216.34", 80), timeout=1)
+    finally:
+        s.close()
+    assert len(_no_external_access) == 1
+    _no_external_access.clear()
+
+
+def test_violation_swallowed_by_code_still_fails_the_test(pytester):
+    guard = Path(__file__).with_name("external_guard.py")
+    pytester.makeconftest(f"exec(compile({guard.read_text()!r}, {str(guard)!r}, 'exec'))")
+    pytester.makepyfile("""
+        import subprocess
+        def test_x():
+            try:
+                subprocess.run(["brew", "list"])
+            except Exception:
+                pass
+    """)
+    res = pytester.runpytest_subprocess("-p", "no:cacheprovider")
+    res.assert_outcomes(passed=1, errors=1)
+    res.stdout.fnmatch_lines(["*'brew'*"])
+
+
+def test_stubbed_call_passes(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: "stubbed")
+    assert subprocess.run(["brew", "install", "x"]) == "stubbed"
+
+
+def test_allowed_executable_and_localhost_pass():
+    assert subprocess.run(["git", "--version"], capture_output=True).returncode == 0
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    c = socket.create_connection(srv.getsockname())
+    c.close()
+    srv.close()

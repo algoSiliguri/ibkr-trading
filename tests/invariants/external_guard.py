@@ -1,0 +1,93 @@
+"""Locked guard (ADR 0003): no test reaches a real external command or the network.
+
+Imported by tests/conftest.py as an autouse fixture. A subprocess to an executable outside ALLOWED_EXECUTABLES,
+or a socket connect to a non-loopback address, raises and also fails the test at teardown (so code that swallows
+the error still fails). A test stubs the call (monkeypatch subprocess.run etc.), puts a fake executable under the temp dir, or
+names a harmless executable with @pytest.mark.allow_exec("ps") to pass.
+"""
+
+import ipaddress
+import os
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+import pytest
+
+ALLOWED_EXECUTABLES = frozenset({"git", "uv", "node"})  # plus any python*, see _allowed
+
+
+class ExternalAccessError(AssertionError):
+    pass
+
+
+def _allowed(name: str) -> bool:
+    return name in ALLOWED_EXECUTABLES or name.startswith("python") or name == os.path.basename(sys.executable)
+
+
+def _is_test_stub(args, shell, env) -> bool:
+    """An executable the test itself created (under the temp dir), e.g. a fake `claude` on a stub PATH."""
+    if shell:
+        return False
+    first = os.fsdecode(args if isinstance(args, (str, bytes, os.PathLike)) else args[0])
+    found = shutil.which(first, path=(env or os.environ).get("PATH"))
+    tmp = os.path.realpath(tempfile.gettempdir())
+    return bool(found) and os.path.realpath(found).startswith(tmp + os.sep)
+
+
+def _executable(args, shell) -> str:
+    if isinstance(args, (str, bytes, os.PathLike)):
+        args = os.fsdecode(args)
+        if shell:
+            parts = shlex.split(args) if args.strip() else [""]
+            return os.path.basename(parts[0])
+        return os.path.basename(args)
+    return os.path.basename(os.fsdecode(args[0])) if args else ""
+
+
+def _loopback(address) -> bool:
+    if not isinstance(address, tuple):
+        return True  # AF_UNIX path
+    host = address[0]
+    if host in ("localhost", ""):
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%")[0]).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture(autouse=True)
+def _no_external_access(request, monkeypatch):
+    """Yields the list of violations; the guard's meta-test clears it after asserting on it."""
+    violations: list[str] = []
+    real_init = subprocess.Popen.__init__
+    allowed_here = {a for m in request.node.iter_markers("allow_exec") for a in m.args}
+
+    def popen_init(self, args, *a, **k):
+        name = _executable(args, k.get("shell", False))
+        if not (_allowed(name) or name in allowed_here or _is_test_stub(args, k.get("shell", False), k.get("env"))):
+            msg = f"test ran real external command {name!r}; stub it (allowed: {sorted(ALLOWED_EXECUTABLES)}, python)"
+            violations.append(msg)
+            raise ExternalAccessError(msg)
+        return real_init(self, args, *a, **k)
+
+    def guarded(real):
+        def connect(self, address, *rest):
+            if not _loopback(address):
+                msg = f"test opened a network socket to {address!r}; only localhost is allowed"
+                violations.append(msg)
+                raise ExternalAccessError(msg)
+            return real(self, address, *rest)
+
+        return connect
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", popen_init)
+    for method in ("connect", "connect_ex"):
+        monkeypatch.setattr(socket.socket, method, guarded(getattr(socket.socket, method)))
+    yield violations
+    if violations:
+        pytest.fail("; ".join(violations), pytrace=False)
