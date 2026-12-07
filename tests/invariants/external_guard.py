@@ -28,17 +28,21 @@ def _allowed(name: str) -> bool:
     return name in ALLOWED_EXECUTABLES or name.startswith("python") or name == os.path.basename(sys.executable)
 
 
-def _is_test_stub(args, shell, env) -> bool:
+def _is_test_stub(args, shell, env, executable=None) -> bool:
     """An executable the test itself created (under the temp dir), e.g. a fake `claude` on a stub PATH."""
     if shell:
         return False
-    first = os.fsdecode(args if isinstance(args, (str, bytes, os.PathLike)) else args[0])
+    first = os.fsdecode(executable or (args if isinstance(args, (str, bytes, os.PathLike)) else args[0]))
     found = shutil.which(first, path=(env or os.environ).get("PATH"))
     tmp = os.path.realpath(tempfile.gettempdir())
     return bool(found) and os.path.realpath(found).startswith(tmp + os.sep)
 
 
-def _executable(args, shell) -> str:
+def _executable(args, shell, executable=None) -> str:
+    if shell:
+        return "<shell command>"  # a shell line can chain anything; stub it
+    if executable is not None:
+        return os.path.basename(os.fsdecode(executable))
     if isinstance(args, (str, bytes, os.PathLike)):
         args = os.fsdecode(args)
         if shell:
@@ -68,8 +72,8 @@ def _no_external_access(request, monkeypatch):
     allowed_here = {a for m in request.node.iter_markers("allow_exec") for a in m.args}
 
     def popen_init(self, args, *a, **k):
-        name = _executable(args, k.get("shell", False))
-        if not (_allowed(name) or name in allowed_here or _is_test_stub(args, k.get("shell", False), k.get("env"))):
+        name = _executable(args, k.get("shell", False), k.get("executable"))
+        if not (_allowed(name) or name in allowed_here or _is_test_stub(args, k.get("shell", False), k.get("env"), k.get("executable"))):
             msg = f"test ran real external command {name!r}; stub it (allowed: {sorted(ALLOWED_EXECUTABLES)}, python)"
             violations.append(msg)
             raise ExternalAccessError(msg)
@@ -85,6 +89,27 @@ def _no_external_access(request, monkeypatch):
 
         return connect
 
+    def refuse(address):
+        msg = f"test opened a network socket to {address!r}; only localhost is allowed"
+        violations.append(msg)
+        raise ExternalAccessError(msg)
+
+    real_getaddrinfo = socket.getaddrinfo
+
+    def getaddrinfo(host, *a, **k):
+        if host is not None and not _loopback((host,)):
+            refuse(host)  # no DNS lookups for outside names
+        return real_getaddrinfo(host, *a, **k)
+
+    real_sendto = socket.socket.sendto
+
+    def sendto(self, data, *rest):
+        if not _loopback(rest[-1]):
+            refuse(rest[-1])
+        return real_sendto(self, data, *rest)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket.socket, "sendto", sendto)
     monkeypatch.setattr(subprocess.Popen, "__init__", popen_init)
     for method in ("connect", "connect_ex"):
         monkeypatch.setattr(socket.socket, method, guarded(getattr(socket.socket, method)))

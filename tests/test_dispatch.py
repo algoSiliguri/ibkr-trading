@@ -331,6 +331,8 @@ def test_installer_writes_a_launchd_job_without_secrets(tmp_path):
     (bin_dir / "launchctl").chmod(0o755)
     (bin_dir / "terminal-notifier").write_text("#!/bin/sh\n")  # present, so brew never runs
     (bin_dir / "terminal-notifier").chmod(0o755)
+    (bin_dir / "defaults").write_text("#!/bin/sh\nexit 1\n")  # no real SwiftBar preferences
+    (bin_dir / "defaults").chmod(0o755)
     script = Path(dispatch.__file__).parent / "install_dispatcher.sh"
     env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin", "IBKR_SKIP_SWIFTBAR": "1"}
     subprocess.run(["sh", str(script)], env=env, check=True, capture_output=True)

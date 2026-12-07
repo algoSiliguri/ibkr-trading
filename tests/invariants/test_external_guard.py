@@ -12,7 +12,7 @@ from external_guard import ExternalAccessError
 @pytest.mark.parametrize("call, name", [
     (lambda: subprocess.run(["brew", "install", "x"]), "brew"),
     (lambda: subprocess.check_output(["/opt/homebrew/bin/brew", "list"]), "brew"),
-    (lambda: subprocess.check_call("brew list", shell=True), "brew"),
+    (lambda: subprocess.check_call("brew list", shell=True), "shell command"),
     (lambda: subprocess.Popen(["osascript", "-e", "x"]), "osascript"),
 ])
 def test_unstubbed_external_command_fails_naming_it(call, name, _no_external_access):
@@ -47,6 +47,28 @@ def test_violation_swallowed_by_code_still_fails_the_test(pytester):
     res = pytester.runpytest_subprocess("-p", "no:cacheprovider")
     res.assert_outcomes(passed=1, errors=1)
     res.stdout.fnmatch_lines(["*'brew'*"])
+
+
+def test_outbound_hostname_and_datagram_fail(_no_external_access):
+    with pytest.raises(ExternalAccessError, match="example.com"):
+        socket.getaddrinfo("example.com", 80)
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        with pytest.raises(ExternalAccessError, match="93.184.216.34"):
+            u.sendto(b"x", ("93.184.216.34", 9))
+    finally:
+        u.close()
+    assert len(_no_external_access) == 2
+    _no_external_access.clear()
+
+
+def test_executable_kwarg_and_shell_lines_are_checked(_no_external_access):
+    with pytest.raises(ExternalAccessError, match="'brew'"):
+        subprocess.run(["git", "--version"], executable="/opt/homebrew/bin/brew")
+    with pytest.raises(ExternalAccessError, match="shell command"):
+        subprocess.run("git --version; brew list", shell=True)
+    assert len(_no_external_access) == 2
+    _no_external_access.clear()
 
 
 def test_stubbed_call_passes(monkeypatch):
