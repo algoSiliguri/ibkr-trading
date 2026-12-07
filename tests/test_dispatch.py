@@ -543,7 +543,7 @@ def run_tick(monkeypatch, gh):
     monkeypatch.setattr(dispatch, "read_github", lambda live: (
         [], [Issue(42, {"ready-for-agent"}, 0, False, False)] if 42 in gh.issues else []))  # closed issues aren't listed
     monkeypatch.setattr(dispatch, "add_depths", lambda i: None)
-    monkeypatch.setattr(dispatch, "gateway_up", lambda: True)
+    monkeypatch.setattr(dispatch, "gateway_ok", lambda *a: True)
     monkeypatch.setattr(dispatch, "read_token", lambda: "t")
     monkeypatch.setattr(dispatch, "halt_reason", lambda *a: None)
     return dispatch.tick(False, {})

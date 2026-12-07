@@ -132,7 +132,7 @@ def test_dry_run_notifies_nothing_and_writes_no_state(tmp_path, monkeypatch):
     monkeypatch.setattr(dispatch, "sweep_locks", lambda n, d: {})
     monkeypatch.setattr(dispatch, "read_open_issues", lambda: [])
     monkeypatch.setattr(dispatch, "read_github", lambda live: ([], []))
-    monkeypatch.setattr(dispatch, "gateway_up", lambda: False)
+    monkeypatch.setattr(dispatch, "gateway_ok", lambda *a: False)
     monkeypatch.setattr(dispatch, "read_token", lambda: None)
     monkeypatch.setattr(dispatch, "halt_reason", lambda *a: None)
     monkeypatch.setattr(dispatch, "update_hub", lambda *a: sink("t", "m", "u"))
