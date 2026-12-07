@@ -39,14 +39,14 @@ def record(state: dict, ok: bool):
     return {"fails": fails, "notified": state["notified"] or notify, "ok": False}, notify
 
 
-def needs_check(issues, live_locks, now, log_age) -> bool:
+def needs_check(issues, live_locks, now, log_age, jobs_active=False) -> bool:
     """Check only when gateway work waits (ready, unblocked, no PR, not running) or a gateway run looks stalled.
     log_age(lock) -> seconds since the run's log changed, or None."""
     gw = {i.number for i in issues if "needs-gateway" in i.labels}
     waiting = any(i.number in gw and "ready-for-agent" in i.labels and "needs-owner" not in i.labels
                   and not i.blocked_by and not i.has_pr and not i.locked for i in issues)
     stalled = any(n in gw and (log_age(lock) or 0) > STALL_SECONDS for n, lock in live_locks.items())
-    return waiting or stalled
+    return waiting or stalled or jobs_active  # a background job needs a verdict every tick: pause or resume
 
 
 def run_probe(cwd: Path):
@@ -64,11 +64,11 @@ def run_probe(cwd: Path):
     return proc.returncode == 0 and out.strip().endswith("ok")
 
 
-def check(state_path, checkout, issues, live_locks, now, log_age, notify, probe=run_probe):
+def check(state_path, checkout, issues, live_locks, now, log_age, notify, probe=run_probe, jobs_active=False):
     """-> (gateway_ok, note). gateway_ok is True only when the last probe passed. No check, no change: the last result
     stands (a never-checked gateway counts as down, so gateway work waits for its first passing probe)."""
     state = load(state_path)
-    if not needs_check(issues, live_locks, now, log_age):
+    if not needs_check(issues, live_locks, now, log_age, jobs_active):
         return state["ok"], "gateway not checked (no gateway work waiting)"
     ok = probe(checkout)
     if ok is None:

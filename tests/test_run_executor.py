@@ -1,0 +1,166 @@
+"""Run executor (#113): allowlisted background jobs, pinned arguments, pause/resume, retries, hand-off."""
+
+import json
+import time
+
+import pytest
+
+import scripts.dispatch as dispatch
+import scripts.gateway_health as gh
+from scripts import run_executor as rx
+from scripts.dispatch import Issue, decide
+
+ALLOW = {"daily-bars": {"command": ["uv", "run", "python", "-m", "barstore.daily_run"], "args": ["--port", "4002"]},
+         "dated": {"command": ["echo"], "args": ["x"], "end_date_flag": "--end"}}
+NOW = 1_800_000_000.0
+
+
+def running(**kw):
+    return {**rx.pin(5, "daily-bars", ALLOW, NOW), "status": "running", "pid": 1, **kw}
+
+
+def step(state, alive=False, exit_code=None, log_age=None, gateway_ok=True):
+    return rx.step(state, alive=alive, exit_code=exit_code, log_age=log_age, gateway_ok=gateway_ok, now=NOW)
+
+
+def issue(**kw):
+    base = dict(number=5, labels={"ready-for-agent", "needs-gateway"}, blocked_by=0, has_pr=False, locked=False,
+                run_target="daily-bars")
+    return Issue(**{**base, **kw})
+
+
+# AC1
+def test_pin_uses_only_the_committed_command_and_args():
+    assert rx.pin(5, "daily-bars", ALLOW, NOW)["argv"] == ALLOW["daily-bars"]["command"] + ["--port", "4002"]
+
+
+def test_a_target_not_in_the_allowlist_never_starts():
+    with pytest.raises(KeyError):
+        rx.pin(5, "rm -rf ~; daily-bars", ALLOW, NOW)
+
+
+def test_the_committed_allowlist_has_the_daily_bars_target_with_fixed_args():
+    from scripts import door_check
+    assert door_check.load_allowlist()["daily-bars"]["args"] == ["--port", "4002"]
+
+
+def test_issue_text_is_only_a_name_lookup():
+    from scripts import door_check
+    assert door_check.run_target("Run target: `daily-bars`\n--port 1 ; rm -rf /") == "daily-bars"
+
+
+# AC2
+def test_a_run_ticket_starts_a_job_not_a_build_and_holds_no_slot():
+    acts = decide([], [issue()], True, 2, 0)  # both Claude slots busy
+    assert [(a[0], a[1]) for a in acts] == [("start_job", 5)]
+
+
+def test_a_run_ticket_is_never_built_by_claude_before_its_job_is_done():
+    for job in ("running", "paused", "retry", "stuck"):
+        assert decide([], [issue(job=job)], True, 0, 1)[0][0] == "idle"
+
+
+def test_one_job_at_a_time_and_only_with_gateway_up():
+    assert decide([], [issue()], True, 0, 1)[0][0] == "idle"
+    assert decide([], [issue()], False, 0, 0)[0][0] == "idle"
+
+
+def test_a_finished_job_hands_off_to_a_short_claude_build():
+    assert [(a[0], a[1]) for a in decide([], [issue(job="done")], True, 0, 0)] == [("build", 5)]
+
+
+def test_job_is_detached_and_records_exit(tmp_path):
+    state = {**rx.pin(5, "daily-bars", ALLOW, NOW), "argv": ["python3", "-c", "print('hi')"]}
+    sp = tmp_path / "5.json"
+    new = rx.spawn(state, sp, tmp_path / "logs", tmp_path)
+    for _ in range(50):
+        if rx.read_exit(sp) is not None:
+            break
+        time.sleep(0.1)
+    assert rx.read_exit(sp) == 0
+    assert "hi" in open(new["log"]).read()
+    assert new["pid"] != __import__("os").getpid()
+
+
+# AC3
+def test_end_date_is_pinned_once_and_resumes_reuse_it(tmp_path):
+    state = rx.pin(5, "dated", ALLOW, NOW)
+    date = state["argv"][-1]
+    sp = tmp_path / "5.json"
+    rx.save(sp, {**state, "status": "paused"})
+    seen = []
+    rx.tick(sp, tmp_path, tmp_path, True, now=NOW + 86400 * 3, spawn_fn=lambda s, *a: seen.append(s["argv"]) or {**s, "status": "running"})
+    assert seen == [state["argv"]] and seen[0][-1] == date
+    assert date == "2027-01-15"  # NOW in New York, not the later resume day
+
+
+# AC4
+def test_unhealthy_gateway_pauses_without_spending_a_retry():
+    s, action = step(running(), alive=True, gateway_ok=False)
+    assert (s["status"], action, s["retries"]) == ("paused", "stop", 0)
+
+
+def test_a_crash_while_gateway_is_down_is_a_pause_not_a_retry():
+    s, action = step(running(), exit_code=1, gateway_ok=False)
+    assert (s["status"], s["retries"]) == ("paused", 0)
+
+
+def test_paused_job_resumes_when_the_check_passes_and_waits_otherwise():
+    p = running(status="paused")
+    assert step(p, gateway_ok=False)[1] == "none"
+    s, action = step(p, gateway_ok=True)
+    assert action == "start" and s["retries"] == 0
+
+
+# AC5
+def test_a_crash_with_a_healthy_gateway_spends_a_retry_and_restarts():
+    s, action = step(running(), exit_code=1)
+    assert (s["status"], s["retries"]) == ("retry", 1)
+    assert step(s)[1] == "start"
+
+
+def test_no_exit_status_counts_as_a_crash():
+    assert step(running(), exit_code=None)[0]["retries"] == 1
+
+
+def test_no_progress_with_a_healthy_gateway_stops_the_job_and_spends_a_retry():
+    s, action = step(running(), alive=True, log_age=rx.STALL_SECONDS + 1)
+    assert (action, s["retries"], s["status"]) == ("stop", 1, "retry")
+
+
+def test_quiet_log_while_gateway_is_down_spends_nothing():
+    s, _ = step(running(), alive=True, log_age=rx.STALL_SECONDS + 1, gateway_ok=False)
+    assert s["retries"] == 0
+
+
+def test_second_spent_retry_makes_it_stuck():
+    s, _ = step(running(retries=1), exit_code=2)
+    assert s["status"] == "stuck" and step(s)[1] == "none"
+
+
+def test_clean_exit_is_done():
+    assert step(running(), exit_code=0)[0]["status"] == "done"
+
+
+def test_stuck_job_labels_the_ticket_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "JOBS", tmp_path)
+    monkeypatch.setattr(dispatch, "LOGS", tmp_path)
+    rx.save(tmp_path / "5.json", running(status="stuck", retries=2, log="l"))
+    calls = []
+    monkeypatch.setattr(dispatch, "gh_write", lambda *a: calls.append(a))
+    monkeypatch.setattr(dispatch, "worktree_for", lambda *a: tmp_path)
+    dispatch.manage_jobs(True, [], False)
+    dispatch.manage_jobs(True, [], False)
+    edits = [c for c in calls if c[0] == "issue" and c[1] == "edit"]
+    assert len(edits) == 1 and "stuck" in edits[0] and "ready-for-agent" in edits[0]
+
+
+# gateway checked every tick while a job exists
+def test_a_job_forces_the_gateway_check():
+    assert gh.needs_check([], {}, 0, lambda l: None) is False
+    assert gh.needs_check([], {}, 0, lambda l: None, jobs_active=True) is True
+
+
+def test_state_file_round_trip(tmp_path):
+    rx.save(tmp_path / "a.json", running())
+    assert json.loads((tmp_path / "a.json").read_text())["argv"][-1] == "4002"
