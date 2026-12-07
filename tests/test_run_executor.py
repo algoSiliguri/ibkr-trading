@@ -16,7 +16,7 @@ NOW = 1_800_000_000.0
 
 
 def running(**kw):
-    return {**rx.pin(5, "daily-bars", ALLOW, NOW), "status": "running", "pid": 1, **kw}
+    return {**rx.pin(5, "daily-bars", ALLOW, NOW), "status": "running", "pid": 2**22 + 12345, **kw}
 
 
 def step(state, alive=False, exit_code=None, log_age=None, gateway_ok=True):
@@ -145,6 +145,7 @@ def test_clean_exit_is_done():
 def test_stuck_job_labels_the_ticket_once(tmp_path, monkeypatch):
     monkeypatch.setattr(dispatch, "JOBS", tmp_path)
     monkeypatch.setattr(dispatch, "LOGS", tmp_path)
+    monkeypatch.setattr(rx, "is_alive", lambda st: False)  # pid 1 is real: never let a test signal it
     rx.save(tmp_path / "5.json", running(status="stuck", retries=2, log="l"))
     calls = []
     monkeypatch.setattr(dispatch, "gh_write", lambda *a: calls.append(a))
