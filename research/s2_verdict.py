@@ -3,7 +3,7 @@
     uv run python -m research.s2_verdict [--out-dir docs/reports]
 
 Reads the stored daily bars, committed membership and SEC filings only; no broker connection. The held-out period
-(the last 12 months of stored history) is never loaded: bars from its first day on are dropped before any scan, and
+(the last 12 months of stored history) is never used: bars from its first day on are dropped before any scan, and
 a signal whose trade could still be open on that day is left out and counted. This command never records or runs
 the held-out run.
 
@@ -88,21 +88,24 @@ def as_traded_stats(trades: list) -> dict:
             "worst_month": worst[0], "worst_month_r": worst[1]}
 
 
-def fill_in(base: list, sens: list, missing_days: int, servable_days: int, resamples: int = RESAMPLES) -> dict:
-    """Add every expected missing trade as -1R. Expected = missing member-days x the observed trade rate
-    (trades per evaluated member-day). The added trades are spread over the observed trade sessions in turn."""
-    n = round(missing_days * len(base) / servable_days) if servable_days else 0
+def fill_in(base: list, sens: list, missing_days: int, servable_days: int, resamples: int = RESAMPLES,
+            observed: int | None = None) -> dict:
+    """Add every expected missing trade as -1R. Expected = missing member-days x the observed rate (`observed`
+    trades and data-gap trades, default the trades, per evaluated member-day). The added trades are spread over the
+    observed trade sessions in turn. With nothing to add, the check passes: the edge rule is judged on the real trades."""
+    n = round(missing_days * (len(base) if observed is None else observed) / servable_days) if servable_days else 0
     r, r2 = [float(t.net_r) for t in base], [float(t.net_r) for t in sens]
     days = [t.signal.session for t in base]
     pool = sorted(set(days))
     if n and not pool:
-        return {"added_trades": n, "average_r": None, "ci_low": None, "average_r_at_0_02": None, "passes": False}
+        return {"added_trades": n, "trades": 0, "sessions": 0, "average_r": None, "ci_low": None,
+                "average_r_at_0_02": None, "passes": False}
     days += [pool[i % len(pool)] for i in range(n)]
     r, r2 = r + [-1.0] * n, r2 + [-1.0] * n
     lo = session_bootstrap(r, days, resamples)[0] if r else None
     avg, avg2 = (sum(r) / len(r), sum(r2) / len(r2)) if r else (None, None)
-    return {"added_trades": n, "average_r": avg, "ci_low": lo, "average_r_at_0_02": avg2,
-            "passes": bool(r) and avg >= EDGE_AVG_R and lo > 0 and avg2 > 0}
+    return {"added_trades": n, "trades": len(r), "sessions": len(set(days)), "average_r": avg, "ci_low": lo,
+            "average_r_at_0_02": avg2, "passes": n == 0 or (bool(r) and avg >= EDGE_AVG_R and lo > 0 and avg2 > 0)}
 
 
 def edge_failures(s: dict, at: dict | None) -> list[str]:
@@ -233,7 +236,7 @@ def analyze(actual: dict, adjusted: dict, spells: list, not_servable: dict[str, 
     main = stats(pit_trades, pit_sens, resamples)
     pit_gaps = [g for g in base.gaps if pit(g.signal.symbol, g.signal.session)]
     at = as_traded_stats(list(pb.as_traded(pit_trades, pit_gaps).trades))
-    fi = fill_in(pit_trades, pit_sens, sum(ns_md.values()), servable_md, resamples)
+    fi = fill_in(pit_trades, pit_sens, sum(ns_md.values()), servable_md, resamples, observed=len(pit_trades) + len(pit_gaps))
     today_stats = stats(today_trades, today_sens, resamples)
 
     no_cik, thin = earnings["no_cik"], earnings["thin"]
@@ -253,14 +256,19 @@ def analyze(actual: dict, adjusted: dict, spells: list, not_servable: dict[str, 
             "difference_average_r": None if main["average_r"] is None or today_stats["average_r"] is None
             else today_stats["average_r"] - main["average_r"]}}
     ev_skips = [x for x in base.skipped_signals if pit(x.signal.symbol, x.signal.session)]
-    unsched = [t for t in pit_trades if t.unscheduled_filing is not None]
-    ur = [float(t.net_r) for t in unsched]
+    unsched = {}
+    for t in pit_trades:  # a filing accepted while the position was open (entry open to exit), not one before entry
+        hit = min((f for f in filings.get(t.signal.symbol, ()) if t.entry_time < f <= t.exit_time), default=None)
+        if hit is not None:
+            unsched[key(t)] = (t, hit)
+    unsched = list(unsched.values())
+    ur = [float(t.net_r) for t, _ in unsched]
     events = {"signals": len([s for s in sigs if pit(s.symbol, s.session)]),
               "skipped_by_recent_filing": sum(category(x.reason).startswith("event filter: filing") for x in ev_skips),
               "skipped_by_predicted_schedule": sum(category(x.reason).startswith("event filter: predicted") for x in ev_skips),
               "unscheduled_trades": len(unsched), "unscheduled_average_r": sum(ur) / len(ur) if ur else None,
               "unscheduled_rows": [{"symbol": t.signal.symbol, "session": str(t.signal.session),
-                                    "filing": t.unscheduled_filing.isoformat(), "net_r": float(t.net_r)} for t in unsched],
+                                    "filing": f.isoformat(), "net_r": float(t.net_r)} for t, f in unsched],
               "kept_in_results": True}
     skips = {"signals": len(scan.signals), "signals_in_member_days": events["signals"],
              "left_out_window_reaches_heldout": len([s for s in boundary if pit(s.symbol, s.session)]),
@@ -292,7 +300,7 @@ def blocks(rep: dict) -> list:
            ("p", f"Verdict: {vd['verdict']}. Deciding rule: {vd['rule']}."),
            ("p", f"Long only. Net R after commission and slippage ($0.01/share per side; $0.02 sensitivity). "
                  f"Intervals: 95% bootstrap over whole sessions, {rep['bootstrap']['resamples']:,} resamples, seed {rep['bootstrap']['seed']}. "
-                 f"{rep['variants_tried']} variant tried. The held-out period (from {rep['heldout_start']}) was not run or loaded."),
+                 f"{rep['variants_tried']} variant tried. The held-out period (from {rep['heldout_start']}) was not run or used."),
            ("p", "Every-signal results are the verdict population: every eligible signal, no position limits."),
            ("h2", "Every-signal results"),
            ("table", ["trades", "sessions", "average net R [95% CI]", "average at $0.02", "win rate", "average win R",
@@ -316,10 +324,10 @@ def blocks(rep: dict) -> list:
            ("p", f"Not servable by IBKR (mostly acquired or bankrupt): {sv['not_servable_member_days']:,} of {sv['member_days']:,} "
                  f"member-days = {sv['not_servable_share']:.2%} (limit {sv['limit']:.0%})."),
            ("p", f"Minus-1R check: {sv['fill_in']['added_trades']} expected missing trades added at -1R (missing member-days x observed "
-                 f"trade rate): average net R {_f(sv['fill_in']['average_r'])}, CI lower bound {_f(sv['fill_in']['ci_low'])}, "
+                 f"trade rate, {sv['fill_in']['trades']} trades in {sv['fill_in']['sessions']} sessions): average net R {_f(sv['fill_in']['average_r'])}, CI lower bound {_f(sv['fill_in']['ci_low'])}, "
                  f"average at $0.02 {_f(sv['fill_in']['average_r_at_0_02'])}; edge rule on those parts "
                  f"{'met' if sv['fill_in']['passes'] else 'not met'}."),
-           ("p", f"Same run on today's member list ({sv['today_list']['symbols']} symbols, all days): {sv['today_list']['trades']} trades, "
+           ("p", f"Same run on today's member list ({sv['today_list']['symbols']} symbols, all days): {sv['today_list']['trades']} trades in {sv['today_list']['sessions']} sessions, "
                  f"average net R {_f(sv['today_list']['average_r'])} [CI lower {_f(sv['today_list']['ci_low'])}], "
                  f"average at $0.02 {_f(sv['today_list']['average_r_at_0_02'])}; "
                  f"difference from the point-in-time run {_f(sv['today_list']['difference_average_r'])} R."),
@@ -388,7 +396,6 @@ def main(argv: list[str] | None = None) -> None:
 
     p = argparse.ArgumentParser()
     p.add_argument("--out-dir", type=Path, default=Path(__file__).resolve().parent.parent / "docs" / "reports")
-    p.add_argument("--resamples", type=int, default=RESAMPLES)
     a = p.parse_args(argv)
     variant = get_variant(VARIANT)
     if variant.strategy != 2:
@@ -412,10 +419,12 @@ def main(argv: list[str] | None = None) -> None:
     filings = defaultdict(list)
     for e in read_events():
         filings[e.symbol].append(e.accepted)
-    no_cik, thin = coverage(member_ciks(), read_events(), spells)
-    earnings = {"members": len({s for s, _, _ in spells}), "no_cik": no_cik, "thin": thin}
+    dev_spells = [(s, a, min(r, heldout) if r else heldout) for s, a, r in spells if a is None or a < heldout]
+    dev_events = [e for e in read_events() if e.accepted.astimezone(ET).date() < heldout]
+    no_cik, thin = coverage(member_ciks(), dev_events, dev_spells)  # development period only, same population
+    earnings = {"members": len({s for s, _, _ in dev_spells}), "no_cik": no_cik, "thin": thin}
     span = (build.START, max(d for d in resolve.sessions(end=latest) if d < heldout))
-    rep = analyze(actual, adjusted, spells, not_servable, dict(filings), earnings, span, heldout, load_costs(VARIANT), a.resamples)
+    rep = analyze(actual, adjusted, spells, not_servable, dict(filings), earnings, span, heldout, load_costs(VARIANT))
     md = render_markdown(rep)
     a.out_dir.mkdir(parents=True, exist_ok=True)
     (a.out_dir / f"{REPORT_NAME}.json").write_text(json.dumps(rep, indent=2) + "\n")

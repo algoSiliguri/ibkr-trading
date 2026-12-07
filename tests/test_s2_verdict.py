@@ -197,3 +197,22 @@ def test_held_out_start_is_12_months_before_the_last_stored_session_and_the_run_
     assert v.heldout_start_for(date(2026, 12, 4)) == date(2025, 12, 4)
     assert v.months_before(date(2026, 3, 31), 1) == date(2026, 2, 28)
     assert "record_heldout_run" not in Path(v.__file__).read_text()
+
+
+def test_a_filing_before_the_entry_open_is_not_a_filing_during_the_trade():
+    rep = run(Market(T_MON), filings={"XYZ": [datetime(2025, 6, 10, 8, 0, tzinfo=ET)]})  # after T's close, before entry
+    assert rep["every_signal"]["trades"] == 1 and rep["events"]["unscheduled_trades"] == 0
+
+
+def test_fill_in_with_nothing_to_add_does_not_block_a_verdict():
+    trades = [fake(-0.5, date(2025, 1, 1) + timedelta(days=i)) for i in range(120)]  # a losing strategy
+    f = v.fill_in(trades, trades, missing_days=0, servable_days=1000, resamples=200)
+    assert f["added_trades"] == 0 and f["passes"]
+    d = v.decide(v.stats(trades, trades, 200), GOOD_AT, ok_surv(fill_in=f), ok_data())
+    assert d["verdict"] == "No edge"  # not "No verdict": survivorship is not what decides it
+
+
+def test_fill_in_rate_counts_data_gap_trades_as_observed_signals():
+    trades = [fake(0.5, date(2025, 1, 1) + timedelta(days=i)) for i in range(100)]
+    f = v.fill_in(trades, trades, missing_days=100, servable_days=1000, resamples=200, observed=150)
+    assert f["added_trades"] == 15 and (f["trades"], f["sessions"]) == (115, 100)
