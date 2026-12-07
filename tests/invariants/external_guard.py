@@ -29,14 +29,18 @@ def _allowed(name: str) -> bool:
     return name in ALLOWED_EXECUTABLES or name.startswith("python") or name == os.path.basename(sys.executable)
 
 
-def _is_test_stub(args, shell, env, executable=None, roots=()) -> bool:
+def _is_test_stub(args, shell, env, executable=None, roots=(), cwd=None) -> bool:
     """An executable the test itself created (under the temp dir), e.g. a fake `claude` on a stub PATH."""
     if shell:
         return False
     first = os.fsdecode(executable or (args if isinstance(args, (str, bytes, os.PathLike)) else args[0]))
-    found = shutil.which(first, path=(env or os.environ).get("PATH"))
+    if os.sep in first:  # a path: relative ones resolve against the child's cwd
+        found = os.path.join(os.fsdecode(cwd), first) if cwd else first
+        found = found if os.path.isfile(found) and os.access(found, os.X_OK) else None
+    else:  # same lookup Popen does: the child's env (None = inherit; {} has no PATH)
+        found = shutil.which(first, path=os.pathsep.join(os.get_exec_path(env)))
     real = os.path.realpath(found) if found else ""
-    return any(real.startswith(os.path.realpath(r) + os.sep) for r in (tempfile.gettempdir(), *roots)) and bool(found)
+    return bool(found) and any(real.startswith(os.path.realpath(r) + os.sep) for r in (tempfile.gettempdir(), *roots))
 
 
 def _executable(args, shell, executable=None) -> str:
@@ -81,8 +85,9 @@ def _no_external_access(request, monkeypatch, tmp_path_factory):
         except TypeError:
             return real_init(self, *a, **k)  # bad call; let Popen raise its own error
         args, shell, executable, env = b["args"], b.get("shell", False), b.get("executable"), b.get("env")
+        cwd = b.get("cwd")
         name = _executable(args, shell, executable)
-        if not (_allowed(name) or name in allowed_here or _is_test_stub(args, shell, env, executable, roots)):
+        if not (_allowed(name) or name in allowed_here or _is_test_stub(args, shell, env, executable, roots, cwd)):
             msg = f"test ran real external command {name!r}; stub it (allowed: {sorted(ALLOWED_EXECUTABLES)}, python)"
             violations.append(msg)
             raise ExternalAccessError(msg)

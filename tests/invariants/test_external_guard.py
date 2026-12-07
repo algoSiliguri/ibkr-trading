@@ -109,3 +109,18 @@ def test_allowed_executable_and_localhost_pass():
     c = socket.create_connection(srv.getsockname())
     c.close()
     srv.close()
+
+
+def test_stub_lookup_uses_child_cwd_and_env(tmp_path, monkeypatch, _no_external_access):
+    fake = tmp_path / "echo"
+    fake.write_text("#!/bin/sh\nexit 0\n")
+    fake.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ExternalAccessError, match="'echo'"):
+        subprocess.run(["./echo", "probe"], cwd="/bin")  # child would run the real /bin/echo
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    with pytest.raises(ExternalAccessError, match="'echo'"):
+        subprocess.run(["echo", "probe"], env={})  # empty env: no inherited PATH
+    assert subprocess.run(["./echo"], cwd=tmp_path).returncode == 0  # stub in the child's own cwd
+    assert len(_no_external_access) == 2
+    _no_external_access.clear()
