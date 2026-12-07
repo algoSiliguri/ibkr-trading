@@ -173,11 +173,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--port", type=int, default=4002, help="4002 = IB Gateway paper")
     p.add_argument("--client-id", type=int, default=20)
     p.add_argument("--report", action="store_true", help="no Gateway: report from stored bars")
+    p.add_argument("--end", type=date.fromisoformat, help="last session to fetch (default: latest closed); the run executor pins it")
     p.add_argument("--only", nargs="*", help="limit to these symbols (for trial runs)")
     a = p.parse_args(argv)
     spells = build.read()
     now = datetime.now(ET)
-    end = last_closed_session(now)
+    end = a.end or last_closed_session(now)
     runs: list[SymbolRun] = []
     requests, elapsed, newly = 0, None, {}
     if not a.report:

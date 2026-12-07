@@ -74,7 +74,7 @@ def check(state_path, checkout, issues, live_locks, now, log_age, notify, probe=
     if ok is None:
         return state["ok"], "gateway probe unavailable in the dispatcher checkout (not counted as a failure)"
     state, send = record(state, ok)
-    note = f"gateway probe {'passed' if ok else f'failed ({state['fails']} in a row)'}"
+    note = "gateway probe " + ("passed" if ok else "failed (%d in a row)" % state["fails"])
     if send:
         try:
             notify("Gateway login needed", "IB Gateway has not answered a history request 3 times in a row.")

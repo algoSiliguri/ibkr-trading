@@ -12,6 +12,7 @@ Stdlib only (the dispatcher runs on system python). One state file per run ticke
   dispatcher starts a short Claude run to check the output and open the PR.
 """
 
+from typing import Optional
 import json
 import os
 import signal
@@ -22,16 +23,18 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 MAX_RETRIES = 2  # spent retries before the ticket is stuck
-STALL_SECONDS = 30 * 60  # no output for this long while Gateway is healthy = no progress
+STALL_SECONDS = 2 * 60 * 60  # no output for this long, counted from the launch, while Gateway is healthy = no progress
+KILL_GRACE_S = 60  # after SIGTERM, SIGKILL the group
 ET = ZoneInfo("America/New_York")
 
 
-def pin(issue: int, target: str, allowlist: dict, now: float) -> dict:
-    """The state a new job starts with. Raises KeyError for a target not in the allowlist."""
+def pin(issue: int, target: str, allowlist: dict, now: float, end_date: Optional[str] = None) -> dict:
+    """The state a new job starts with. Raises KeyError for a target not in the allowlist. A target with an
+    end_date_flag gets `end_date` (the last closed session, resolved by the caller) appended once, here."""
     entry = allowlist[target]
     argv = list(entry["command"]) + list(entry.get("args", []))
     if entry.get("end_date_flag"):  # the end date is chosen once, here, and never recomputed on resume
-        argv += [entry["end_date_flag"], datetime.fromtimestamp(now, ET).date().isoformat()]
+        argv += [entry["end_date_flag"], end_date or datetime.fromtimestamp(now, ET).date().isoformat()]
     return {"issue": issue, "target": target, "argv": argv, "status": "new", "retries": 0, "started": now,
             "pid": None, "lstart": None, "log": None, "exit": None, "progress": now}
 
@@ -57,6 +60,8 @@ def step(state: dict, *, alive: bool, exit_code, log_age, gateway_ok: bool, now:
     s = dict(state)
     if s["status"] in ("done", "stuck"):
         return s, "none"
+    if alive and s["status"] in ("paused", "retry", "stuck"):
+        return s, "none"  # told to stop; the slot stays taken until the whole group has exited
     if alive:
         if not gateway_ok:
             s["status"] = "paused"  # the job is stopped; resuming reuses the pinned arguments
@@ -94,7 +99,17 @@ def started_at(pid: int):
 
 
 def is_alive(state: dict) -> bool:
-    return bool(state.get("pid")) and started_at(state["pid"]) == state.get("lstart")
+    """The wrapper is running, or any process is left in its group (a child that outlived SIGTERM)."""
+    pid = state.get("pid")
+    if not pid:
+        return False
+    if started_at(pid) == state.get("lstart"):
+        return True
+    try:
+        os.killpg(pid, 0)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
 
 
 def exit_file(state_path: Path) -> Path:
@@ -118,8 +133,12 @@ def spawn(state: dict, state_path: Path, logs: Path, cwd: Path) -> dict:
     out = open(log, "a")
     proc = subprocess.Popen(["/bin/sh", "-c", wrapper, "sh", str(ex), *state["argv"]], cwd=cwd, stdout=out,
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-    return {**state, "status": "running", "pid": proc.pid, "lstart": started_at(proc.pid), "log": str(log),
-            "progress": time.time()}
+    try:
+        return {**state, "status": "running", "pid": proc.pid, "lstart": started_at(proc.pid), "log": str(log),
+                "progress": time.time(), "stopped_at": None}
+    except BaseException:
+        os.killpg(proc.pid, signal.SIGKILL)  # never leave a job the next tick can't see
+        raise
 
 
 def stop(state: dict) -> None:
@@ -131,16 +150,18 @@ def stop(state: dict) -> None:
 
 
 def log_age(state: dict, now: float):
+    """Seconds without progress in this attempt: since the last output or the launch, whichever is later."""
     try:
-        return now - Path(state["log"]).stat().st_mtime
+        return now - max(Path(state["log"]).stat().st_mtime, state.get("progress", 0))
     except (OSError, KeyError, TypeError):
         return None
 
 
-def tick(state_path: Path, logs: Path, cwd: Path, gateway_ok: bool, now: float | None = None, spawn_fn=spawn,
-         stop_fn=stop):
+def tick(state_path: Path, logs: Path, cwd: Path, gateway_ok: bool, now: Optional[float] = None, spawn_fn=spawn,
+         stop_fn=stop, kill_fn=None):
     """Advance one job by one dispatcher tick. -> (state, note). The state is saved."""
     now = time.time() if now is None else now
+    kill_fn = kill_fn or (lambda st: os.killpg(st["pid"], signal.SIGKILL))
     state = load(state_path)
     if state is None:
         return None, "no job"
@@ -149,6 +170,10 @@ def tick(state_path: Path, logs: Path, cwd: Path, gateway_ok: bool, now: float |
                        log_age=log_age(state, now) if alive else None, gateway_ok=gateway_ok, now=now)
     if action == "stop":
         stop_fn(state)
+        new["stopped_at"] = now
+    elif alive and new["status"] in ("paused", "retry", "stuck") and new.get("stopped_at") \
+            and now - new["stopped_at"] > KILL_GRACE_S:
+        kill_fn(state)
     if action == "start":
         new = spawn_fn(new, state_path, logs, cwd)
     save(state_path, new)

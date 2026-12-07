@@ -164,3 +164,56 @@ def test_a_job_forces_the_gateway_check():
 def test_state_file_round_trip(tmp_path):
     rx.save(tmp_path / "a.json", running())
     assert json.loads((tmp_path / "a.json").read_text())["argv"][-1] == "4002"
+
+
+# Codex review fixes
+def test_installed_dispatcher_imports_under_system_python_and_installer_copies_the_executor(tmp_path):
+    import shutil, subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    for f in ("dispatch.py", "review_currency.py", "hub.py", "notify.py", "gateway_health.py", "run_executor.py",
+              "door_check.py", "run_allowlist.json"):
+        shutil.copy(root / "scripts" / f, tmp_path / f)
+    r = subprocess.run(["/usr/bin/python3", "-c", "import sys; sys.path.insert(0, '.'); import dispatch"],
+                       cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "run_executor.py" in (root / "scripts" / "install_dispatcher.sh").read_text()
+
+
+def test_committed_daily_bars_target_pins_the_given_last_closed_session():
+    from scripts import door_check
+    s = rx.pin(5, "daily-bars", door_check.load_allowlist(), NOW, end_date="2026-12-04")
+    assert s["argv"][-2:] == ["--end", "2026-12-04"] and s["argv"][-4:-2] == ["--port", "4002"]
+
+
+def test_a_stopped_job_keeps_its_slot_until_the_group_exits():
+    stopping = running(status="retry")
+    s, action = step(stopping, alive=True)
+    assert (s["status"], action) == ("retry", "none")  # not reset to running, not restarted over a live group
+
+
+def test_stall_timer_counts_from_the_launch(tmp_path):
+    log = tmp_path / "l"
+    log.write_text("x")
+    import os
+    os.utime(log, (NOW - 10 * rx.STALL_SECONDS,) * 2)  # old log, appended by a fresh attempt
+    assert rx.log_age({"log": str(log), "progress": NOW - 5}, NOW) == 5
+
+
+def test_a_job_whose_ticket_is_no_longer_ready_is_stopped_and_not_resumed(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "JOBS", tmp_path)
+    monkeypatch.setattr(dispatch, "LOGS", tmp_path)
+    rx.save(tmp_path / "5.json", running(status="paused"))
+    ticks = []
+    monkeypatch.setattr(rx, "tick", lambda *a, **k: ticks.append(a))
+    dispatch.manage_jobs(True, [], False, eligible=set())
+    assert ticks == []
+
+
+def test_handoff_runs_while_gateway_is_down():
+    assert decide([], [issue(job="done")], False, 0, 0)[0][:2] == ("build", 5)
+
+
+def test_run_target_line_in_an_agent_ticket_is_not_a_run():
+    from scripts import door_check
+    assert door_check.issue_type("t", "Type: agent\nRun target: daily-bars") == "agent"

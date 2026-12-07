@@ -19,7 +19,7 @@ if [ "${1:-}" = uninstall ]; then rm -f "$PLIST" "$PLUGINS/ibkr_status.30s.py"; 
 # Click-to-open notifications need terminal-notifier (free); installed before the job can first run.
 command -v terminal-notifier >/dev/null 2>&1 || [ -x /opt/homebrew/bin/terminal-notifier ] || brew install terminal-notifier
 mkdir -p "$HOME_DIR" "$LOGS" "$HOME/Library/LaunchAgents"
-cp "$SRC/dispatch.py" "$SRC/review_currency.py" "$SRC/hub.py" "$SRC/notify.py" "$SRC/gateway_health.py" "$SRC/dispatch_prompt.md" "$HOME_DIR/"
+cp "$SRC/dispatch.py" "$SRC/review_currency.py" "$SRC/hub.py" "$SRC/notify.py" "$SRC/gateway_health.py" "$SRC/run_executor.py" "$SRC/dispatch_prompt.md" "$HOME_DIR/"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
