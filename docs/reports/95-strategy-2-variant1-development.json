@@ -1,0 +1,1042 @@
+{
+  "kind": "pool",
+  "strategy": 2,
+  "variant": 2,
+  "variants_tried": 1,
+  "period": "development",
+  "span": [
+    "2019-01-02",
+    "2025-12-03"
+  ],
+  "heldout_start": "2025-12-04",
+  "heldout_run": false,
+  "bootstrap": {
+    "resamples": 10000,
+    "seed": 20251205,
+    "confidence": 0.95
+  },
+  "pool": {
+    "long": {
+      "verdict": "No verdict",
+      "decision": "No verdict",
+      "average_r": 0.008267256001926656,
+      "ci_low": -0.030948166406743905,
+      "trades": 21375
+    },
+    "short": {
+      "verdict": "Not traded",
+      "decision": "Not traded",
+      "average_r": null,
+      "ci_low": null,
+      "trades": 0
+    }
+  },
+  "verdict": {
+    "verdict": "No verdict",
+    "rule": "data: 171 of 648 members (26.4%) have fewer than 3 Item 2.02 filings per 12 months or no CIK, over the 2% limit",
+    "all_rules": [
+      "data: 171 of 648 members (26.4%) have fewer than 3 Item 2.02 filings per 12 months or no CIK, over the 2% limit",
+      "survivorship: 58,049 not-servable member-days are 6.62% of member-days, over the 3% limit",
+      "survivorship: adding the expected missing signals as -1R trades fails the edge rule"
+    ],
+    "edge_rule_failures": [
+      "average net R 0.008 is below +0.10",
+      "95% CI lower bound -0.031 is not above 0",
+      "as-traded max drawdown 40.969R is above 20R"
+    ],
+    "edge_rule_on_data_as_is": "not met"
+  },
+  "every_signal": {
+    "trades": 21375,
+    "sessions": 1238,
+    "average_r": 0.008267256001926656,
+    "ci_low": -0.030948166406743905,
+    "ci_high": 0.045253101854454504,
+    "average_r_at_0_02": 0.0018244795131810501,
+    "win_rate": 0.5578947368421052,
+    "average_win_r": 0.4109482141609326,
+    "average_loss_r": -0.5005133351163317,
+    "holding_days": 1.791766081871345
+  },
+  "as_traded": {
+    "trades": 2247,
+    "max_drawdown_r": 40.96929245060184,
+    "longest_losing_streak": 11,
+    "worst_month": "2020-03",
+    "worst_month_r": -12.809180813368258
+  },
+  "skips": {
+    "signals": 40449,
+    "signals_in_member_days": 36907,
+    "left_out_window_reaches_heldout": 74,
+    "skipped_signals_by_reason": {
+      "entry day is Friday": 7640,
+      "event filter: predicted filing window overlaps the trade": 5036,
+      "event filter: filing in the last 5 sessions": 2435,
+      "entry skipped: open at or above the 5-day average (target already reached)": 324,
+      "sizing gives under 1 share": 63,
+      "entry skipped: open at or below the stop (gap over 2 ATR)": 34
+    },
+    "skipped_signals_total": 15532,
+    "trade_gaps_by_reason": {},
+    "trade_gaps_total": 0,
+    "as_traded_skipped_by_reason": {
+      "as-traded: 2 new entries already taken on <date>": 17163,
+      "as-traded: 6 positions already open on <date>": 1965
+    },
+    "excluded_days_by_reason": {
+      "excluded day: insufficient history": 7875,
+      "excluded day: missing or unusable bar in the 200-session window": 1133
+    },
+    "excluded_days_total": 9008
+  },
+  "survivorship": {
+    "member_days": 877438,
+    "not_servable_member_days": 58049,
+    "not_servable_share": 0.06615738092036133,
+    "limit": 0.03,
+    "not_servable": {
+      "ABMD": {
+        "member_days": 1002,
+        "reason": "acquired: IBKR has no contract for ABMD"
+      },
+      "AES": {
+        "member_days": 1741,
+        "reason": "unknown: IBKR has no contract for AES"
+      },
+      "AGN": {
+        "member_days": 342,
+        "reason": "acquired: IBKR has no contract for AGN"
+      },
+      "ALXN": {
+        "member_days": 642,
+        "reason": "acquired: IBKR has no contract for ALXN"
+      },
+      "ANSS": {
+        "member_days": 1644,
+        "reason": "acquired: IBKR's ANSS is 'LEVERAGE SHARE 1X SH ANT ETF', not 'Ansys' (reused ticker)"
+      },
+      "APC": {
+        "member_days": 152,
+        "reason": "acquired: IBKR's APC is 'ARKO PETROLEUM CORP', not 'Anadarko Petroleum' (reused ticker)"
+      },
+      "ATVI": {
+        "member_days": 1207,
+        "reason": "acquired: IBKR has no contract for ATVI"
+      },
+      "AVB": {
+        "member_days": 1741,
+        "reason": "acquired: IBKR has no contract for AVB"
+      },
+      "CELG": {
+        "member_days": 225,
+        "reason": "acquired: IBKR has no contract for CELG"
+      },
+      "CERN": {
+        "member_days": 865,
+        "reason": "acquired: IBKR has no contract for CERN"
+      },
+      "CMA": {
+        "member_days": 1377,
+        "reason": "unknown: IBKR has no contract for CMA"
+      },
+      "CTLT": {
+        "member_days": 1071,
+        "reason": "acquired: IBKR has no contract for CTLT"
+      },
+      "CTRA": {
+        "member_days": 1741,
+        "reason": "acquired: IBKR has no contract for CTRA"
+      },
+      "CTXS": {
+        "member_days": 945,
+        "reason": "acquired: IBKR has no contract for CTXS"
+      },
+      "CXO": {
+        "member_days": 517,
+        "reason": "acquired: IBKR has no contract for CXO"
+      },
+      "DAY": {
+        "member_days": 1057,
+        "reason": "acquired: IBKR has no contract for DAY"
+      },
+      "DFS": {
+        "member_days": 1603,
+        "reason": "acquired: IBKR has no contract for DFS"
+      },
+      "DISCA": {
+        "member_days": 825,
+        "reason": "acquired: IBKR has no contract for DISCA"
+      },
+      "DISCK": {
+        "member_days": 825,
+        "reason": "acquired: IBKR has no contract for DISCK"
+      },
+      "DISH": {
+        "member_days": 1123,
+        "reason": "unknown: IBKR has no contract for DISH"
+      },
+      "DRE": {
+        "member_days": 945,
+        "reason": "acquired: IBKR has no contract for DRE"
+      },
+      "EA": {
+        "member_days": 1741,
+        "reason": "acquired: IBKR has no contract for EA"
+      },
+      "ETFC": {
+        "member_days": 445,
+        "reason": "acquired: IBKR has no contract for ETFC"
+      },
+      "FL": {
+        "member_days": 152,
+        "reason": "unknown: IBKR has no contract for FL"
+      },
+      "FLIR": {
+        "member_days": 596,
+        "reason": "acquired: IBKR has no contract for FLIR"
+      },
+      "FRC": {
+        "member_days": 1092,
+        "reason": "delisted: IBKR has no contract for FRC"
+      },
+      "HBI": {
+        "member_days": 748,
+        "reason": "unknown: IBKR has no contract for HBI"
+      },
+      "HES": {
+        "member_days": 1647,
+        "reason": "acquired: IBKR has no contract for HES"
+      },
+      "HFC": {
+        "member_days": 610,
+        "reason": "unknown: IBKR has no contract for HFC"
+      },
+      "HOLX": {
+        "member_days": 1741,
+        "reason": "acquired: IBKR has no contract for HOLX"
+      },
+      "INFO": {
+        "member_days": 797,
+        "reason": "acquired: IBKR's INFO is 'HARBOR PANAGORA DYC LCC ETF', not 'IHS Markit' (reused ticker)"
+      },
+      "IPG": {
+        "member_days": 1737,
+        "reason": "acquired: IBKR has no contract for IPG"
+      },
+      "JNPR": {
+        "member_days": 1637,
+        "reason": "acquired: IBKR has no contract for JNPR"
+      },
+      "JWN": {
+        "member_days": 370,
+        "reason": "unknown: IBKR has no contract for JWN"
+      },
+      "K": {
+        "member_days": 1741,
+        "reason": "acquired: IBKR has no contract for K"
+      },
+      "KSU": {
+        "member_days": 744,
+        "reason": "acquired: IBKR has no contract for KSU"
+      },
+      "KVUE": {
+        "member_days": 571,
+        "reason": "acquired: IBKR has no contract for KVUE"
+      },
+      "LEG": {
+        "member_days": 748,
+        "reason": "unknown: IBKR has no contract for LEG"
+      },
+      "LLL": {
+        "member_days": 124,
+        "reason": "acquired: IBKR has no contract for LLL"
+      },
+      "MRO": {
+        "member_days": 1486,
+        "reason": "acquired: IBKR has no contract for MRO"
+      },
+      "MXIM": {
+        "member_days": 670,
+        "reason": "acquired: IBKR has no contract for MXIM"
+      },
+      "NBL": {
+        "member_days": 448,
+        "reason": "acquired: IBKR has no contract for NBL"
+      },
+      "NFX": {
+        "member_days": 31,
+        "reason": "acquired: IBKR's NFX is 'CORGI NFLX 2X DAILY ETF', not 'Newfield Exploration' (reused ticker)"
+      },
+      "NLSN": {
+        "member_days": 952,
+        "reason": "acquired: IBKR has no contract for NLSN"
+      },
+      "PBCT": {
+        "member_days": 820,
+        "reason": "acquired: IBKR has no contract for PBCT"
+      },
+      "PXD": {
+        "member_days": 1346,
+        "reason": "acquired: IBKR has no contract for PXD"
+      },
+      "QRVO": {
+        "member_days": 1504,
+        "reason": "unknown: IBKR has no contract for QRVO"
+      },
+      "RHT": {
+        "member_days": 133,
+        "reason": "acquired: IBKR has no contract for RHT"
+      },
+      "RTN": {
+        "member_days": 317,
+        "reason": "acquired: IBKR has no contract for RTN"
+      },
+      "SEE": {
+        "member_days": 1249,
+        "reason": "unknown: IBKR has no contract for SEE"
+      },
+      "SIVB": {
+        "member_days": 1057,
+        "reason": "delisted: IBKR has no contract for SIVB"
+      },
+      "STI": {
+        "member_days": 236,
+        "reason": "acquired: IBKR's STI is 'SOLIDION TECHNOLOGY INC', not 'SunTrust Banks' (reused ticker)"
+      },
+      "TECH": {
+        "member_days": 1071,
+        "reason": "unknown: IBKR has no contract for TECH"
+      },
+      "TFCF": {
+        "member_days": 53,
+        "reason": "unknown: IBKR has no contract for TFCF"
+      },
+      "TFCFA": {
+        "member_days": 53,
+        "reason": "unknown: IBKR has no contract for TFCFA"
+      },
+      "TIF": {
+        "member_days": 508,
+        "reason": "acquired: IBKR has no contract for TIF"
+      },
+      "TSS": {
+        "member_days": 182,
+        "reason": "acquired: IBKR has no contract for TSS"
+      },
+      "TWTR": {
+        "member_days": 966,
+        "reason": "acquired: IBKR has no contract for TWTR"
+      },
+      "VAR": {
+        "member_days": 578,
+        "reason": "acquired: IBKR has no contract for VAR"
+      },
+      "VIAB": {
+        "member_days": 234,
+        "reason": "acquired: IBKR has no contract for VIAB"
+      },
+      "WBA": {
+        "member_days": 1673,
+        "reason": "acquired: IBKR has no contract for WBA"
+      },
+      "WBD": {
+        "member_days": 916,
+        "reason": "acquired: IBKR has no contract for WBD"
+      },
+      "WCG": {
+        "member_days": 269,
+        "reason": "acquired: IBKR has no contract for WCG"
+      },
+      "WRK": {
+        "member_days": 1386,
+        "reason": "unknown: IBKR has no contract for WRK"
+      },
+      "XEC": {
+        "member_days": 293,
+        "reason": "acquired: IBKR has no contract for XEC"
+      },
+      "XLNX": {
+        "member_days": 787,
+        "reason": "acquired: IBKR has no contract for XLNX"
+      }
+    },
+    "fill_in": {
+      "added_trades": 1514,
+      "average_r": -0.05842489418318046,
+      "ci_low": -0.09529329296354687,
+      "average_r_at_0_02": -0.06444151122398335,
+      "passes": false
+    },
+    "today_list": {
+      "trades": 22142,
+      "sessions": 1252,
+      "average_r": 0.007889443794936751,
+      "ci_low": -0.02926900577782829,
+      "ci_high": 0.0432398707275835,
+      "average_r_at_0_02": 0.0015794930455914928,
+      "win_rate": 0.556724776442959,
+      "average_win_r": 0.41183864671828174,
+      "average_loss_r": -0.5001068081604539,
+      "holding_days": 1.7967211633998736,
+      "symbols": 503,
+      "difference_average_r": -0.0003778122069899043
+    }
+  },
+  "events": {
+    "signals": 36907,
+    "skipped_by_recent_filing": 2435,
+    "skipped_by_predicted_schedule": 5036,
+    "unscheduled_trades": 75,
+    "unscheduled_average_r": 0.14013694059927934,
+    "unscheduled_rows": [
+      {
+        "symbol": "AEE",
+        "session": "2020-02-24",
+        "filing": "2020-02-26T07:41:38-05:00",
+        "net_r": 0.11270469282338719
+      },
+      {
+        "symbol": "AEE",
+        "session": "2020-02-25",
+        "filing": "2020-02-26T07:41:38-05:00",
+        "net_r": 0.12176656151419558
+      },
+      {
+        "symbol": "AEP",
+        "session": "2021-07-21",
+        "filing": "2021-07-22T07:01:20-04:00",
+        "net_r": 0.400055111600992
+      },
+      {
+        "symbol": "ALB",
+        "session": "2021-01-29",
+        "filing": "2021-02-02T16:15:04-05:00",
+        "net_r": 0.03206638395895503
+      },
+      {
+        "symbol": "APO",
+        "session": "2024-12-30",
+        "filing": "2025-01-02T16:30:24-05:00",
+        "net_r": 0.1811122831692452
+      },
+      {
+        "symbol": "APO",
+        "session": "2024-12-31",
+        "filing": "2025-01-02T16:30:24-05:00",
+        "net_r": 0.1649803484172509
+      },
+      {
+        "symbol": "BIIB",
+        "session": "2025-10-10",
+        "filing": "2025-10-14T16:19:10-04:00",
+        "net_r": -0.45134203028939873
+      },
+      {
+        "symbol": "BIIB",
+        "session": "2025-10-13",
+        "filing": "2025-10-14T16:19:10-04:00",
+        "net_r": -0.1302017654476671
+      },
+      {
+        "symbol": "BKR",
+        "session": "2023-10-25",
+        "filing": "2023-10-25T17:04:58-04:00",
+        "net_r": 0.40295190868263475
+      },
+      {
+        "symbol": "BKR",
+        "session": "2024-07-24",
+        "filing": "2024-07-25T17:10:57-04:00",
+        "net_r": 0.7678182214472538
+      },
+      {
+        "symbol": "BKR",
+        "session": "2025-01-28",
+        "filing": "2025-01-30T17:10:06-05:00",
+        "net_r": 1.185770693609732
+      },
+      {
+        "symbol": "BKR",
+        "session": "2025-01-29",
+        "filing": "2025-01-30T17:10:06-05:00",
+        "net_r": 0.712234706616729
+      },
+      {
+        "symbol": "BRK.B",
+        "session": "2020-08-17",
+        "filing": "2020-08-17T16:05:57-04:00",
+        "net_r": 0.05987899019403296
+      },
+      {
+        "symbol": "BRO",
+        "session": "2024-10-28",
+        "filing": "2024-10-28T17:06:36-04:00",
+        "net_r": 0.4161386507640701
+      },
+      {
+        "symbol": "CDNS",
+        "session": "2021-02-22",
+        "filing": "2021-02-22T16:06:20-05:00",
+        "net_r": 0.28887861845071694
+      },
+      {
+        "symbol": "COF",
+        "session": "2021-01-26",
+        "filing": "2021-01-26T16:05:37-05:00",
+        "net_r": 0.20362706913339826
+      },
+      {
+        "symbol": "CPAY",
+        "session": "2019-11-05",
+        "filing": "2019-11-06T16:07:27-05:00",
+        "net_r": -0.34133580483138004
+      },
+      {
+        "symbol": "CSCO",
+        "session": "2021-08-18",
+        "filing": "2021-08-18T16:10:56-04:00",
+        "net_r": 2.475982532751092
+      },
+      {
+        "symbol": "DIS",
+        "session": "2021-05-12",
+        "filing": "2021-05-13T16:08:04-04:00",
+        "net_r": -1.0091092458845727
+      },
+      {
+        "symbol": "DOV",
+        "session": "2024-10-07",
+        "filing": "2024-10-10T16:30:51-04:00",
+        "net_r": 0.5101304548603094
+      },
+      {
+        "symbol": "DOV",
+        "session": "2024-10-08",
+        "filing": "2024-10-10T16:30:51-04:00",
+        "net_r": 1.1700081833060556
+      },
+      {
+        "symbol": "DOV",
+        "session": "2024-10-09",
+        "filing": "2024-10-10T16:30:51-04:00",
+        "net_r": 0.8225607481997878
+      },
+      {
+        "symbol": "DTE",
+        "session": "2021-02-17",
+        "filing": "2021-02-19T06:42:27-05:00",
+        "net_r": -0.10890410274514689
+      },
+      {
+        "symbol": "EFX",
+        "session": "2019-05-08",
+        "filing": "2019-05-10T06:37:32-04:00",
+        "net_r": -1.016452481140301
+      },
+      {
+        "symbol": "EQIX",
+        "session": "2023-05-03",
+        "filing": "2023-05-03T16:07:03-04:00",
+        "net_r": 0.8885761496667227
+      },
+      {
+        "symbol": "EQT",
+        "session": "2025-01-27",
+        "filing": "2025-01-30T16:15:19-05:00",
+        "net_r": 0.733864157316926
+      },
+      {
+        "symbol": "ES",
+        "session": "2025-10-13",
+        "filing": "2025-10-14T06:48:19-04:00",
+        "net_r": 0.5962962962962963
+      },
+      {
+        "symbol": "EVRG",
+        "session": "2020-02-28",
+        "filing": "2020-03-02T06:06:37-05:00",
+        "net_r": 0.6097404742125649
+      },
+      {
+        "symbol": "EXC",
+        "session": "2021-02-22",
+        "filing": "2021-02-24T06:57:33-05:00",
+        "net_r": -1.0201842941393748
+      },
+      {
+        "symbol": "EXPE",
+        "session": "2021-05-05",
+        "filing": "2021-05-06T16:05:05-04:00",
+        "net_r": 0.34295171148142684
+      },
+      {
+        "symbol": "F",
+        "session": "2025-07-30",
+        "filing": "2025-07-30T16:08:33-04:00",
+        "net_r": 0.046511627906976744
+      },
+      {
+        "symbol": "FANG",
+        "session": "2024-01-09",
+        "filing": "2024-01-10T16:00:44-05:00",
+        "net_r": 0.20683572216097024
+      },
+      {
+        "symbol": "FANG",
+        "session": "2024-01-10",
+        "filing": "2024-01-10T16:00:44-05:00",
+        "net_r": 0.23774088914329328
+      },
+      {
+        "symbol": "FANG",
+        "session": "2024-08-05",
+        "filing": "2024-08-05T16:06:41-04:00",
+        "net_r": -0.07857304557802595
+      },
+      {
+        "symbol": "FTV",
+        "session": "2025-02-05",
+        "filing": "2025-02-07T07:37:04-05:00",
+        "net_r": -0.23704130568366236
+      },
+      {
+        "symbol": "GS",
+        "session": "2020-07-22",
+        "filing": "2020-07-24T07:04:33-04:00",
+        "net_r": -0.30171073094867806
+      },
+      {
+        "symbol": "HLT",
+        "session": "2021-01-15",
+        "filing": "2021-01-19T08:24:15-05:00",
+        "net_r": -0.5866026711185309
+      },
+      {
+        "symbol": "HLT",
+        "session": "2024-08-02",
+        "filing": "2024-08-07T06:02:17-04:00",
+        "net_r": 0.8991335123260923
+      },
+      {
+        "symbol": "HLT",
+        "session": "2024-08-05",
+        "filing": "2024-08-07T06:02:17-04:00",
+        "net_r": 0.07532624710587245
+      },
+      {
+        "symbol": "HON",
+        "session": "2023-12-08",
+        "filing": "2023-12-11T07:00:05-05:00",
+        "net_r": 0.8049691248120749
+      },
+      {
+        "symbol": "HON",
+        "session": "2024-07-09",
+        "filing": "2024-07-10T07:01:48-04:00",
+        "net_r": 0.6124588201265793
+      },
+      {
+        "symbol": "IRM",
+        "session": "2021-02-19",
+        "filing": "2021-02-24T06:12:21-05:00",
+        "net_r": 1.2542767815007079
+      },
+      {
+        "symbol": "IRM",
+        "session": "2021-02-22",
+        "filing": "2021-02-24T06:12:21-05:00",
+        "net_r": 1.1351398953301126
+      },
+      {
+        "symbol": "KLAC",
+        "session": "2019-08-05",
+        "filing": "2019-08-05T16:22:53-04:00",
+        "net_r": 0.13756666008295476
+      },
+      {
+        "symbol": "LHX",
+        "session": "2019-07-01",
+        "filing": "2019-07-01T16:11:22-04:00",
+        "net_r": 0.2014747218050903
+      },
+      {
+        "symbol": "MCO",
+        "session": "2024-04-30",
+        "filing": "2024-05-02T07:00:11-04:00",
+        "net_r": 0.8169014084507042
+      },
+      {
+        "symbol": "MLM",
+        "session": "2024-08-05",
+        "filing": "2024-08-08T07:07:08-04:00",
+        "net_r": -0.23743105306536486
+      },
+      {
+        "symbol": "MLM",
+        "session": "2024-08-06",
+        "filing": "2024-08-08T07:07:08-04:00",
+        "net_r": -0.4052739793087693
+      },
+      {
+        "symbol": "MLM",
+        "session": "2024-08-07",
+        "filing": "2024-08-08T07:07:08-04:00",
+        "net_r": -0.17838029416976786
+      },
+      {
+        "symbol": "MSCI",
+        "session": "2021-02-22",
+        "filing": "2021-02-23T08:11:28-05:00",
+        "net_r": 0.10812936512930221
+      },
+      {
+        "symbol": "NOW",
+        "session": "2020-10-28",
+        "filing": "2020-10-28T16:13:43-04:00",
+        "net_r": 0.16687567330999192
+      },
+      {
+        "symbol": "NVDA",
+        "session": "2021-02-23",
+        "filing": "2021-02-24T16:22:27-05:00",
+        "net_r": -0.42944634982851543
+      },
+      {
+        "symbol": "OXY",
+        "session": "2024-07-05",
+        "filing": "2024-07-10T16:15:22-04:00",
+        "net_r": 0.020446735395189004
+      },
+      {
+        "symbol": "PFE",
+        "session": "2022-04-18",
+        "filing": "2022-04-20T16:41:43-04:00",
+        "net_r": -1.0143759195684159
+      },
+      {
+        "symbol": "PFE",
+        "session": "2022-04-19",
+        "filing": "2022-04-20T16:41:43-04:00",
+        "net_r": -0.6246890547263682
+      },
+      {
+        "symbol": "PFE",
+        "session": "2022-04-20",
+        "filing": "2022-04-20T16:41:43-04:00",
+        "net_r": -0.5564307384007348
+      },
+      {
+        "symbol": "REGN",
+        "session": "2023-10-02",
+        "filing": "2023-10-05T16:04:38-04:00",
+        "net_r": 0.8520990108381845
+      },
+      {
+        "symbol": "REGN",
+        "session": "2023-10-03",
+        "filing": "2023-10-05T16:04:38-04:00",
+        "net_r": 0.7112331181265145
+      },
+      {
+        "symbol": "SHW",
+        "session": "2022-01-10",
+        "filing": "2022-01-14T07:07:55-05:00",
+        "net_r": -1.0086776859504132
+      },
+      {
+        "symbol": "SWKS",
+        "session": "2019-08-02",
+        "filing": "2019-08-07T16:19:03-04:00",
+        "net_r": -0.1809864757358791
+      },
+      {
+        "symbol": "SYK",
+        "session": "2023-08-01",
+        "filing": "2023-08-03T16:12:11-04:00",
+        "net_r": 0.6370981038746909
+      },
+      {
+        "symbol": "SYK",
+        "session": "2023-08-02",
+        "filing": "2023-08-03T16:12:11-04:00",
+        "net_r": 1.1512552821277653
+      },
+      {
+        "symbol": "TFC",
+        "session": "2020-01-27",
+        "filing": "2020-01-30T06:09:50-05:00",
+        "net_r": -1.142146854658564
+      },
+      {
+        "symbol": "TFC",
+        "session": "2020-01-29",
+        "filing": "2020-01-30T06:09:50-05:00",
+        "net_r": -1.043371384314914
+      },
+      {
+        "symbol": "UPS",
+        "session": "2023-08-04",
+        "filing": "2023-08-08T06:07:20-04:00",
+        "net_r": -0.21662699139351768
+      },
+      {
+        "symbol": "URI",
+        "session": "2020-10-27",
+        "filing": "2020-10-28T16:29:35-04:00",
+        "net_r": 1.2500486854917234
+      },
+      {
+        "symbol": "URI",
+        "session": "2020-10-28",
+        "filing": "2020-10-28T16:29:35-04:00",
+        "net_r": 0.14663123339065187
+      },
+      {
+        "symbol": "URI",
+        "session": "2025-01-29",
+        "filing": "2025-01-29T16:25:19-05:00",
+        "net_r": 0.3174149781308578
+      },
+      {
+        "symbol": "VRTX",
+        "session": "2023-02-03",
+        "filing": "2023-02-07T16:07:17-05:00",
+        "net_r": 0.2141885766092475
+      },
+      {
+        "symbol": "WAT",
+        "session": "2020-01-31",
+        "filing": "2020-02-04T07:00:43-05:00",
+        "net_r": -0.5322333168094799
+      },
+      {
+        "symbol": "WAT",
+        "session": "2025-02-11",
+        "filing": "2025-02-12T06:03:07-05:00",
+        "net_r": -1.0601851851851851
+      },
+      {
+        "symbol": "WELL",
+        "session": "2022-05-06",
+        "filing": "2022-05-10T16:28:50-04:00",
+        "net_r": -0.17371752165223184
+      },
+      {
+        "symbol": "WELL",
+        "session": "2022-05-09",
+        "filing": "2022-05-10T16:28:50-04:00",
+        "net_r": -0.03773041851459372
+      },
+      {
+        "symbol": "WELL",
+        "session": "2022-05-10",
+        "filing": "2022-05-10T16:28:50-04:00",
+        "net_r": 0.4390504340828549
+      },
+      {
+        "symbol": "WYNN",
+        "session": "2019-05-07",
+        "filing": "2019-05-09T16:14:42-04:00",
+        "net_r": -1.0094703096967736
+      }
+    ],
+    "kept_in_results": true
+  },
+  "data": {
+    "member_days": 877438,
+    "servable_member_days": 819389,
+    "missing_bar_member_days": 4275,
+    "missing_bar_share": 0.005217302160512284,
+    "missing_bar_limit": 0.01,
+    "members": 648,
+    "earnings_no_cik_members": 145,
+    "earnings_thin_only_members": 26,
+    "earnings_thin_members": 171,
+    "earnings_thin_share": 0.2638888888888889,
+    "earnings_thin_limit": 0.02,
+    "earnings_no_cik": [
+      "AAL: no CIK in the committed constituents table (not a member on the list's date)",
+      "AAP: no CIK in the committed constituents table (not a member on the list's date)",
+      "ABMD: no CIK in the committed constituents table (not a member on the list's date)",
+      "AGN: no CIK in the committed constituents table (not a member on the list's date)",
+      "AIV: no CIK in the committed constituents table (not a member on the list's date)",
+      "ALK: no CIK in the committed constituents table (not a member on the list's date)",
+      "ALXN: no CIK in the committed constituents table (not a member on the list's date)",
+      "AMG: no CIK in the committed constituents table (not a member on the list's date)",
+      "AMTM: no CIK in the committed constituents table (not a member on the list's date)",
+      "ANSS: no CIK in the committed constituents table (not a member on the list's date)",
+      "APC: no CIK in the committed constituents table (not a member on the list's date)",
+      "ATVI: no CIK in the committed constituents table (not a member on the list's date)",
+      "AVB: no CIK in the committed constituents table (not a member on the list's date)",
+      "BBWI: no CIK in the committed constituents table (not a member on the list's date)",
+      "BFH: no CIK in the committed constituents table (not a member on the list's date)",
+      "BHF: no CIK in the committed constituents table (not a member on the list's date)",
+      "BIO: no CIK in the committed constituents table (not a member on the list's date)",
+      "BLDR: no CIK in the committed constituents table (not a member on the list's date)",
+      "BWA: no CIK in the committed constituents table (not a member on the list's date)",
+      "CAG: no CIK in the committed constituents table (not a member on the list's date)",
+      "CE: no CIK in the committed constituents table (not a member on the list's date)",
+      "CELG: no CIK in the committed constituents table (not a member on the list's date)",
+      "CERN: no CIK in the committed constituents table (not a member on the list's date)",
+      "CMA: no CIK in the committed constituents table (not a member on the list's date)",
+      "COTY: no CIK in the committed constituents table (not a member on the list's date)",
+      "CPB: no CIK in the committed constituents table (not a member on the list's date)",
+      "CPRI: no CIK in the committed constituents table (not a member on the list's date)",
+      "CTLT: no CIK in the committed constituents table (not a member on the list's date)",
+      "CTRA: no CIK in the committed constituents table (not a member on the list's date)",
+      "CTVA: no CIK in the committed constituents table (not a member on the list's date)",
+      "CTXS: no CIK in the committed constituents table (not a member on the list's date)",
+      "CXO: no CIK in the committed constituents table (not a member on the list's date)",
+      "CZR: no CIK in the committed constituents table (not a member on the list's date)",
+      "DAY: no CIK in the committed constituents table (not a member on the list's date)",
+      "DFS: no CIK in the committed constituents table (not a member on the list's date)",
+      "DISCA: no CIK in the committed constituents table (not a member on the list's date)",
+      "DISCK: no CIK in the committed constituents table (not a member on the list's date)",
+      "DISH: no CIK in the committed constituents table (not a member on the list's date)",
+      "DRE: no CIK in the committed constituents table (not a member on the list's date)",
+      "DXC: no CIK in the committed constituents table (not a member on the list's date)",
+      "EA: no CIK in the committed constituents table (not a member on the list's date)",
+      "EMN: no CIK in the committed constituents table (not a member on the list's date)",
+      "ENPH: no CIK in the committed constituents table (not a member on the list's date)",
+      "EPAM: no CIK in the committed constituents table (not a member on the list's date)",
+      "ETFC: no CIK in the committed constituents table (not a member on the list's date)",
+      "ETSY: no CIK in the committed constituents table (not a member on the list's date)",
+      "FBIN: no CIK in the committed constituents table (not a member on the list's date)",
+      "FL: no CIK in the committed constituents table (not a member on the list's date)",
+      "FLIR: no CIK in the committed constituents table (not a member on the list's date)",
+      "FLR: no CIK in the committed constituents table (not a member on the list's date)",
+      "FLS: no CIK in the committed constituents table (not a member on the list's date)",
+      "FMC: no CIK in the committed constituents table (not a member on the list's date)",
+      "FRC: no CIK in the committed constituents table (not a member on the list's date)",
+      "FTI: no CIK in the committed constituents table (not a member on the list's date)",
+      "GAP: no CIK in the committed constituents table (not a member on the list's date)",
+      "GT: no CIK in the committed constituents table (not a member on the list's date)",
+      "HBI: no CIK in the committed constituents table (not a member on the list's date)",
+      "HES: no CIK in the committed constituents table (not a member on the list's date)",
+      "HFC: no CIK in the committed constituents table (not a member on the list's date)",
+      "HOG: no CIK in the committed constituents table (not a member on the list's date)",
+      "HOLX: no CIK in the committed constituents table (not a member on the list's date)",
+      "HP: no CIK in the committed constituents table (not a member on the list's date)",
+      "HRB: no CIK in the committed constituents table (not a member on the list's date)",
+      "INFO: no CIK in the committed constituents table (not a member on the list's date)",
+      "IPG: no CIK in the committed constituents table (not a member on the list's date)",
+      "IPGP: no CIK in the committed constituents table (not a member on the list's date)",
+      "JEF: no CIK in the committed constituents table (not a member on the list's date)",
+      "JNPR: no CIK in the committed constituents table (not a member on the list's date)",
+      "JWN: no CIK in the committed constituents table (not a member on the list's date)",
+      "K: no CIK in the committed constituents table (not a member on the list's date)",
+      "KMX: no CIK in the committed constituents table (not a member on the list's date)",
+      "KSS: no CIK in the committed constituents table (not a member on the list's date)",
+      "KSU: no CIK in the committed constituents table (not a member on the list's date)",
+      "KVUE: no CIK in the committed constituents table (not a member on the list's date)",
+      "LEG: no CIK in the committed constituents table (not a member on the list's date)",
+      "LKQ: no CIK in the committed constituents table (not a member on the list's date)",
+      "LLL: no CIK in the committed constituents table (not a member on the list's date)",
+      "LNC: no CIK in the committed constituents table (not a member on the list's date)",
+      "LUMN: no CIK in the committed constituents table (not a member on the list's date)",
+      "LW: no CIK in the committed constituents table (not a member on the list's date)",
+      "M: no CIK in the committed constituents table (not a member on the list's date)",
+      "MAC: no CIK in the committed constituents table (not a member on the list's date)",
+      "MAT: no CIK in the committed constituents table (not a member on the list's date)",
+      "MBC: no CIK in the committed constituents table (not a member on the list's date)",
+      "MHK: no CIK in the committed constituents table (not a member on the list's date)",
+      "MKTX: no CIK in the committed constituents table (not a member on the list's date)",
+      "MOH: no CIK in the committed constituents table (not a member on the list's date)",
+      "MRO: no CIK in the committed constituents table (not a member on the list's date)",
+      "MTCH: no CIK in the committed constituents table (not a member on the list's date)",
+      "MXIM: no CIK in the committed constituents table (not a member on the list's date)",
+      "NBL: no CIK in the committed constituents table (not a member on the list's date)",
+      "NFX: no CIK in the committed constituents table (not a member on the list's date)",
+      "NKTR: no CIK in the committed constituents table (not a member on the list's date)",
+      "NLSN: no CIK in the committed constituents table (not a member on the list's date)",
+      "NOV: no CIK in the committed constituents table (not a member on the list's date)",
+      "NWL: no CIK in the committed constituents table (not a member on the list's date)",
+      "OGN: no CIK in the committed constituents table (not a member on the list's date)",
+      "PAYC: no CIK in the committed constituents table (not a member on the list's date)",
+      "PBCT: no CIK in the committed constituents table (not a member on the list's date)",
+      "PENN: no CIK in the committed constituents table (not a member on the list's date)",
+      "POOL: no CIK in the committed constituents table (not a member on the list's date)",
+      "PRGO: no CIK in the committed constituents table (not a member on the list's date)",
+      "PVH: no CIK in the committed constituents table (not a member on the list's date)",
+      "PXD: no CIK in the committed constituents table (not a member on the list's date)",
+      "QRVO: no CIK in the committed constituents table (not a member on the list's date)",
+      "RHI: no CIK in the committed constituents table (not a member on the list's date)",
+      "RHT: no CIK in the committed constituents table (not a member on the list's date)",
+      "RKT: no CIK in the committed constituents table (not a member on the list's date)",
+      "RTN: no CIK in the committed constituents table (not a member on the list's date)",
+      "SBNY: no CIK in the committed constituents table (not a member on the list's date)",
+      "SEDG: no CIK in the committed constituents table (not a member on the list's date)",
+      "SEE: no CIK in the committed constituents table (not a member on the list's date)",
+      "SIVB: no CIK in the committed constituents table (not a member on the list's date)",
+      "SLG: no CIK in the committed constituents table (not a member on the list's date)",
+      "SN: no CIK in the committed constituents table (not a member on the list's date)",
+      "SOLS: no CIK in the committed constituents table (not a member on the list's date)",
+      "STI: no CIK in the committed constituents table (not a member on the list's date)",
+      "TAP: no CIK in the committed constituents table (not a member on the list's date)",
+      "TFCF: no CIK in the committed constituents table (not a member on the list's date)",
+      "TFCFA: no CIK in the committed constituents table (not a member on the list's date)",
+      "TFX: no CIK in the committed constituents table (not a member on the list's date)",
+      "TIF: no CIK in the committed constituents table (not a member on the list's date)",
+      "TRIP: no CIK in the committed constituents table (not a member on the list's date)",
+      "TSS: no CIK in the committed constituents table (not a member on the list's date)",
+      "TTD: no CIK in the committed constituents table (not a member on the list's date)",
+      "TWTR: no CIK in the committed constituents table (not a member on the list's date)",
+      "UA: no CIK in the committed constituents table (not a member on the list's date)",
+      "UAA: no CIK in the committed constituents table (not a member on the list's date)",
+      "UNM: no CIK in the committed constituents table (not a member on the list's date)",
+      "VAR: no CIK in the committed constituents table (not a member on the list's date)",
+      "VFC: no CIK in the committed constituents table (not a member on the list's date)",
+      "VIAB: no CIK in the committed constituents table (not a member on the list's date)",
+      "VNO: no CIK in the committed constituents table (not a member on the list's date)",
+      "VNT: no CIK in the committed constituents table (not a member on the list's date)",
+      "WBA: no CIK in the committed constituents table (not a member on the list's date)",
+      "WBD: no CIK in the committed constituents table (not a member on the list's date)",
+      "WCG: no CIK in the committed constituents table (not a member on the list's date)",
+      "WHR: no CIK in the committed constituents table (not a member on the list's date)",
+      "WRK: no CIK in the committed constituents table (not a member on the list's date)",
+      "WU: no CIK in the committed constituents table (not a member on the list's date)",
+      "XEC: no CIK in the committed constituents table (not a member on the list's date)",
+      "XLNX: no CIK in the committed constituents table (not a member on the list's date)",
+      "XRAY: no CIK in the committed constituents table (not a member on the list's date)",
+      "XRX: no CIK in the committed constituents table (not a member on the list's date)",
+      "ZION: no CIK in the committed constituents table (not a member on the list's date)"
+    ],
+    "earnings_thin": [
+      "AES: 36 filings since 2017; first failing 12 months starts 2021-11-04 with 2 filings",
+      "ALL: 48 filings since 2017; first failing 12 months starts 2019-05-02 with 2 filings",
+      "APA: 28 filings since 2017; first failing 12 months starts 2019-01-02 with 0 filings",
+      "BG: 12 filings since 2017; first failing 12 months starts 2023-03-15 with 1 filings",
+      "BIIB: 44 filings since 2017; first failing 12 months starts 2019-01-30 with 2 filings",
+      "BLK: 9 filings since 2017; first failing 12 months starts 2019-01-02 with 0 filings",
+      "BRK.B: 36 filings since 2017; first failing 12 months starts 2022-05-05 with 2 filings",
+      "BRO: 40 filings since 2017; first failing 12 months starts 2022-07-26 with 2 filings",
+      "C: 42 filings since 2017; first failing 12 months starts 2024-01-13 with 2 filings",
+      "CL: 39 filings since 2017; first failing 12 months starts 2024-01-27 with 2 filings",
+      "CPT: 39 filings since 2017; first failing 12 months starts 2022-07-29 with 2 filings",
+      "EXC: 39 filings since 2017; first failing 12 months starts 2021-05-06 with 2 filings",
+      "GEV: 10 filings since 2017; first failing 12 months starts 2025-01-23 with 2 filings",
+      "ITW: 39 filings since 2017; first failing 12 months starts 2021-05-01 with 2 filings",
+      "MCK: 41 filings since 2017; first failing 12 months starts 2019-05-09 with 2 filings",
+      "NUE: 39 filings since 2017; first failing 12 months starts 2019-04-24 with 2 filings",
+      "ORLY: 40 filings since 2017; first failing 12 months starts 2019-07-25 with 2 filings",
+      "PSX: 41 filings since 2017; first failing 12 months starts 2023-10-28 with 2 filings",
+      "RJF: 48 filings since 2017; first failing 12 months starts 2020-10-29 with 2 filings",
+      "ROL: 38 filings since 2017; first failing 12 months starts 2019-01-24 with 2 filings",
+      "ROP: 39 filings since 2017; first failing 12 months starts 2019-07-26 with 2 filings",
+      "SKYD: 5 filings since 2017; first failing 12 months starts 2019-01-02 with 0 filings",
+      "TROW: 22 filings since 2017; first failing 12 months starts 2019-01-02 with 1 filings",
+      "TTWO: 39 filings since 2017; first failing 12 months starts 2022-05-17 with 2 filings",
+      "VTRS: 24 filings since 2017; first failing 12 months starts 2019-01-02 with 0 filings",
+      "XOM: 2 filings since 2017; first failing 12 months starts 2019-01-02 with 0 filings"
+    ],
+    "excluded_days_by_reason": {
+      "excluded day: insufficient history": 7875,
+      "excluded day: missing or unusable bar in the 200-session window": 1133
+    },
+    "excluded_days_total": 9008,
+    "bars_not_used": 0
+  },
+  "caveat": "IBKR documents its TRADES daily bars as split-adjusted, so \"actual\" prices are as of the fetch date; splits are not undone here.",
+  "sessions": 1741
+}
