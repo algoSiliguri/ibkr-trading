@@ -21,6 +21,7 @@ permissions:
   issues: write
   statuses: write
   checks: read
+  actions: read   # to read the test results CI published for the head commit
 jobs:
   targets:
     name: gate-targets

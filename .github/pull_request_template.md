@@ -22,8 +22,11 @@ Closes #
 
 ### Evidence for each acceptance criterion
 
-| Acceptance criterion | Test or observation |
-|---|---|
-|  |  |
+<!-- One row per numbered criterion of the closing issue (AC1, AC2, ...), matched by number. Status must be `met`.
+Evidence: backticked passing test names, or a non-code file (docs, report) this PR changes. The merge gate checks both. -->
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| AC1 | met | `test_name` |
 
 </details>
