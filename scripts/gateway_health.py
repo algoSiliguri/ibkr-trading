@@ -6,6 +6,7 @@ Stdlib only (the dispatcher runs on system python). The probe itself runs in the
 
 import json
 import os
+import signal
 import subprocess
 from pathlib import Path
 
@@ -48,13 +49,19 @@ def needs_check(issues, live_locks, now, log_age) -> bool:
     return waiting or stalled
 
 
-def run_probe(cwd: Path) -> bool:
+def run_probe(cwd: Path):
+    """True / False, or None when this checkout has no probe yet (not a Gateway outage; not counted)."""
+    if not (Path(cwd) / "barstore" / "gateway_probe.py").is_file():
+        return None
+    proc = subprocess.Popen(["uv", "run", "python", "-m", "barstore.gateway_probe"], cwd=cwd, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
-        r = subprocess.run(["uv", "run", "python", "-m", "barstore.gateway_probe"], cwd=cwd, capture_output=True,
-                           text=True, timeout=PROBE_TIMEOUT_S)
-    except (OSError, subprocess.TimeoutExpired):
+        out, _ = proc.communicate(timeout=PROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)  # the whole group, so no probe keeps client ID 97
+        proc.communicate()
         return False
-    return r.returncode == 0 and r.stdout.strip().endswith("ok")
+    return proc.returncode == 0 and out.strip().endswith("ok")
 
 
 def check(state_path, checkout, issues, live_locks, now, log_age, notify, probe=run_probe):
@@ -64,10 +71,16 @@ def check(state_path, checkout, issues, live_locks, now, log_age, notify, probe=
     if not needs_check(issues, live_locks, now, log_age):
         return state["ok"], "gateway not checked (no gateway work waiting)"
     ok = probe(checkout)
+    if ok is None:
+        return state["ok"], "gateway probe unavailable in the dispatcher checkout (not counted as a failure)"
     state, send = record(state, ok)
-    save(state_path, state)
     note = f"gateway probe {'passed' if ok else f'failed ({state['fails']} in a row)'}"
     if send:
-        notify("Gateway login needed", "IB Gateway has not answered a history request 3 times in a row.")
-        note += "; owner notified"
+        try:
+            notify("Gateway login needed", "IB Gateway has not answered a history request 3 times in a row.")
+            note += "; owner notified"
+        except Exception as e:  # stays pending: the next failed check tries again
+            state["notified"] = False
+            note += f"; notification failed ({type(e).__name__}: {e})"
+    save(state_path, state)
     return ok, note

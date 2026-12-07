@@ -119,3 +119,49 @@ def test_two_failures_then_pass_then_failure_does_not_notify(tmp_path):
 def test_corrupt_state_is_fresh(tmp_path):
     (tmp_path / "s.json").write_text("{nope")
     assert gh.load(tmp_path / "s.json") == gh.FRESH
+
+
+def test_failed_notification_stays_pending_and_does_not_abort(tmp_path):
+    def boom(t, m):
+        raise RuntimeError("x")
+    for _ in range(3):
+        gh.check(tmp_path / "s.json", tmp_path, [gw_issue()], {}, 0, lambda l: None, boom, lambda c: False)
+    _, sent = run_check(tmp_path, [gw_issue()], probe=lambda c: False)
+    assert len(sent) == 1
+
+
+def test_missing_probe_is_not_an_outage(tmp_path):
+    (ok, note), sent = run_check(tmp_path, [gw_issue()], probe=lambda c: None)
+    assert ok is False and sent == [] and gh.load(tmp_path / "s.json")["fails"] == 0
+    assert gh.run_probe(tmp_path) is None
+
+
+class FakeIB:
+    calls = {}
+    def __init__(self):
+        from ib_async import Event
+        self.errorEvent, self.requestTimeoutEvent = Event(), Event()
+    def connect(self, host, port, **kw):
+        FakeIB.calls["connect"] = (host, port, kw)
+    def managedAccounts(self):
+        return ["DU1234567"]
+    def reqHistoricalData(self, contract, **kw):
+        FakeIB.calls["req"] = (contract.symbol, kw)
+        return FakeIB.bars
+    def disconnect(self):
+        FakeIB.calls["disc"] = True
+
+
+def test_probe_asks_spy_one_day_readonly_30s_and_empty_answer_fails(monkeypatch):
+    import barstore.gateway_probe as p
+    import barstore.ib_source as src
+    monkeypatch.setattr(src, "IB", FakeIB)
+    FakeIB.bars = [object()]
+    assert p.probe() == "ok"
+    host, port, kw = FakeIB.calls["connect"]
+    assert port == 4002 and kw["readonly"] is True and kw["clientId"] == p.PROBE_CLIENT_ID
+    sym, req = FakeIB.calls["req"]
+    assert sym == "SPY" and req["durationStr"] == "1 D" and req["barSizeSetting"] == "1 day" and req["timeout"] == 30
+    FakeIB.bars = []
+    with pytest.raises(RuntimeError):
+        p.probe()
