@@ -473,7 +473,9 @@ def manage_jobs(gateway: bool, notes: List[str], dry_run: bool, eligible: Option
     active = 0
     for f in sorted(JOBS.glob("*.json")):
         state = run_executor.load(f)
-        if not state or state["status"] == "done" or (state["status"] == "stuck" and state.get("reported")):
+        if not state or state["status"] == "done":
+            continue
+        if state["status"] == "stuck" and state.get("reported") and not run_executor.is_alive(state):
             continue
         if dry_run:
             active += state["status"] not in ("done", "stuck")
@@ -495,7 +497,8 @@ def manage_jobs(gateway: bool, notes: List[str], dry_run: bool, eligible: Option
                      f"with Gateway healthy). Labelled `stuck`. Log: `{state['log']}`.")
             state["reported"] = True
             run_executor.save(f, state)
-        active += state["status"] not in ("done", "stuck")
+        # a stuck job still holds its slot (Gateway client, store lock) until its process group is gone
+        active += state["status"] not in ("done", "stuck") or run_executor.is_alive(state)
     return active
 
 

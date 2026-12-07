@@ -218,3 +218,14 @@ def test_handoff_runs_while_gateway_is_down():
 def test_run_target_line_in_an_agent_ticket_is_not_a_run():
     from scripts import door_check
     assert door_check.issue_type("t", "Type: agent\nRun target: daily-bars") == "agent"
+
+
+def test_stuck_job_with_a_surviving_group_keeps_its_slot_and_is_escalated(tmp_path, monkeypatch):
+    monkeypatch.setattr(dispatch, "JOBS", tmp_path)
+    monkeypatch.setattr(dispatch, "LOGS", tmp_path)
+    monkeypatch.setattr(dispatch.run_executor, "is_alive", lambda st: True)
+    rx.save(tmp_path / "5.json", running(status="stuck", retries=2, log="l", reported=True))
+    ticks = []
+    monkeypatch.setattr(dispatch.run_executor, "tick", lambda f, *a, **k: (ticks.append(f), (rx.load(f), "n"))[1])
+    monkeypatch.setattr(dispatch, "worktree_for", lambda *a: tmp_path)
+    assert dispatch.manage_jobs(True, [], False) == 1 and len(ticks) == 1
