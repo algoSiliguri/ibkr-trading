@@ -391,3 +391,11 @@ def test_local_integrity_failure_is_not_counted_as_a_broker_refusal():
             return [b, b]
     runs = fetch_all(Dup([date(2024, 1, 2)]), SPELLS, CONTRACTS, date(2024, 1, 5), NOW, sleep=lambda s: None)
     assert runs[0].error and not runs[0].refused
+
+
+def test_qualification_timeout_counts_as_a_broker_refusal():
+    class Q(Src):
+        def fetch_daily_bars(self, symbol, *a):
+            raise daily.ContractUnavailable("did not qualify", ["162: Historical Market Data Service error: timed out"])
+    runs = fetch_all(Q(), SPELLS[:1], CONTRACTS, date(2024, 1, 5), NOW, sleep=lambda s: None)
+    assert runs[0].error and runs[0].refused and not runs[0].unservable

@@ -82,6 +82,7 @@ def fetch_all(source, spells, contracts, end: date, fetched_at: datetime, only: 
             if e.errors and all(x.startswith(NO_DATA_CODES) for x in e.errors):
                 run.unservable = f"no daily bars from IBKR: {e.errors[0]}"
             else:
+                run.refused = bool(e.errors)  # IBKR reported errors (e.g. a timeout) while qualifying
                 run.error = f"{type(e).__name__}: {e}"
         except (Exception, SystemExit) as e:
             run.error = f"{type(e).__name__}: {e}"
