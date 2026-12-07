@@ -71,6 +71,31 @@ def test_executable_kwarg_and_shell_lines_are_checked(_no_external_access):
     _no_external_access.clear()
 
 
+def test_positional_executable_and_shell_are_checked(_no_external_access):
+    with pytest.raises(ExternalAccessError, match="'brew'"):
+        subprocess.Popen(["git", "probe"], -1, "/opt/homebrew/bin/brew")
+    with pytest.raises(ExternalAccessError, match="shell command"):
+        subprocess.Popen("git x; brew list", -1, None, None, None, None, None, None, True)
+    assert len(_no_external_access) == 2
+    _no_external_access.clear()
+
+
+def test_stub_under_pytest_basetemp_passes(pytester):
+    guard = Path(__file__).with_name("external_guard.py")
+    pytester.makeconftest(f"exec(compile({guard.read_text()!r}, {str(guard)!r}, 'exec'))")
+    pytester.makepyfile("""
+        import subprocess, os, pathlib
+        def test_x(tmp_path):
+            f = tmp_path / "fakecmd"
+            f.write_text("#!/bin/sh\\nexit 0\\n")
+            f.chmod(0o755)
+            assert subprocess.run([str(f)]).returncode == 0
+    """)
+    base = pytester.path / "custombase"
+    res = pytester.runpytest_subprocess("-p", "no:cacheprovider", f"--basetemp={base}")
+    res.assert_outcomes(passed=1)
+
+
 def test_stubbed_call_passes(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: "stubbed")
     assert subprocess.run(["brew", "install", "x"]) == "stubbed"

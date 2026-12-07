@@ -6,6 +6,7 @@ the error still fails). A test stubs the call (monkeypatch subprocess.run etc.),
 names a harmless executable with @pytest.mark.allow_exec("ps") to pass.
 """
 
+import inspect
 import ipaddress
 import os
 import shlex
@@ -28,14 +29,14 @@ def _allowed(name: str) -> bool:
     return name in ALLOWED_EXECUTABLES or name.startswith("python") or name == os.path.basename(sys.executable)
 
 
-def _is_test_stub(args, shell, env, executable=None) -> bool:
+def _is_test_stub(args, shell, env, executable=None, roots=()) -> bool:
     """An executable the test itself created (under the temp dir), e.g. a fake `claude` on a stub PATH."""
     if shell:
         return False
     first = os.fsdecode(executable or (args if isinstance(args, (str, bytes, os.PathLike)) else args[0]))
     found = shutil.which(first, path=(env or os.environ).get("PATH"))
-    tmp = os.path.realpath(tempfile.gettempdir())
-    return bool(found) and os.path.realpath(found).startswith(tmp + os.sep)
+    real = os.path.realpath(found) if found else ""
+    return any(real.startswith(os.path.realpath(r) + os.sep) for r in (tempfile.gettempdir(), *roots)) and bool(found)
 
 
 def _executable(args, shell, executable=None) -> str:
@@ -65,19 +66,27 @@ def _loopback(address) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _no_external_access(request, monkeypatch):
+def _no_external_access(request, monkeypatch, tmp_path_factory):
     """Yields the list of violations; the guard's meta-test clears it after asserting on it."""
     violations: list[str] = []
     real_init = subprocess.Popen.__init__
     allowed_here = {a for m in request.node.iter_markers("allow_exec") for a in m.args}
 
-    def popen_init(self, args, *a, **k):
-        name = _executable(args, k.get("shell", False), k.get("executable"))
-        if not (_allowed(name) or name in allowed_here or _is_test_stub(args, k.get("shell", False), k.get("env"), k.get("executable"))):
+    sig = inspect.signature(real_init)
+    roots = (str(tmp_path_factory.getbasetemp()),)
+
+    def popen_init(self, *a, **k):
+        try:
+            b = sig.bind(self, *a, **k).arguments
+        except TypeError:
+            return real_init(self, *a, **k)  # bad call; let Popen raise its own error
+        args, shell, executable, env = b["args"], b.get("shell", False), b.get("executable"), b.get("env")
+        name = _executable(args, shell, executable)
+        if not (_allowed(name) or name in allowed_here or _is_test_stub(args, shell, env, executable, roots)):
             msg = f"test ran real external command {name!r}; stub it (allowed: {sorted(ALLOWED_EXECUTABLES)}, python)"
             violations.append(msg)
             raise ExternalAccessError(msg)
-        return real_init(self, args, *a, **k)
+        return real_init(self, *a, **k)
 
     def guarded(real):
         def connect(self, address, *rest):
