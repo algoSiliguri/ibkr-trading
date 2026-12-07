@@ -6,6 +6,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 INSTALLER = SCRIPTS / "install_dispatcher.sh"
 LAUNCHD_PYTHON = "3.9"  # the installer's ProgramArguments use /usr/bin/python3
@@ -46,6 +48,7 @@ def test_installer_copies_every_module_and_sibling_file_the_dispatcher_needs():
     assert not missing, f"install_dispatcher.sh does not copy {sorted(missing)}; the installed dispatcher would crash"
 
 
+@pytest.mark.allow_exec("sh")  # runs the installer script against stub tools (test guard, #118)
 def test_installed_dispatcher_imports_and_loads_under_launchd_python(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
