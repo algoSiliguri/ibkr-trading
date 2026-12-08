@@ -8,12 +8,15 @@ inputs:
   repo:
     default: algoSiliguri/ibkr-trading
     description: GitHub owner/repo
+  max_runs:
+    default: "1"
+    description: Maximum failed max_iterations runs before capping fresh invocations
 
 nodes:
   - id: fetch-issue
     bash: |
       set -euo pipefail
-      export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
       branch=$(git rev-parse --abbrev-ref HEAD)
       case "$branch" in
         main|master|HEAD)
@@ -28,6 +31,30 @@ nodes:
           exit 1
           ;;
       esac
+      if python3 -c '
+      import os, pathlib, sys
+      d = os.environ.get("ADOPTED_" + "RUN_DIR", "")
+      p = pathlib.Path(d) / "artifacts" / "pytest.rc" if d else None
+      sys.exit(0 if (p and p.is_file() and p.read_text().strip() == "0") else 1)
+      '; then
+        : # adopted run already passed pytest; allow recovery
+      else
+        python3 - <<'PY'
+      import json, os, subprocess, sys
+      key = f"build-cap-{os.environ['INPUTS_ISSUE']}"
+      max_runs = int(os.environ.get("INPUTS_MAX_RUNS", "1") or "1")
+      r = subprocess.run(["archon", "state", "get", key], capture_output=True, text=True)
+      if r.returncode != 0:
+          print(f"Refusing to run issue #{os.environ['INPUTS_ISSUE']}: cannot read cap state ({r.stderr.strip() or r.stdout.strip()}).", file=sys.stderr)
+          sys.exit(1)
+      doc = json.loads(r.stdout)
+      val = doc.get("value") or {}
+      exhausted = int(val.get("exhausted_runs", 0))
+      if exhausted >= max_runs:
+          print(f"Refusing to run issue #{os.environ['INPUTS_ISSUE']}: exhausted max_iterations ({exhausted}/{max_runs} capped).", file=sys.stderr)
+          sys.exit(1)
+      PY
+      fi
       gh issue view "$INPUTS_ISSUE" -R "$INPUTS_REPO" --json number,title,body > "$ARTIFACTS_DIR/issue.json"
       if [ -f skills-lock.json ]; then
         shasum -a 256 skills-lock.json | awk '{print $1}' > "$ARTIFACTS_DIR/skills-lock.sha256"
@@ -37,7 +64,7 @@ nodes:
     depends_on: [fetch-issue]
     loop_group:
       until_bash: |
-        test -f "$ARTIFACTS_DIR/pytest.rc" && test "$(cat "$ARTIFACTS_DIR/pytest.rc")" = "0"
+        (test -f "$ARTIFACTS_DIR/pytest.rc" && test "$(cat "$ARTIFACTS_DIR/pytest.rc")" = "0") || test -s "$ARTIFACTS_DIR/decision.txt"
       max_iterations: 4
       fresh_context: true
       nodes:
@@ -75,20 +102,93 @@ nodes:
           depends_on: [implement]
           bash: |
             set +e
-            export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+            export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
             export PYTHONDONTWRITEBYTECODE=1
+            n=$(( $(cat "$ARTIFACTS_DIR/iterations.count" 2>/dev/null || echo 0) + 1 ))
+            echo "$n" > "$ARTIFACTS_DIR/iterations.count"
             uv run pytest --junitxml="$ARTIFACTS_DIR/junit.xml" > "$ARTIFACTS_DIR/pytest.log" 2>&1
             rc=$?
             echo "$rc" > "$ARTIFACTS_DIR/pytest.rc"
             tail -n 30 "$ARTIFACTS_DIR/pytest.log"
             exit 0
 
-  - id: local-review
+  - id: record-exhausted
+    depends_on: [build-and-test]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
+      iters=$(cat "$ARTIFACTS_DIR/iterations.count" 2>/dev/null || echo 0)
+      rc=$(cat "$ARTIFACTS_DIR/pytest.rc" 2>/dev/null || echo "")
+      if [ "$iters" -ge 4 ] && [ "$rc" != "0" ] && [ ! -s "$ARTIFACTS_DIR/decision.txt" ]; then
+        python3 - <<'PY'
+      import json, os, subprocess, sys
+      key = f"build-cap-{os.environ['INPUTS_ISSUE']}"
+      for attempt in range(3):
+          g = subprocess.run(["archon", "state", "get", key], capture_output=True, text=True)
+          if g.returncode != 0:
+              print(f"Failed to read cap state {key}: {g.stderr.strip() or g.stdout.strip()}", file=sys.stderr)
+              sys.exit(1)
+          doc = json.loads(g.stdout)
+          rev = int(doc.get("revision", 0))
+          val = doc.get("value") or {}
+          count = int(val.get("exhausted_runs", 0))
+          payload = json.dumps({"exhausted_runs": count + 1})
+          p = subprocess.run(["archon", "state", "put", key, "--if-revision", str(rev)], input=payload, capture_output=True, text=True)
+          if p.returncode == 0:
+              sys.exit(0)
+          last_err = p.stderr.strip() or p.stdout.strip()
+      print(f"Failed to persist cap state {key} after retries: {last_err}", file=sys.stderr)
+      sys.exit(1)
+      PY
+      fi
+
+  - id: check-blocker
     depends_on: [build-and-test]
     bash: |
       set -euo pipefail
-      export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+      if [ -s "$ARTIFACTS_DIR/decision.txt" ]; then
+        cat "$ARTIFACTS_DIR/decision.txt"
+      else
+        echo "none"
+      fi
+
+  - id: owner-decision
+    depends_on: [check-blocker]
+    when: "$check-blocker.output != 'none'"
+    wait:
+      attention: "$check-blocker.output"
+      form: message
+
+  - id: apply-owner-decision
+    depends_on: [owner-decision]
+    prompt: |
+      The owner answered the blocker on issue #$INPUTS.issue:
+      $owner-decision.output
+
+      Read `$ARTIFACTS_DIR/issue.json` and `$ARTIFACTS_DIR/decision.txt`, implement the owner's decision test-first on the current ticket branch, update `$ARTIFACTS_DIR/summary.txt` and `$ARTIFACTS_DIR/ac-evidence.json` (and `$ARTIFACTS_DIR/result-proof.md` or `$ARTIFACTS_DIR/demo.txt` if applicable), remove `$ARTIFACTS_DIR/decision.txt` unless the PR itself is a decision PR, and stage and commit all repository changes before ending your turn.
+
+  - id: test-after-decision
+    depends_on: [apply-owner-decision]
+    bash: |
+      set -euo pipefail
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
       export PYTHONDONTWRITEBYTECODE=1
+      uv run pytest --junitxml="$ARTIFACTS_DIR/junit.xml" > "$ARTIFACTS_DIR/pytest.log" 2>&1
+      echo "0" > "$ARTIFACTS_DIR/pytest.rc"
+      tail -n 20 "$ARTIFACTS_DIR/pytest.log"
+
+  - id: local-review
+    depends_on: [check-blocker, test-after-decision]
+    trigger_rule: none_failed_min_one_success
+    bash: |
+      set -euo pipefail
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
+      export PYTHONDONTWRITEBYTECODE=1
+      if [ ! -f "$ARTIFACTS_DIR/pytest.rc" ] || [ "$(cat "$ARTIFACTS_DIR/pytest.rc")" != "0" ]; then
+        echo "Tests are not passing (pytest.rc != 0); cannot review or open PR." >&2
+        exit 1
+      fi
       branch=$(git rev-parse --abbrev-ref HEAD)
       if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
         echo "skipped: branch '$branch' already exists on origin (local review runs once before first push)" > "$ARTIFACTS_DIR/local-review.log"
@@ -120,7 +220,7 @@ nodes:
     when: "$local-review.output == 'ran'"
     bash: |
       set -euo pipefail
-      export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
       export PYTHONDONTWRITEBYTECODE=1
       uv run pytest --junitxml="$ARTIFACTS_DIR/junit.xml" > "$ARTIFACTS_DIR/pytest.log" 2>&1
       echo "0" > "$ARTIFACTS_DIR/pytest.rc"
@@ -131,7 +231,7 @@ nodes:
     trigger_rule: none_failed_min_one_success
     bash: |
       set -euo pipefail
-      export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
       export PYTHONDONTWRITEBYTECODE=1
       branch=$(git rev-parse --abbrev-ref HEAD)
       case "$branch" in
