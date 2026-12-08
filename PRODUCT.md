@@ -2,14 +2,15 @@
 
 A personal research and signal tool for US equities. Interactive Brokers (IBKR) is the only broker.
 
-The product finds mechanical trade signals: strategy #1 (opening range breakout and retest) is parked; strategy #2 (pullback in an uptrend) is in research. It tracks how every signal turns out, records the owner's accept or reject decision before the outcome is known, and measures whether that judgment beats the mechanical strategy.
+The product finds mechanical trade signals: strategy #1 (opening range breakout and retest) and strategy #2 (pullback in an uptrend) are parked; strategy #3 (multi-week trend breakout) is in research. It tracks how every signal turns out, records the owner's accept or reject decision before the outcome is known, and measures whether that judgment beats the mechanical strategy.
 
 ## Settled decisions
 
 - **Strategy #1:** a 15-minute opening range, with breakout and retest confirmed on 5-minute bars. Long and short are researched separately. Parked after variant #1 (see Strategy log).
-- **Strategy #2:** a 2–4 day pullback in an uptrend on daily bars, long only, flat by Friday, never held through earnings (see Strategy #2 rules). It fits how the owner trades: signals reviewed after the close, orders placed before the open.
-- **Universe:** strategy #1 started with one liquid US stock and gave its verdict on a 10-stock pool (see Decision rules). Strategy #2 uses point-in-time S&P 500 members.
-- **Data:** the bar size follows the strategy: 5-minute bars for strategy #1 (1-minute bars optional, only to improve fill simulation), daily bars for strategy #2. Earnings dates come from SEC EDGAR filings. Use free data first. Pay for IBKR market data only after showing it is needed.
+- **Strategy #2:** a 2–4 day pullback in an uptrend on daily bars, long only, flat by Friday, never held through earnings (see Strategy #2 rules). Parked after variant #1 (see Strategy log).
+- **Strategy #3:** a multi-week trend breakout (20-day high entry, 10-day low exit) on daily bars, long only, holding over weekends and through earnings (see Strategy #3 rules). Reuses Strategy #2's daily bar store.
+- **Universe:** strategy #1 started with one liquid US stock and gave its verdict on a 10-stock pool (see Decision rules). Strategies #2 and #3 use point-in-time S&P 500 members.
+- **Data:** the bar size follows the strategy: 5-minute bars for strategy #1 (1-minute bars optional, only to improve fill simulation), daily bars for strategies #2 and #3. Earnings dates come from SEC EDGAR filings for strategy #2; strategy #3 holds through earnings and does not use the EDGAR earnings filter. Use free data first. Pay for IBKR market data only after showing it is needed.
 - **Broker access:** read-only. No order code exists, and nothing executes orders, during research.
 - **UI:** shows signals, the journal and research results. No embedded price charts; the owner checks charts in IBKR. Research results are viewed as a self-contained HTML report rendered from a JSON report the headless engine writes; result charts (cumulative R, R distribution) are fine. A signal shows its supporting evidence, entry, stop, target, how long it stays valid, and risk, and it can be accepted or rejected in one interaction.
 - **Not wanted:** TradingView, local LLM inference, or a separate frontend/backend architecture before a UI is needed.
@@ -93,12 +94,40 @@ Settled with the owner on 2026-12-06 (#88), before any strategy #2 result existe
 - **Pass:** run the held-out period once. Average net R above 0 there sends strategy #2 to step 2 (live shadow); otherwise no edge.
 - **No edge:** at most 3 more variants, ever, each declared with a hypothesis before it runs and judged by the same rules. If none pass, strategy #2 stops and this file records it as closed.
 
+## Strategy #3 rules (multi-week trend breakout, variant #1)
+
+Settled with the owner on 2026-12-08 (#142). Long only. Daily bars; times America/New_York.
+
+- **Universe:** S&P 500 members on each day (point-in-time, rebuilt from the dated change list), actual price at least $10, 20-session average dollar volume at least $50M.
+- **Signal** at day T's close (dividend-adjusted bars): close strictly above its 200-day average and strictly above the highest high of the prior 20 sessions.
+- **Weekends and earnings:** held over weekends and through earnings (no Friday exit and no earnings filter).
+- **Orders fixed at T's close** (actual prices): `stop = close − 2 × ATR(14)`; `shares = floor(100 / (2 × ATR(14)))`.
+- **Entry:** day T+1's open, Monday to Friday. Skipped and reported if T+1 is missing, opens at or below the stop, or sizing gives under one share.
+- **Exits,** first to happen (stop checked before close-based exit): stop (a day whose low reaches it; a day opening at or below it fills at its open); Donchian exit (first close strictly below the lowest low of the prior 10 sessions on dividend-adjusted bars, exit at the next session's open). Trades still open at the end of the evaluation window are excluded from closed-trade metrics and reported.
+- **Costs & sizing:** as strategies #1 and #2 (commission `max($0.35, $0.005 × shares)` per side; slippage $0.01/share per side, $0.02 sensitivity; $100 risk per trade). Signals and the 10-day low exit use dividend-adjusted prices; stops, fills and per-share costs use actual prices.
+- **Risk** = entry open − stop. Results in net R after costs.
+- **Gaps:** missing or unusable bars in a required lookback window exclude that day and are reported; a missing bar during an open trade excludes that trade from metrics and lists it in the report.
+- **As-traded run:** at most 2 new entries a day (strongest breakout `(close − prior 20-day high) / ATR(14)` first, alphabetical symbol tie-break) and at most 6 open positions. The verdict uses every eligible signal; the as-traded run is reported beside it.
+
+## Decision rules (strategy #3 verdict)
+
+Settled with the owner on 2026-12-08 (#142), before any strategy #3 result existed.
+
+- **Periods:** development January 2019 to the start of the held-out period; held-out the last 12 months of stored history.
+- **Edge:** average net R at least +0.10 with the 95% session-bootstrap CI lower bound above 0 at $0.01/share, **and** average net R above 0 at $0.02/share, **and** in the as-traded run a maximum drawdown of at most 20R and a longest losing streak of at most 12 trades. Anything else is **no edge**.
+- **Survivorship:** unservable member-days on free IBKR data (known 6.62% on 2019–2025 S&P 500) are counted, listed and reported beside a run on today's member list. **No hard 3% ceiling;** the survivorship gate is the worst-case fill-in check: adding every expected missing trade (missing member-days × the observed trade rate) as a −1R trade must still meet the edge rule (both every-signal and as-traded), otherwise no verdict without survivorship-free data.
+- **Data:** no verdict until explained if missing daily bars among servable members exceed 1% of member-days. (No earnings-coverage gate, since strategy #3 holds through earnings.)
+- **Pass:** run the held-out period once. Average net R above 0 there sends strategy #3 to step 2 (live shadow); otherwise no edge.
+- **No edge:** at most 3 more variants, ever, each declared with a hypothesis before it runs and judged by the same rules. If none pass, strategy #3 stops and this file records it as closed.
+
 ## Strategy log
 
 - **Opening range breakout and retest: parked, 2026-12-06.** Variant #1 on the 10-stock pool, development period: no edge in either direction. Long: 1,077 trades in 337 sessions, average net R -0.020 (95% CI lower bound -0.110), -0.039 at $0.02/share. Short: 959 trades in 303 sessions, average net R -0.002 (lower bound -0.103), -0.019 at $0.02/share. Ambiguous-bar check and gaps did not change either verdict. Report: `docs/reports/46-pool-variant1-development.md` (#46). The held-out period was not run.
   The remaining 3 variants are left unspent, reserved for a stocks-in-play variant (trade only on days of unusually high opening volume) on a universe broad enough for at least 100 trades per direction. The 10-stock pool is too small for it: in the development period, opening volume of at least 2x its 14-day average occurred on 5.5% of stock-days, about 50-60 trades per direction (volume only; no outcomes looked at). Resuming needs that universe and its own spec.
 
-- **Pullback in an uptrend chosen as strategy #2, 2026-12-06 (#88).** Chosen to fit the owner's constraints (manual orders around office hours, 2–4 day holds, flat by Friday, no earnings holds, long only, 5–10 signals a week). If it fails, a multi-week trend breakout that lets winners hold over weekends is the declared next candidate; it reuses the same data.
+- **Pullback in an uptrend (strategy #2): parked, 2026-12-08.** Variant #1 on point-in-time S&P 500 daily bars, development period (2019-01-02 to 2025-12-03): **no verdict** on data coverage (26.9% of members missing SEC Item 2.02 earnings coverage vs 2% limit; 6.62% unservable member-days vs 3% limit; −1R survivorship fill-in gave -0.058R), and diagnostic numbers showed roughly zero edge — every-signal: 21,375 trades in 1,238 sessions, average net R +0.008 (95% CI [-0.031, +0.045]), +0.002 at $0.02/share; as-traded: 2,247 trades, max drawdown 40.969R (vs 20R limit), longest losing streak 11. Report: `docs/reports/95-strategy-2-variant1-development.md` (#140). The held-out period was not run; the remaining 3 variants are left unspent.
+
+- **Multi-week trend breakout chosen as strategy #3, 2026-12-08 (#142).** Classic 20/10 Donchian breakout in an uptrend (>200-day average), holding over weekends and through earnings, reusing the existing S&P 500 daily bar store.
 
 ## Open questions for the owner
 
