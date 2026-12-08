@@ -25,3 +25,226 @@ def test_agents_cannot_merge_or_push_main():
 def test_review_judge_runs_from_main_not_the_pr():
     workflow = (ROOT / ".github" / "workflows" / "merge-gate.yml").read_text()
     assert "ref: ${{ github.event.repository.default_branch }}" in workflow
+
+
+def test_archon_workflow_pr_script_and_skills_lock_are_valid():
+    import ast
+    import yaml
+
+    wf = yaml.safe_load((ROOT / ".archon" / "workflows" / "build-ticket.yaml").read_text())
+    assert wf["name"] == "build-ticket"
+    nodes = {n["id"]: n for n in wf["nodes"]}
+    assert "${INPUTS_ISSUE}-" in nodes["fetch-issue"]["bash"] and "main|master|HEAD" in nodes["fetch-issue"]["bash"]
+    assert "${INPUTS_ISSUE}-" in nodes["open-pr"]["bash"] and "main|master|HEAD" in nodes["open-pr"]["bash"]
+    assert "skills-lock.sha256" in nodes["fetch-issue"]["bash"]
+
+    loop = nodes["build-and-test"]
+    assert loop["loop_group"]["max_iterations"] == 4
+    test_node = next(n for n in loop["loop_group"]["nodes"] if n["id"] == "test")
+    assert "uv run pytest --junitxml=" in test_node["bash"] and "-k " not in test_node["bash"]
+
+    assert nodes["local-review"]["depends_on"] == ["build-and-test"]
+    assert "git ls-remote --exit-code --heads origin" in nodes["local-review"]["bash"]
+    assert "classify_flags" in nodes["local-review"]["bash"]
+    assert "codex review --base origin/main" in nodes["local-review"]["bash"]
+    assert nodes["address-local-review"]["depends_on"] == ["local-review"]
+    assert nodes["address-local-review"]["when"] == "$local-review.output == 'ran'"
+    assert nodes["retest-after-review"]["depends_on"] == ["address-local-review"]
+    assert nodes["retest-after-review"]["when"] == "$local-review.output == 'ran'"
+    assert "uv run pytest --junitxml=" in nodes["retest-after-review"]["bash"] and "-k " not in nodes["retest-after-review"]["bash"]
+    assert nodes["open-pr"]["depends_on"] == ["local-review", "retest-after-review"]
+    assert nodes["open-pr"]["trigger_rule"] == "none_failed_min_one_success"
+
+    agents_text = (ROOT / "AGENTS.md").read_text()
+    assert "changes guardrails or results, review the whole diff once with `codex review --base main`" in agents_text
+    assert "owns review follow-through under the 2-round retry limit" in agents_text
+
+    ast.parse((ROOT / ".archon" / "scripts" / "make_pr_body.py").read_text())
+    lock = json.loads((ROOT / "skills-lock.json").read_text())
+    expected = {
+        "grill-with-docs", "to-spec", "to-tickets", "retro",
+        "test-driven-development", "systematic-debugging", "verification-before-completion",
+        "constraint-driven-development", "doubt-driven-development",
+    }
+    assert lock["version"] == 2 and expected <= set(lock["skills"])
+
+
+def test_make_pr_body_subprocess_uses_canonical_risk_classifier_and_gate_validation(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from scripts.evidence_gate import evidence_reasons, parse_junit, result_proof_reasons
+
+    script = ROOT / ".archon" / "scripts" / "make_pr_body.py"
+    issue_body = "## Acceptance criteria\n- [ ] AC1: first\n- [ ] AC2: second\n"
+    issue_json = tmp_path / "issue.json"
+    issue_json.write_text(json.dumps({"number": 150, "body": issue_body}))
+    junit = tmp_path / "junit.xml"
+    junit.write_text(
+        '<testsuites><testsuite>'
+        '<testcase classname="tests.test_a" name="test_one"/>'
+        '<testcase classname="tests.test_a" name="test_two"/>'
+        '</testsuite></testsuites>'
+    )
+    summary = tmp_path / "summary.txt"
+    summary.write_text("Tightens workflow checks.\n")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+
+    def run_gen(changed_list, ac_map=None, proof_text=None, demo_text=None, out_name="pr.md"):
+        changed_file = tmp_path / f"{out_name}.changed"
+        changed_file.write_text("\n".join(changed_list) + "\n")
+        ac_file = tmp_path / f"{out_name}.ac.json"
+        ac_file.write_text(json.dumps(ac_map or {}))
+        out_file = tmp_path / out_name
+        cmd = [
+            sys.executable, str(script),
+            "--issue", "150", "--repo", "algoSiliguri/ibkr-trading",
+            "--issue-json", str(issue_json), "--changed-files", str(changed_file),
+            "--junit", str(junit), "--summary", str(summary),
+            "--ac-evidence", str(ac_file), "--out", str(out_file),
+        ]
+        if proof_text is not None:
+            pf = tmp_path / f"{out_name}.proof.md"
+            pf.write_text(proof_text)
+            cmd += ["--result-proof", str(pf)]
+        if demo_text is not None:
+            df = tmp_path / f"{out_name}.demo.txt"
+            df.write_text(demo_text)
+            cmd += ["--demo", str(df)]
+        proc = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True)
+        return proc, out_file.read_text()
+
+    # 1. Subprocess with PYTHONPATH unset picks up scripts.merge_gate.risk_flags for .agents/skills/
+    proc, skill_body = run_gen([".agents/skills/foo/SKILL.md"], {"AC1": ["test_one"], "AC2": [".agents/skills/foo/SKILL.md"]}, out_name="skills.md")
+    assert proc.returncode == 0
+    assert "## What do you need from me?\n**Look at this.**" in skill_body
+    assert "changes guardrails" in skill_body
+
+    # 2. Missing result proof on result-changing PR omits '(missing)' placeholder, fails gate AND CLI exits non-zero
+    proc, bad_res_body = run_gen(["research/breakout.py"], {"AC1": ["test_one"], "AC2": ["test_two"]}, out_name="bad_res.md")
+    assert proc.returncode == 1
+    assert "(missing)" not in bad_res_body.split("### Try it")[0]
+    junit_parsed = parse_junit(junit.read_text())
+    assert result_proof_reasons(bad_res_body, junit_parsed, {"research/breakout.py"})
+
+    # 3. Unmapped AC2 is marked 'not met' (never falls back to tests/test_safety.py) and rejected by evidence_reasons
+    proc, partial_body = run_gen(["docs/note.md"], {"AC1": ["test_one"]}, out_name="partial.md")
+    assert proc.returncode == 0
+    assert "| AC1 | met | `test_one` |" in partial_body
+    assert "| AC2 | not met |" in partial_body and "test_safety" not in partial_body
+    assert any("AC2" in r for r in evidence_reasons(issue_body, partial_body, junit_parsed, {"docs/note.md"}))
+
+    # 4. Valid AC mapping + valid result proof passes both evidence_reasons and result_proof_reasons
+    valid_proof = "Approved rule: PRODUCT.md Strategy #3\nExample: tie -> no signal\nEvidence: `tests/test_a.py::test_two`\n"
+    proc, ok_res_body = run_gen(
+        ["research/breakout.py"],
+        {"AC1": ["test_one"], "AC2": ["tests/test_a.py::test_two"]},
+        proof_text=valid_proof,
+        out_name="ok_res.md",
+    )
+    assert proc.returncode == 0
+    assert evidence_reasons(issue_body, ok_res_body, junit_parsed, {"research/breakout.py"}) == []
+    assert result_proof_reasons(ok_res_body, junit_parsed, {"research/breakout.py"}) == []
+
+    # 5. Docs-only final spec whole-outcome demo preserves "Look at this."
+    proc, demo_body = run_gen(
+        ["README.md"],
+        {"AC1": ["README.md"], "AC2": ["test_two"]},
+        demo_text="Run the command and confirm exit 0.",
+        out_name="demo.md",
+    )
+    assert proc.returncode == 0
+    assert "## What do you need from me?\n**Look at this.** Run the command and confirm exit 0." in demo_body
+
+
+def test_make_pr_body_git_mv_from_research_to_scripts_requires_result_proof(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from scripts.evidence_gate import evidence_reasons, parse_junit, result_proof_reasons
+    from scripts.merge_gate import risk_flags
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_env = {
+        **{k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+    }
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=repo, env=git_env, check=True, capture_output=True, text=True).stdout
+
+    git("init", "-q", "-b", "main")
+    (repo / "research").mkdir()
+    (repo / "scripts").mkdir()
+    (repo / "research" / "helper.py").write_text(
+        "def score_breakout(high: float, prior_high: float) -> int:\n"
+        "    return 1 if high > prior_high else 0\n"
+    )
+    git("add", "research/helper.py")
+    git("commit", "-q", "-m", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    git("checkout", "-q", "-b", "150-rename-test")
+    git("mv", "research/helper.py", "scripts/helper.py")
+    git("commit", "-q", "-m", "move helper from research to scripts")
+
+    script = ROOT / ".archon" / "scripts" / "make_pr_body.py"
+    issue_body = "## Acceptance criteria\n- [ ] AC1: move helper\n"
+    issue_json = tmp_path / "issue.json"
+    issue_json.write_text(json.dumps({"number": 150, "body": issue_body}))
+    junit = tmp_path / "junit.xml"
+    junit.write_text('<testsuites><testsuite><testcase classname="tests.test_a" name="test_move"/></testsuite></testsuites>')
+    summary = tmp_path / "summary.txt"
+    summary.write_text("Moves helper out of research into scripts.\n")
+    ac_file = tmp_path / "ac.json"
+    ac_file.write_text(json.dumps({"AC1": ["test_move"]}))
+
+    expected_flags = risk_flags(["scripts/helper.py", "research/helper.py"])
+    assert expected_flags == {"changes results"}
+
+    out_missing = tmp_path / "pr_missing.md"
+    proc_missing = subprocess.run(
+        [
+            sys.executable, str(script),
+            "--issue", "150", "--repo", "algoSiliguri/ibkr-trading",
+            "--issue-json", str(issue_json), "--junit", str(junit),
+            "--summary", str(summary), "--ac-evidence", str(ac_file),
+            "--out", str(out_missing),
+        ],
+        cwd=repo, env=git_env, capture_output=True, text=True,
+    )
+    assert proc_missing.returncode == 1
+    body_missing = out_missing.read_text()
+    assert "### Result change & proof" in body_missing
+    assert "Risk flags: changes results." in body_missing
+    junit_parsed = parse_junit(junit.read_text())
+    assert result_proof_reasons(body_missing, junit_parsed, {"scripts/helper.py", "research/helper.py"})
+
+    proof_file = tmp_path / "proof.md"
+    proof_file.write_text(
+        "Approved rule: PRODUCT.md Strategy #3 strict breakout\n"
+        "Example: score_breakout(10.0, 10.0) -> 0\n"
+        "Evidence: `tests/test_a.py::test_move`\n"
+    )
+    out_ok = tmp_path / "pr_ok.md"
+    proc_ok = subprocess.run(
+        [
+            sys.executable, str(script),
+            "--issue", "150", "--repo", "algoSiliguri/ibkr-trading",
+            "--issue-json", str(issue_json), "--junit", str(junit),
+            "--summary", str(summary), "--ac-evidence", str(ac_file),
+            "--result-proof", str(proof_file), "--out", str(out_ok),
+        ],
+        cwd=repo, env=git_env, capture_output=True, text=True,
+    )
+    assert proc_ok.returncode == 0
+    body_ok = out_ok.read_text()
+    assert "## What do you need from me?\n**Look at this.**" in body_ok
+    assert "### Result change & proof" in body_ok
+    changed_both = {"scripts/helper.py", "research/helper.py"}
+    assert evidence_reasons(issue_body, body_ok, junit_parsed, changed_both) == []
+    assert result_proof_reasons(body_ok, junit_parsed, changed_both) == []

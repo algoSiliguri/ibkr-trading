@@ -175,3 +175,38 @@ def test_pull_request_run_results_are_ignored_and_unreadable_results_clear_the_l
     monkeypatch.setattr(mg, "download", lambda repo, artifact: b"not a zip")
     mg.main("o/r", 31)
     assert fake.deleted_label()
+
+
+def test_result_proof_requires_rule_example_and_passing_commit_evidence():
+    from scripts.evidence_gate import result_proof_reasons
+
+    missing = "Closes #15\n\n## What do you need from me?\n**Look at this.** x\n"
+    assert any("Result change & proof" in r for r in result_proof_reasons(missing, RESULTS, {"research/breakout.py"}))
+
+    incomplete = "### Result change & proof\nApproved rule: PRODUCT.md Strategy #3\n"
+    r = result_proof_reasons(incomplete, RESULTS, {"research/breakout.py"})
+    assert any("Example:" in x for x in r) and any("Evidence:" in x for x in r)
+
+    stale = ("### Result change & proof\n"
+             "Approved rule: PRODUCT.md Strategy #3 strict breakout\n"
+             "Example: exact tie at 20-day high -> no signal\n"
+             "Evidence: `test_nope`, `test_skip`\n")
+    r = result_proof_reasons(stale, RESULTS, {"research/breakout.py"})
+    assert any("`test_nope` is not in this commit's test results" in x for x in r)
+    assert any("`test_skip` did not pass (skipped)" in x for x in r)
+
+    valid = ("### Result change & proof\n"
+             "Approved rule: PRODUCT.md Strategy #3 strict breakout\n"
+             "Example: exact tie at 20-day high -> no signal\n"
+             "Evidence: `tests/test_a.py::test_two`\n")
+    assert result_proof_reasons(valid, RESULTS, {"research/breakout.py"}) == []
+
+    docs_only = ("### Result change & proof\n"
+                 "Approved rule: PRODUCT.md Strategy #3 strict breakout\n"
+                 "Example: exact tie at 20-day high -> no signal\n"
+                 "Evidence: `docs/example.md`\n")
+    r_docs = result_proof_reasons(docs_only, RESULTS, {"research/breakout.py", "docs/example.md"})
+    assert any("cites no passing test from this commit" in x for x in r_docs)
+    # Ordinary AC evidence still accepts changed non-code files.
+    ac_docs = body("AC1 | met | `docs/example.md`", "AC2 | met | `test_one`")
+    assert reasons(ac_docs, changed={"docs/example.md"}) == []

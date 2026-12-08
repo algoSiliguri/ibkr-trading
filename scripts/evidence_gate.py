@@ -79,18 +79,24 @@ def _file_problem(path, changed):
     return None
 
 
-def row_problems(evidence, results, changed):
+def row_problems(evidence, results, changed, require_test=False):
     """Why the evidence cell proves nothing; empty when every cited item checks out and at least one exists."""
-    problems, cited = [], 0
+    problems, cited, tests_cited = [], 0, 0
     for ref in TICK.findall(evidence):
         ref = ref.strip()
         if TEST_NAME.match(ref) or "::" in ref or (ref.endswith(".py") and ref.startswith("tests/")):
             cited += 1
+            tests_cited += 1
             problems.append(_test_problem(ref, results))
         elif " " not in ref and ("/" in ref or ref.endswith(NONCODE_SUFFIXES + (".py",))):
             cited += 1
             problems.append(_file_problem(ref, changed))
-    return [p for p in problems if p] or ([] if cited else ["cites no test or changed file"])
+    errs = [p for p in problems if p]
+    if require_test and tests_cited == 0:
+        msg = "cites no passing test from this commit"
+        if msg not in errs:
+            errs.append(msg)
+    return errs or ([] if cited else ["cites no test or changed file"])
 
 
 def evidence_reasons(issue_body, pr_body, results, changed):
@@ -112,4 +118,34 @@ def evidence_reasons(issue_body, pr_body, results, changed):
             reasons.append(f"AC{n} is \"{status or 'blank'}\", not met")
             continue
         reasons += [f"AC{n}: {p}" for p in row_problems(evidence, results, changed)]
+    return reasons
+
+
+PROOF_HEADING = re.compile(r"^#+\s*Result change & proof\s*$", re.I | re.M)
+PROOF_FIELDS = ("Approved rule", "Example", "Evidence")
+
+
+def result_proof_reasons(pr_body, results, changed):
+    """Reasons a result-changing PR lacks an approved rule, concrete example, and passing commit evidence."""
+    text = visible(pr_body)
+    m = PROOF_HEADING.search(text)
+    if not m:
+        return ["missing `### Result change & proof` section"]
+    rest = text[m.end():]
+    stop = re.search(r"^(?:#+\s|</details>)", rest, re.M)
+    section = rest[:stop.start()] if stop else rest
+    names = "|".join(PROOF_FIELDS)
+    reasons, evidence_val = [], ""
+    for field in PROOF_FIELDS:
+        fm = re.search(
+            rf"^\s*[-*]*\s*\**{field}\**\s*:(.*?)(?=^\s*[-*]*\s*\**(?:{names})\**\s*:|\Z)",
+            section, re.M | re.S | re.I,
+        )
+        val = fm.group(1).strip() if fm else ""
+        if not val:
+            reasons.append(f"Result change & proof is missing `{field}:`")
+        elif field == "Evidence":
+            evidence_val = val
+    if evidence_val:
+        reasons += [f"Result proof: {p}" for p in row_problems(evidence_val, results, changed, require_test=True)]
     return reasons

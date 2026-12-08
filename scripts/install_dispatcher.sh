@@ -44,7 +44,8 @@ echo "installed $LABEL from $SRC; tick log: $LOGS/ticks.log"
 
 # Menu-bar status (SwiftBar, free). IBKR_SKIP_SWIFTBAR=1 skips this (automated tests never run brew).
 if [ -z "${IBKR_SKIP_SWIFTBAR:-}" ]; then
-  if [ ! -d /Applications/SwiftBar.app ] && [ ! -d "$HOME/Applications/SwiftBar.app" ]; then
+  APPS_DIR="${IBKR_APPLICATIONS_DIR:-/Applications}"
+  if [ ! -d "$APPS_DIR/SwiftBar.app" ] && [ ! -d "$HOME/Applications/SwiftBar.app" ]; then
     brew install --cask swiftbar
   fi
   mkdir -p "$PLUGINS"
