@@ -163,15 +163,16 @@ def test_missing_or_gap_down_entry_is_reported_without_entering(opening, reason)
     assert reason in skip.reason and str(day(1)) in skip.reason
 
 
-def test_entry_open_above_the_reported_high_is_skipped():
+def test_entry_open_above_the_reported_high_is_recorded_as_a_gap():
     actual, adjusted = market()
     session = day(1)
     actual[session] = rebuild(actual[session], open=D(105))
     run = simulate(actual, adjusted)
 
-    assert run.trades == run.open_trades == run.gaps == ()
-    (skip,) = run.skipped_signals
-    assert str(session) in skip.reason and "outside the reported range" in skip.reason
+    assert run.trades == run.open_trades == run.skipped_signals == ()
+    (gap,) = run.gaps
+    assert (gap.entry_session, gap.missing, gap.entry_price, gap.flat_by) == (session, session, D("105.01"), None)
+    assert "outside the reported range" in gap.reason
 
 
 def test_sizing_under_one_share_is_reported():
@@ -377,6 +378,21 @@ def test_daily_limit_ranks_by_strength_over_atr_then_alphabetically_even_for_a_l
         ("B", True), ("C", True)]
 
 
+def test_an_inconsistent_daily_range_cannot_reassign_an_entry_slot_at_the_open():
+    markets = {symbol: (T, *market(close=close)) for symbol, close in zip("ABC", (84, 83, 82))}
+    session = day(1)
+    actual = markets["A"][1]
+    actual[session] = daily(session, 105, 106, 99, 100)
+    before = portfolio(markets)
+    assert [t.signal.symbol for t in before.open_trades] == ["A", "B"]
+
+    actual[session] = rebuild(actual[session], high=D(101))
+    after = portfolio(markets)
+    assert [(g.signal.symbol, g.missing) for g in after.gaps] == [("A", session)]
+    assert [t.signal.symbol for t in after.open_trades] == ["B"]
+    assert after.skipped == before.skipped
+
+
 @pytest.mark.parametrize("exit_at_open", [True, False])
 def test_six_open_positions_include_unresolved_gaps_and_only_open_exits_free_slots_at_that_open(exit_at_open):
     markets = {symbol: (day(i // 2), *market(signal_day=day(i // 2))) for i, symbol in enumerate("ABCDEFG")}
@@ -440,4 +456,24 @@ def test_a_gap_keeps_its_slot_until_later_data_proves_the_position_is_flat(exit_
     assert [t.signal.symbol for t in result.open_trades] == [*"ACDEF", taken]
     assert [(t.signal.symbol, reason) for t, reason in result.skipped] == [
         (skipped, f"as-traded: 6 positions already open on {skipped_day}")
+    ]
+
+
+def test_a_stop_touch_without_volume_releases_a_gapped_positions_slot_after_that_session():
+    markets = {symbol: (day(i // 2), *market(signal_day=day(i // 2))) for i, symbol in enumerate("ABCDEFG")}
+    markets["H"] = (day(4), *market(signal_day=day(4)))
+    actual = markets["B"][1]
+    actual.pop(day(2))
+    stop_session = day(4)
+    actual[stop_session] = rebuild(daily(stop_session, 100, 101, 96, 100), volume=None)
+
+    result = portfolio(markets)
+
+    assert result.trades == ()
+    (gap,) = result.gaps
+    assert (gap.signal.symbol, gap.missing) == ("B", day(2))
+    assert gap.flat_by == datetime.combine(stop_session, time(16), NEW_YORK)
+    assert [t.signal.symbol for t in result.open_trades] == list("ACDEFH")
+    assert [(t.signal.symbol, reason) for t, reason in result.skipped] == [
+        ("G", f"as-traded: 6 positions already open on {stop_session}")
     ]

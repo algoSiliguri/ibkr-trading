@@ -130,12 +130,15 @@ def _positive(price: Decimal | None) -> bool:
     return price is not None and price.is_finite() and price > 0
 
 
+def _usable_prices(bar: Bar) -> bool:
+    return all(map(_positive, (bar.open, bar.high, bar.low, bar.close))) and not _bad_ohlc(bar)
+
+
 def _bar_problem(bars: list[Bar]) -> str | None:
     if len(bars) != 1:
         return "duplicate bars"
     b = bars[0]
-    if (not all(map(_positive, (b.open, b.high, b.low, b.close))) or _bad_ohlc(b)
-            or b.volume is None or not b.volume.is_finite() or b.volume < 0):
+    if not _usable_prices(b) or b.volume is None or not b.volume.is_finite() or b.volume < 0:
         return "bad or missing price or volume"
     return None
 
@@ -151,16 +154,28 @@ class _DailyBars:
     def get(self, day: date) -> Bar | None:
         return None if self.problem(day) else self.by_day[day][0]
 
+    def priced_bar(self, day: date) -> Bar | None:
+        """The unique bar with consistent OHLC, regardless of volume."""
+        group = self.by_day.get(day, ())
+        return group[0] if len(group) == 1 and _usable_prices(group[0]) else None
+
     def opening(self, day: date) -> tuple[Decimal | None, str | None]:
+        """The price available when allocating positions at the session's open."""
         group = self.by_day.get(day, ())
         if not group:
             return None, "no bar"
         if len(group) > 1:
             return None, "duplicate bars"
-        bar = group[0]
-        opening = bar.open
+        opening = group[0].open
         if not _positive(opening):
             return None, "no usable open"
+        return opening, None
+
+    def fill_opening(self, day: date) -> tuple[Decimal | None, str | None]:
+        opening, why = self.opening(day)
+        if opening is None:
+            return None, why
+        bar = self.by_day[day][0]
         # A missing later price does not invalidate an open, but a contradictory range does.
         if ((bar.low is not None and bar.low.is_finite() and opening < bar.low)
                 or (bar.high is not None and bar.high.is_finite() and opening > bar.high)):
@@ -310,13 +325,13 @@ def _simulate_trade(cal: Calendar, actual: _DailyBars, adjusted: _DailyBars,
         if day > end:
             break
         as_of = day
-        o, why = actual.opening(day)
+        o, why = actual.fill_opening(day)
         if exit_pending:
             if o is not None:
                 return finish(cal.open(i), o, "donchian")
             gap = gap or (day, f"Donchian exit open: {why}")
             # The adjusted open confirms trading occurred. The actual fill price remains unknown.
-            adjusted_open, _ = adjusted.opening(day)
+            adjusted_open, _ = adjusted.fill_opening(day)
             if adjusted_open is not None:
                 return TradeGap(*position, *gap, flat_by=cal.open(i))
             continue  # Keep the exit pending until either series confirms an open.
@@ -331,7 +346,8 @@ def _simulate_trade(cal: Calendar, actual: _DailyBars, adjusted: _DailyBars,
                 gap = (day, f"actual bar: {why or actual.problem(day)}")
             elif jb is None:
                 gap = (day, f"adjusted bar: {adjusted.problem(day)}")
-        if ab is not None and ab.low <= signal.stop:
+        stop_bar = ab if ab is not None else actual.priced_bar(day)
+        if stop_bar is not None and stop_bar.low <= signal.stop:
             return finish(cal.close(i), signal.stop, "stop")
 
         if jb is None:
