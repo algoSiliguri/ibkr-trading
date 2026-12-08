@@ -690,3 +690,74 @@ def test_launchd_plist_renders_valid_tick_command_and_path(tmp_path):
     assert "<string>tick</string>" in plist
     assert "<integer>120</integer>" in plist
     assert "/opt/homebrew/bin:" in plist
+
+
+def test_gateway_outage_pauses_running_job_even_when_eligibility_check_fails(tmp_path):
+    from scripts import run_executor, run_job
+
+    state_dir = tmp_path / "state"
+    run_job.start_job(
+        issue=306,
+        target="slow-job",
+        cwd=tmp_path,
+        state_dir=state_dir,
+        allowlist=ALLOW,
+        now=NOW,
+        spawn_supervisor=False,
+    )
+    run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 1,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+    )
+    assert run_job.job_status(state_dir)["jobs"][0]["status"] == "running"
+
+    # Gateway drops AND GitHub eligibility check fails: running job must still pause with 0 retries spent.
+    run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 2,
+        probe_fn=lambda _cwd: False,
+        eligibility_fn=lambda _r, _i: (_ for _ in ()).throw(subprocess.CalledProcessError(1, "gh")),
+    )
+    _wait_until(lambda: not run_executor.is_alive(run_executor.load(state_dir / "jobs" / "306.json")))
+    paused = run_job.job_status(state_dir)["jobs"][0]
+    assert paused["status"] == "paused"
+    assert paused["retries"] == 0
+
+    # When Gateway recovers while GitHub eligibility still fails, relaunch stays blocked (fail-closed).
+    run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 3,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (_ for _ in ()).throw(subprocess.CalledProcessError(1, "gh")),
+    )
+    assert run_job.job_status(state_dir)["jobs"][0]["status"] == "paused"
+
+
+def test_default_handoff_rechecks_marker_after_ambiguous_post_failure(tmp_path, monkeypatch):
+    from scripts import run_job
+
+    stored_comments = []
+    post_attempts = {"n": 0}
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if cmd[0] != "gh":
+            return real_run(cmd, *args, **kwargs)
+        if "-f" in cmd:
+            post_attempts["n"] += 1
+            body = next(a[5:] for a in cmd if a.startswith("body="))
+            stored_comments.append({"id": 77, "html_url": "https://example.test/comment/77", "body": body})
+            raise subprocess.CalledProcessError(1, cmd, stderr="connection reset after accept")
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps([stored_comments]), stderr="")
+
+    monkeypatch.setattr(run_job.subprocess, "run", fake_run)
+    log_file = tmp_path / "job.log"
+    log_file.write_text("line1\nline2\n")
+    state = {"issue": 307, "repo": "o/r", "target": "daily-bars", "argv": ["cmd"], "log": str(log_file)}
+
+    ref = run_job.default_handoff(state, log_file.read_text(), attempts=3, sleep_fn=lambda _s: None)
+    assert ref == "https://example.test/comment/77"
+    assert post_attempts["n"] == 1
+

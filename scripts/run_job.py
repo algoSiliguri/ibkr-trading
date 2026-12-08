@@ -121,19 +121,21 @@ def _gh_retry(fn, attempts: int = 3, sleep_fn: Callable[[float], None] = time.sl
     raise last_exc
 
 
-def _gh_json(*args):
-    def _call():
-        out = subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
-        return json.loads(out) if out.strip() else None
+def _gh_json_once(*args):
+    out = subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+    return json.loads(out) if out.strip() else None
 
-    return _gh_retry(_call)
+
+def _gh_write_once(*args):
+    subprocess.run(["gh", *args], check=True, capture_output=True, text=True)
+
+
+def _gh_json(*args):
+    return _gh_retry(lambda: _gh_json_once(*args))
 
 
 def _gh_write(*args):
-    def _call():
-        subprocess.run(["gh", *args], check=True, capture_output=True, text=True)
-
-    _gh_retry(_call)
+    _gh_retry(lambda: _gh_write_once(*args))
 
 
 def default_eligibility(repo: str, issue: int, expected_target: Optional[str] = None) -> tuple[bool, str]:
@@ -183,19 +185,25 @@ def default_notify(title: str, message: str) -> None:
     notify.send(title, message, "", group="gateway-login")
 
 
-def default_handoff(state: dict, log_text: str) -> str:
-    """Post one idempotent completion comment on GitHub with the saved log output (no Gateway needed)."""
-    repo = state.get("repo") or DEFAULT_REPO
-    issue = state["issue"]
-    marker = HANDOFF_MARKER.format(issue=issue)
+def _find_comment_with_marker(repo: str, issue: int, marker: str):
     comments = [
         c
         for page in _gh_json("api", "--paginate", "--slurp", f"repos/{repo}/issues/{issue}/comments?per_page=100") or []
         for c in page
     ]
-    existing = next((c for c in comments if marker in (c.get("body") or "")), None)
-    if existing:
-        return existing.get("html_url") or str(existing.get("id") or "existing")
+    return next((c for c in comments if marker in (c.get("body") or "")), None)
+
+
+def default_handoff(
+    state: dict,
+    log_text: str,
+    attempts: int = 3,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> str:
+    """Post one idempotent completion comment on GitHub, rechecking the marker before any retry."""
+    repo = state.get("repo") or DEFAULT_REPO
+    issue = state["issue"]
+    marker = HANDOFF_MARKER.format(issue=issue)
     tail_lines = log_text.splitlines()[-40:]
     tail = "\n".join(tail_lines)[-3500:] if tail_lines else "(empty log)"
     body = (
@@ -206,29 +214,48 @@ def default_handoff(state: dict, log_text: str) -> str:
         f"<details><summary>Saved job output (tail)</summary>\n\n"
         f"```\n{tail}\n```\n\n</details>\n"
     )
-    created = _gh_json("api", f"repos/{repo}/issues/{issue}/comments", "-f", f"body={body}")
-    return (created or {}).get("html_url") or str((created or {}).get("id") or "posted")
+    last_exc = None
+    for idx in range(attempts):
+        existing = _find_comment_with_marker(repo, issue, marker)
+        if existing:
+            return existing.get("html_url") or str(existing.get("id") or "existing")
+        try:
+            created = _gh_json_once("api", f"repos/{repo}/issues/{issue}/comments", "-f", f"body={body}")
+            return (created or {}).get("html_url") or str((created or {}).get("id") or "posted")
+        except (subprocess.CalledProcessError, OSError, ValueError) as exc:
+            last_exc = exc
+            if idx + 1 < attempts:
+                sleep_fn(0.5 * (idx + 1))
+    raise last_exc
 
 
-def default_stuck(state: dict) -> str:
-    """Mark the ticket stuck on GitHub once when retries are exhausted."""
+def default_stuck(
+    state: dict,
+    attempts: int = 3,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> str:
+    """Mark the ticket stuck on GitHub once when retries are exhausted, rechecking marker on retry."""
     repo = state.get("repo") or DEFAULT_REPO
     issue = state["issue"]
     marker = STUCK_MARKER.format(issue=issue)
-    comments = [
-        c
-        for page in _gh_json("api", "--paginate", "--slurp", f"repos/{repo}/issues/{issue}/comments?per_page=100") or []
-        for c in page
-    ]
-    if not any(marker in (c.get("body") or "") for c in comments):
+    body = (
+        f"{marker}\n"
+        f"Managed data job `{state['target']}` spent {state['retries']}/{run_executor.MAX_RETRIES} retries "
+        f"(crash or stall while Gateway healthy). Labelled `stuck`. Log: `{state.get('log')}`."
+    )
+    last_exc = None
+    for idx in range(attempts):
+        if _find_comment_with_marker(repo, issue, marker):
+            return "stuck"
         _gh_write("issue", "edit", str(issue), "-R", repo, "--add-label", "stuck", "--remove-label", "ready-for-agent")
-        body = (
-            f"{marker}\n"
-            f"Managed data job `{state['target']}` spent {state['retries']}/{run_executor.MAX_RETRIES} retries "
-            f"(crash or stall while Gateway healthy). Labelled `stuck`. Log: `{state.get('log')}`."
-        )
-        _gh_write("issue", "comment", str(issue), "-R", repo, "--body", body)
-    return "stuck"
+        try:
+            _gh_write_once("issue", "comment", str(issue), "-R", repo, "--body", body)
+            return "stuck"
+        except (subprocess.CalledProcessError, OSError) as exc:
+            last_exc = exc
+            if idx + 1 < attempts:
+                sleep_fn(0.5 * (idx + 1))
+    raise last_exc
 
 
 def _supervisor_lock_held(state_dir: Path) -> bool:
@@ -479,14 +506,22 @@ def tick_all(
                     slot_holders.discard(issue)
             elif _needs_gateway(state):
                 repo = state.get("repo") or DEFAULT_REPO
+                elig_err = None
                 try:
                     ok_elig, reason = _call_eligibility(elig, repo, issue, state.get("target", ""))
                 except Exception as exc:
-                    notes.append(f"job #{issue} eligibility check failed ({type(exc).__name__}: {exc}); holding")
-                    active += 1
-                    continue
+                    ok_elig, reason = False, ""
+                    elig_err = exc
 
-                if not ok_elig:
+                if elig_err is not None:
+                    notes.append(
+                        f"job #{issue} eligibility check failed ({type(elig_err).__name__}: {elig_err}); holding launches"
+                    )
+                    is_launching = state.get("status") in ("new", "paused", "retry") and not run_executor.is_alive(state)
+                    if is_launching:
+                        active += 1
+                        continue
+                elif not ok_elig:
                     updated, note = _advance_ineligible(path, state, reason, now, stop_fn, killer)
                     notes.append(note)
                     if run_executor.is_alive(updated):
@@ -501,9 +536,14 @@ def tick_all(
                     active += 1
                     continue
 
+                def _guarded_spawn(*a, **k):
+                    if elig_err is not None:
+                        raise RuntimeError("refusing to launch while eligibility check failed")
+                    return spawn_fn(*a, **k)
+
                 cwd = Path(state.get("cwd") or REPO_ROOT)
                 state, note = run_executor.tick(
-                    path, runs_dir, cwd, gateway_ok, now=now, spawn_fn=spawn_fn, stop_fn=stop_fn, kill_fn=killer
+                    path, runs_dir, cwd, gateway_ok, now=now, spawn_fn=_guarded_spawn, stop_fn=stop_fn, kill_fn=killer
                 )
                 notes.append(note)
                 if _holds_gateway_slot(state):
