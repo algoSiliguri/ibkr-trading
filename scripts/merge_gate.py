@@ -17,17 +17,19 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 
-from scripts.evidence_gate import evidence_reasons, parse_junit, visible
+from scripts.evidence_gate import evidence_reasons, parse_junit, result_proof_reasons, visible
 from scripts.review_currency import latest_state, verdict
 
 OWNER = "algoSiliguri"
 PING = "<!-- merge-ready-ping {sha} -->"
+GATE_STATUS_MARKER = "<!-- merge-gate-status -->"
 OWN_JOBS = {"gate", "gate-targets"}
 
 
-def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=()):
-    """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable, the PR's risk class and
-    the kind of its top answer) -> reasons it is not ready."""
+def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(), result_proof=()):
+    """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable, the PR's risk flags,
+    top answer kind, AC evidence reasons, result proof reasons) -> reasons it is not ready."""
+    flags = {risk_class} if isinstance(risk_class, str) else set(risk_class or ())
     reasons = [] if checks else ["CI has not run on this commit"]
     if mergeable is False:
         reasons.append("conflicts with main")
@@ -40,9 +42,28 @@ def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(
             reasons.append(f"CI `{c['name']}` {c['conclusion']}")
     if codex[0] != "success":
         reasons.append(codex[1])
-    if risk_class == "changes guardrails" and answer == "nothing":
-        reasons.append('changes guardrails but the PR answers "Nothing, merge"; it must answer "Look at this"')
-    return reasons + list(evidence)
+    needs_owner_look = bool(flags & {"changes guardrails", "changes results", "verdict report"})
+    if needs_owner_look and answer not in ("look", "decision"):
+        reasons.append('changes guardrails/results/verdicts; the PR must answer "Look at this" or "A decision"')
+    extra = list(result_proof) if "changes results" in flags else []
+    return reasons + list(evidence) + extra
+
+
+def _is_pending_reason(reason, codex):
+    return (reason == "CI has not run on this commit"
+            or reason == "GitHub has not finished checking for conflicts"
+            or reason.endswith("still running")
+            or (codex[0] == "pending" and reason == codex[1]))
+
+
+def gate_status(checks, codex, mergeable, reasons):
+    """-> (state, description) for the PR-visible `merge-gate` commit status."""
+    if not reasons:
+        return "success", "Ready to merge"
+    actionable = [r for r in reasons if not _is_pending_reason(r, codex)]
+    if not actionable:
+        return "pending", reasons[0][:140]
+    return "failure", actionable[0][:140]
 
 
 ANSWER_HEADING = re.compile(r"^#+\s*What do you need from me\?\s*$", re.I | re.M)
@@ -71,20 +92,39 @@ def answer_kind(body):
     return None
 
 
-GUARDRAILS = [".github/*", "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/evidence_gate.py", "scripts/door_check.py", "scripts/run_allowlist.json", "scripts/run_executor.py", "scripts/dispatch*", "scripts/install_dispatcher.sh",
+GUARDRAILS = [".github/*", ".archon/*", "skills-lock.json",
+              "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/evidence_gate.py",
+              "scripts/door_check.py", "scripts/run_allowlist.json", "scripts/run_executor.py",
+              "scripts/dispatch*", "scripts/install_dispatcher.sh",
+              "barstore/guards.py", "barstore/gateway_probe.py", "barstore/ib_source.py", "discovery/probe_ibkr.py",
               "tests/test_safety.py", "AGENTS.md", "PRODUCT.md", ".agents/skills/*",
               # Verification harness (ADR 0003): invariants and step 1 integrity rules hold across every variant.
               "tests/invariants/*", "tests/conftest.py", "tests/test_no_silent_skips.py", "tests/test_variants.py",
               "tests/test_pool_verdict.py", "docs/adr/0003-verification-harness.md"]
-RESULTS = ["research/*", "barstore/*"]  # fnmatch's * crosses "/", so these cover whole trees
+RESULTS = ["research/*", "barstore/*", "membership/*", "earnings/*", "pool/*"]  # fnmatch's * crosses "/"
+RESULTS_EXCLUDE = ("barstore/gateway_probe.py", "barstore/guards.py")
+REPORTS = ["docs/reports/*"]
+
+
+def risk_flags(files):
+    """Set of active risk categories for the changed file paths."""
+    flags = set()
+    if any(fnmatch.fnmatch(f, g) for f in files for g in GUARDRAILS):
+        flags.add("changes guardrails")
+    if any(fnmatch.fnmatch(f, r) for f in files for r in RESULTS
+           if not any(fnmatch.fnmatch(f, ex) for ex in RESULTS_EXCLUDE)):
+        flags.add("changes results")
+    if any(fnmatch.fnmatch(f, p) for f in files for p in REPORTS):
+        flags.add("verdict report")
+    return flags or {"plumbing"}
 
 
 def risk(files):
     """Highest risk class that applies to the changed file paths."""
-    if any(fnmatch.fnmatch(f, g) for f in files for g in GUARDRAILS):
-        return "changes guardrails"
-    if any(fnmatch.fnmatch(f, g) for f in files for g in RESULTS):
-        return "changes results"
+    flags = risk_flags(files)
+    for name in ("changes guardrails", "changes results", "verdict report"):
+        if name in flags:
+            return name
     return "plumbing"
 
 
@@ -179,6 +219,16 @@ def published_results(repo, head):
     return out
 
 
+def _head_results(repo, head):
+    try:
+        results = published_results(repo, head)
+    except (subprocess.CalledProcessError, zipfile.BadZipFile, ET.ParseError) as e:
+        return None, [f"CI test results for this commit could not be read ({type(e).__name__})"]
+    if not results:
+        return None, ["CI has not published test results for this commit"]
+    return results, []
+
+
 def evidence(repo, p, head, files):
     """Reasons the PR's evidence table does not show every criterion of its closing issue met."""
     n = closing_issue(visible(p["body"]))
@@ -191,13 +241,38 @@ def evidence(repo, p, head, files):
                 raise
     if issue is None or "pull_request" in issue:
         return evidence_reasons(None, p["body"], [], set())
-    try:
-        results = published_results(repo, head)
-    except (subprocess.CalledProcessError, zipfile.BadZipFile, ET.ParseError) as e:
-        return [f"CI test results for this commit could not be read ({type(e).__name__})"]
-    if not results:
-        return ["CI has not published test results for this commit"]
+    results, errs = _head_results(repo, head)
+    if errs:
+        return errs
     return evidence_reasons(issue.get("body") or "", p["body"], results, set(files))
+
+
+def result_proof(repo, p, head, files):
+    """Reasons a result-changing PR lacks an approved rule, example, and passing commit evidence."""
+    results, errs = _head_results(repo, head)
+    if errs:
+        return errs
+    return result_proof_reasons(p["body"], results, set(files))
+
+
+def sync_status_comment(repo, pr, head, comments, state, reasons):
+    """Maintain one sticky `<!-- merge-gate-status -->` comment when actionable failures exist or clear."""
+    existing = next(
+        (c for c in reversed(comments)
+         if (c.get("user") or {}).get("login") == "github-actions[bot]" and GATE_STATUS_MARKER in (c.get("body") or "")),
+        None,
+    )
+    if state == "failure":
+        bullets = "\n".join(f"- {r}" for r in reasons)
+        body = f"{GATE_STATUS_MARKER}\nMerge gate failed for `{head[:7]}`:\n{bullets}"
+    elif state == "success" and existing:
+        body = f"{GATE_STATUS_MARKER}\nMerge gate passed for `{head[:7]}`."
+    else:
+        return
+    if existing and existing.get("id"):
+        gh("api", "-X", "PATCH", f"repos/{repo}/issues/comments/{existing['id']}", "--input", "-", data=json.dumps({"body": body}))
+    elif state == "failure":
+        gh("api", f"repos/{repo}/issues/{pr}/comments", "--input", "-", data=json.dumps({"body": body}))
 
 
 def main(repo, pr):
@@ -217,9 +292,16 @@ def main(repo, pr):
     codex = verdict(head, latest_state(comments))
     files = [x for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page
              for x in (f["filename"], f.get("previous_filename")) if x]
-    reasons = gate(checks, codex, p["mergeable"], risk(files), answer_kind(p["body"]), evidence(repo, p, head, files))
+    flags = risk_flags(files)
+    proof_reasons = result_proof(repo, p, head, files) if "changes results" in flags else []
+    reasons = gate(checks, codex, p["mergeable"], flags, answer_kind(p["body"]),
+                   evidence(repo, p, head, files), proof_reasons)
+    state, desc = gate_status(checks, codex, p["mergeable"], reasons)
     gh("api", f"repos/{repo}/statuses/{head}", "-f", f"state={codex[0]}",
        "-f", "context=codex-review", "-f", f"description={codex[1][:140]}")
+    gh("api", f"repos/{repo}/statuses/{head}", "-f", f"state={state}",
+       "-f", "context=merge-gate", "-f", f"description={desc}")
+    sync_status_comment(repo, pr, head, comments, state, reasons)
     labelled = any(l["name"] == "merge-ready" for l in p["labels"])
     if not reasons and not labelled:
         gh("api", f"repos/{repo}/issues/{pr}/labels", "-f", "labels[]=merge-ready")

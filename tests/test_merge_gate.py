@@ -354,3 +354,123 @@ def test_missing_closing_issue_does_not_stop_the_ping(monkeypatch):
 
     monkeypatch.setattr(mg, "gh", Fake([True]))
     assert mg.info("o/r", 31)["line"] == "the linked issue could not be found"
+
+
+def test_risk_flags_routes_results_probes_reports_and_combined_guardrails():
+    from scripts.merge_gate import risk_flags
+
+    for g in (".archon/workflows/build-ticket.yaml", ".archon/scripts/make_pr_body.py", "skills-lock.json",
+              "barstore/guards.py", "barstore/gateway_probe.py", "barstore/ib_source.py", "discovery/probe_ibkr.py"):
+        assert "changes guardrails" in risk_flags([g]), g
+    assert "changes results" not in risk_flags(["barstore/gateway_probe.py", "discovery/probe_ibkr.py", "barstore/guards.py"])
+
+    for r in ("research/breakout.py", "barstore/daily.py", "membership/resolve.py", "earnings/edgar.py", "pool/select.py"):
+        assert risk_flags([r]) == {"changes results"}, r
+
+    assert risk_flags(["docs/reports/146-strategy-3-variant1-development.md"]) == {"verdict report"}
+    assert risk_flags(["scripts/merge_gate.py", "research/breakout.py"]) == {"changes guardrails", "changes results"}
+
+
+def test_gate_enforces_look_or_decision_and_result_proof_across_flags():
+    for cls in ("changes results", "verdict report", {"changes guardrails", "changes results"}):
+        reasons = gate(GREEN, CLEAN, risk_class=cls, answer="nothing")
+        assert any("Look at this" in r for r in reasons), cls
+        assert gate(GREEN, CLEAN, risk_class=cls, answer="decision") == []
+    combined = gate(GREEN, CLEAN, risk_class={"changes guardrails", "changes results"},
+                    answer="look", result_proof=["missing `### Result change & proof` section"])
+    assert combined == ["missing `### Result change & proof` section"]
+
+
+def test_gate_status_and_sticky_comment_lifecycle(monkeypatch):
+    import scripts.merge_gate as mg
+    from scripts.merge_gate import GATE_STATUS_MARKER, gate_status
+
+    assert gate_status(GREEN, ("pending", "No Codex review yet"), True, ["No Codex review yet"]) == ("pending", "No Codex review yet")
+    assert gate_status(GREEN, CLEAN, True, ["evidence table is missing AC1"])[0] == "failure"
+    assert gate_status(GREEN, CLEAN, True, []) == ("success", "Ready to merge")
+
+    comments = [{"id": 10, "user": {"login": "chatgpt-codex-connector[bot]"},
+                 "body": '<!-- codex-review-state:v1 {"code_review": {"commit_sha": "abc", "status": "completed", "has_unresolved_findings": false}} -->'}]
+    statuses, writes = [], []
+
+    class StickyFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            path = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if len(a) >= 2 and a[1] == "repos/o/r/statuses/abc":
+                statuses.append(a[2:])
+                return {}
+            if data and any("/comments" in x for x in a):
+                writes.append((a, json.loads(data)["body"]))
+                if "-X" not in a:
+                    comments.append({"id": 99, "user": {"login": "github-actions[bot]"}, "body": json.loads(data)["body"]})
+                else:
+                    comments[-1]["body"] = json.loads(data)["body"]
+                return {}
+            if path.endswith("/comments"):
+                return [list(comments)]
+            return super().__call__(*a, data=data)
+
+    class FailFake(StickyFake):
+        def __call__(self, *a, data=None):
+            r = super().__call__(*a, data=data)
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r["body"] = "Closes #15\n\n## What do you need from me?\n**Nothing, merge.** Bad."
+            return r
+
+    monkeypatch.setattr(mg, "gh", FailFake([True]))
+    mg.main("o/r", 31)
+    assert any("context=merge-gate" in s and "state=failure" in s for s in statuses)
+    assert len(writes) == 1 and GATE_STATUS_MARKER in writes[0][1]
+
+    # Second failure updates the same comment via PATCH instead of creating a new one; later success updates it too.
+    mg.main("o/r", 31)
+    assert "-X" in writes[-1][0] and "PATCH" in writes[-1][0] and any("99" in x for x in writes[-1][0])
+    monkeypatch.setattr(mg, "gh", StickyFake([True], labels=()))
+    mg.main("o/r", 31)
+    assert any("context=merge-gate" in s and "state=success" in s for s in statuses)
+    assert any(GATE_STATUS_MARKER in b and "passed" in b.lower() for _, b in writes)
+
+
+def test_main_checks_result_proof_even_when_guardrails_also_changed(monkeypatch):
+    import io
+    import zipfile
+    import scripts.merge_gate as mg
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("junit.xml", '<testsuites><testsuite><testcase classname="tests.test_a" name="test_ok"/></testsuite></testsuites>')
+
+    class CombinedFake(FakeGitHub):
+        pr_body = ("Closes #15\n\n## What do you need from me?\n**Look at this.** Combined.\n\n"
+                   "| Criterion | Status | Evidence |\n|---|---|---|\n| AC1 | met | `test_ok` |\n")
+
+        def __call__(self, *a, data=None):
+            p = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r = super().__call__(*a, data=data)
+                r["body"] = self.pr_body
+                return r
+            if p.endswith("/pulls/31/files"):
+                return [[{"filename": "scripts/merge_gate.py"}, {"filename": "research/breakout.py"}]]
+            if p.endswith("/issues/15"):
+                return {"title": "t", "body": "## Acceptance criteria\n- [ ] AC1: a\n"}
+            if "actions/runs?head_sha=abc" in p:
+                return [{"workflow_runs": [{"id": 7, "name": "check", "status": "completed", "event": "push"}]}]
+            if p.endswith("/actions/runs/7/artifacts"):
+                return [{"artifacts": [{"id": 9, "name": "test-results", "expired": False}]}]
+            return super().__call__(*a, data=data)
+
+    monkeypatch.undo()
+    monkeypatch.setattr(mg, "gh", CombinedFake([True]))
+    monkeypatch.setattr(mg, "download", lambda repo, artifact: buf.getvalue())
+    fake = CombinedFake([True])
+    monkeypatch.setattr(mg, "gh", fake)
+    mg.main("o/r", 31)
+    assert fake.deleted_label()  # missing Result change & proof
+
+    CombinedFake.pr_body += ("\n### Result change & proof\nApproved rule: PRODUCT.md\n"
+                             "Example: x -> y\nEvidence: `test_ok`\n")
+    fake2 = CombinedFake([True], labels=())
+    monkeypatch.setattr(mg, "gh", fake2)
+    mg.main("o/r", 31)
+    assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls

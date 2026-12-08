@@ -113,3 +113,33 @@ def evidence_reasons(issue_body, pr_body, results, changed):
             continue
         reasons += [f"AC{n}: {p}" for p in row_problems(evidence, results, changed)]
     return reasons
+
+
+PROOF_HEADING = re.compile(r"^#+\s*Result change & proof\s*$", re.I | re.M)
+PROOF_FIELDS = ("Approved rule", "Example", "Evidence")
+
+
+def result_proof_reasons(pr_body, results, changed):
+    """Reasons a result-changing PR lacks an approved rule, concrete example, and passing commit evidence."""
+    text = visible(pr_body)
+    m = PROOF_HEADING.search(text)
+    if not m:
+        return ["missing `### Result change & proof` section"]
+    rest = text[m.end():]
+    stop = re.search(r"^(?:#+\s|</details>)", rest, re.M)
+    section = rest[:stop.start()] if stop else rest
+    names = "|".join(PROOF_FIELDS)
+    reasons, evidence_val = [], ""
+    for field in PROOF_FIELDS:
+        fm = re.search(
+            rf"^\s*[-*]*\s*\**{field}\**\s*:(.*?)(?=^\s*[-*]*\s*\**(?:{names})\**\s*:|\Z)",
+            section, re.M | re.S | re.I,
+        )
+        val = fm.group(1).strip() if fm else ""
+        if not val:
+            reasons.append(f"Result change & proof is missing `{field}:`")
+        elif field == "Evidence":
+            evidence_val = val
+    if evidence_val:
+        reasons += [f"Result proof: {p}" for p in row_problems(evidence_val, results, changed)]
+    return reasons

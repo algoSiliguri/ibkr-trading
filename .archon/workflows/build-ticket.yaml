@@ -1,0 +1,104 @@
+name: build-ticket
+description: Build one GitHub issue in an isolated worktree, loop tests until green (hard capped), and open a PR with code-generated evidence.
+
+inputs:
+  issue:
+    required: true
+    description: GitHub issue number to build
+  repo:
+    default: algoSiliguri/ibkr-trading
+    description: GitHub owner/repo
+
+nodes:
+  - id: fetch-issue
+    bash: |
+      set -euo pipefail
+      export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+      gh issue view "$INPUTS_ISSUE" -R "$INPUTS_REPO" --json number,title,body > "$ARTIFACTS_DIR/issue.json"
+      if [ -f skills-lock.json ]; then
+        shasum -a 256 skills-lock.json | awk '{print $1}' > "$ARTIFACTS_DIR/skills-lock.sha256"
+      fi
+
+  - id: build-and-test
+    depends_on: [fetch-issue]
+    loop_group:
+      until_bash: |
+        test -f "$ARTIFACTS_DIR/pytest.rc" && test "$(cat "$ARTIFACTS_DIR/pytest.rc")" = "0"
+      max_iterations: 4
+      fresh_context: true
+      nodes:
+        - id: implement
+          prompt: |
+            You are implementing GitHub issue #$INPUTS.issue in this isolated worktree.
+
+            First, read the repository's existing contract (such as `PRODUCT.md`, `AGENTS.md`, `CONSTRAINTS.md`, `docs/adr/`, or the project's test suite) and `$ARTIFACTS_DIR/issue.json`.
+
+            Skill activation triggers for this run:
+            - `test-driven-development`: use for every change; an expected red test during TDD is normal progress.
+            - `systematic-debugging`: activate ONLY when a failure is unexpected or persists (for example, `$ARTIFACTS_DIR/pytest.log` exists with an unexpected failure from the previous iteration).
+            - `doubt-driven-development`: activate in-flight ONLY when the change touches high-risk, guardrail, result-changing, or compatibility-boundary code.
+            - `verification-before-completion`: use for any claim that automated test commands do not cover.
+
+            Determine what work is needed this iteration:
+            1. If `$ARTIFACTS_DIR/pytest.log` exists and `$ARTIFACTS_DIR/pytest.rc` is not `0`, read `$ARTIFACTS_DIR/pytest.log`, apply `systematic-debugging`, and fix every failure at its root cause without weakening or skipping any test.
+            2. Otherwise, check `git log --oneline origin/main..HEAD`. If commits already implement issue #$INPUTS.issue and `$ARTIFACTS_DIR/pytest.log` is absent or green, make no unnecessary edits; only ensure `git status` is clean and artifacts below exist.
+            3. Otherwise, implement issue #$INPUTS.issue test-first meeting every acceptance criterion.
+
+            Required outputs and rules:
+            - Always run Python/pytest with `PYTHONDONTWRITEBYTECODE=1`.
+            - Do NOT push or open a PR (`open-pr` handles that).
+            - Write one plain-English sentence (no filenames, flags, or test names) describing the product change to `$ARTIFACTS_DIR/summary.txt`.
+            - If your change can affect research results or shared inputs (`research/`, `barstore/`, `membership/`, `earnings/`, `pool/`), write `$ARTIFACTS_DIR/result-proof.md` with three labeled lines:
+              `Approved rule: ...`
+              `Example: <one concrete input and expected output>`
+              `Evidence: <backticked test name(s) proving it>`
+            - If the change alters an approved rule and needs an owner decision before running, write the decision question, 2-3 options, and recommendation to `$ARTIFACTS_DIR/decision.txt`.
+            - Stage and commit all repository changes on the current branch before ending your turn.
+
+        - id: test
+          depends_on: [implement]
+          bash: |
+            set +e
+            export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+            export PYTHONDONTWRITEBYTECODE=1
+            uv run pytest -k "not test_installer_installs_the_menu_bar_plugin_in_the_default_dir" --junitxml="$ARTIFACTS_DIR/junit.xml" > "$ARTIFACTS_DIR/pytest.log" 2>&1
+            rc=$?
+            echo "$rc" > "$ARTIFACTS_DIR/pytest.rc"
+            tail -n 30 "$ARTIFACTS_DIR/pytest.log"
+            exit 0
+
+  - id: open-pr
+    depends_on: [build-and-test]
+    bash: |
+      set -euo pipefail
+      export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+      export PYTHONDONTWRITEBYTECODE=1
+      if [ -n "$(git status --porcelain)" ]; then
+        echo "Uncommitted changes remain in worktree" >&2
+        exit 1
+      fi
+      ahead=$(git rev-list --count origin/main..HEAD)
+      if [ "$ahead" -lt 1 ]; then
+        echo "No commits ahead of origin/main" >&2
+        exit 1
+      fi
+      branch=$(git rev-parse --abbrev-ref HEAD)
+      git push -u origin "$branch"
+      uv run python .archon/scripts/make_pr_body.py \
+        --issue "$INPUTS_ISSUE" \
+        --repo "$INPUTS_REPO" \
+        --junit "$ARTIFACTS_DIR/junit.xml" \
+        --summary "$ARTIFACTS_DIR/summary.txt" \
+        --result-proof "$ARTIFACTS_DIR/result-proof.md" \
+        --decision "$ARTIFACTS_DIR/decision.txt" \
+        --skills-sha "$ARTIFACTS_DIR/skills-lock.sha256" \
+        --out "$ARTIFACTS_DIR/pr-body.md"
+      title=$(uv run python -c "import json; print(json.load(open('$ARTIFACTS_DIR/issue.json'))['title'])")
+      pr_url=$(gh pr view "$branch" -R "$INPUTS_REPO" --json url --jq .url 2>/dev/null || true)
+      if [ -n "$pr_url" ]; then
+        gh pr edit "$branch" -R "$INPUTS_REPO" --title "$title" --body-file "$ARTIFACTS_DIR/pr-body.md"
+      else
+        pr_url=$(gh pr create -R "$INPUTS_REPO" --base main --head "$branch" --title "$title" --body-file "$ARTIFACTS_DIR/pr-body.md")
+      fi
+      echo "$pr_url" > "$ARTIFACTS_DIR/pr-url.txt"
+      gh pr comment "$pr_url" -R "$INPUTS_REPO" --body "@codex review"

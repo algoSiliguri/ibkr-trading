@@ -25,3 +25,23 @@ def test_agents_cannot_merge_or_push_main():
 def test_review_judge_runs_from_main_not_the_pr():
     workflow = (ROOT / ".github" / "workflows" / "merge-gate.yml").read_text()
     assert "ref: ${{ github.event.repository.default_branch }}" in workflow
+
+
+def test_archon_workflow_pr_script_and_skills_lock_are_valid():
+    import ast
+    import yaml
+
+    wf = yaml.safe_load((ROOT / ".archon" / "workflows" / "build-ticket.yaml").read_text())
+    assert wf["name"] == "build-ticket"
+    loop = next(n for n in wf["nodes"] if n["id"] == "build-and-test")
+    assert loop["loop_group"]["max_iterations"] == 4
+    assert "skills-lock.sha256" in wf["nodes"][0]["bash"]
+
+    ast.parse((ROOT / ".archon" / "scripts" / "make_pr_body.py").read_text())
+    lock = json.loads((ROOT / "skills-lock.json").read_text())
+    expected = {
+        "grill-with-docs", "to-spec", "to-tickets", "retro",
+        "test-driven-development", "systematic-debugging", "verification-before-completion",
+        "constraint-driven-development", "doubt-driven-development",
+    }
+    assert lock["version"] == 2 and expected <= set(lock["skills"])
