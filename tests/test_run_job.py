@@ -109,6 +109,55 @@ def test_start_pins_allowlisted_command_and_restart_reuses_original_parameters(t
         )
 
 
+def test_relative_state_dir_resolves_to_absolute_path(tmp_path, monkeypatch):
+    from scripts import run_job
+
+    monkeypatch.chdir(tmp_path)
+    state, _ = run_job.start_job(
+        issue=108,
+        target="daily-bars",
+        cwd=tmp_path,
+        state_dir=Path("rel-state"),
+        allowlist=ALLOW,
+        end_date="2026-12-04",
+        now=NOW,
+        spawn_supervisor=False,
+    )
+    assert Path(state["cwd"]).is_absolute()
+    assert run_job.job_status(Path("rel-state"))["state_dir"] == str((tmp_path / "rel-state").resolve())
+
+
+def test_default_eligibility_requires_run_ticket_and_matching_target(monkeypatch):
+    from scripts import run_job
+
+    payload = {}
+    monkeypatch.setattr(run_job, "_gh_json", lambda *a: payload["val"])
+
+    payload["val"] = {
+        "state": "open",
+        "title": "Build ticket",
+        "body": "## Acceptance criteria\n- [ ] AC1: something\n",
+        "labels": [{"name": "ready-for-agent"}],
+        "issue_dependencies_summary": {"blocked_by": 0},
+    }
+    ok, reason = run_job.default_eligibility("o/r", 10, expected_target="daily-bars")
+    assert ok is False and "needs-gateway" in reason
+
+    payload["val"] = {
+        "state": "open",
+        "title": "Run daily bars",
+        "body": "Run target: other-target\n",
+        "labels": [{"name": "ready-for-agent"}, {"name": "needs-gateway"}],
+        "issue_dependencies_summary": {"blocked_by": 0},
+    }
+    ok, reason = run_job.default_eligibility("o/r", 10, expected_target="daily-bars")
+    assert ok is False and "other-target" in reason
+
+    payload["val"]["body"] = "Run target: daily-bars\n"
+    ok, _ = run_job.default_eligibility("o/r", 10, expected_target="daily-bars")
+    assert ok is True
+
+
 def test_supervisor_drives_ticks_after_start_without_manual_polling(tmp_path, monkeypatch):
     from scripts import run_job
 
@@ -130,7 +179,7 @@ def test_supervisor_drives_ticks_after_start_without_manual_polling(tmp_path, mo
         "with log.open('a') as f:\n"
         "    f.write(json.dumps(args) + '\\n')\n"
         "if args[:2] == ['api', 'repos/algoSiliguri/ibkr-trading/issues/106']:\n"
-        "    print(json.dumps({'state': 'open', 'labels': [{'name': 'ready-for-agent'}], 'issue_dependencies_summary': {'blocked_by': 0}}))\n"
+        "    print(json.dumps({'state': 'open', 'title': 'Run daily bars', 'body': 'Run target: daily-bars\\n', 'labels': [{'name': 'ready-for-agent'}, {'name': 'needs-gateway'}], 'issue_dependencies_summary': {'blocked_by': 0}}))\n"
         "elif any('comments' in a for a in args) and '-f' not in args:\n"
         "    print('[[]]')\n"
         "elif any('comments' in a for a in args) and '-f' in args:\n"
@@ -156,7 +205,7 @@ def test_supervisor_drives_ticks_after_start_without_manual_polling(tmp_path, mo
     monkeypatch.setattr(run_job, "ALLOWLIST_PATH", allow_file)
 
     # Start spawns a real detached `supervise` process; zero manual tick calls follow.
-    state, created = run_job.start_job(
+    _, created = run_job.start_job(
         issue=106,
         target="daily-bars",
         cwd=repo_dir,
@@ -311,6 +360,193 @@ def test_loss_of_eligibility_stops_job_and_never_resumes(tmp_path):
     assert run_job.job_status(state_dir)["jobs"][0]["status"] == "stopped"
 
 
+def test_serializes_concurrent_gateway_jobs_one_at_a_time(tmp_path):
+    from scripts import run_executor, run_job
+
+    state_dir = tmp_path / "state"
+    run_job.start_job(issue=301, target="sleep-job", cwd=tmp_path, state_dir=state_dir, allowlist=ALLOW, now=NOW, spawn_supervisor=False)
+    run_job.start_job(issue=302, target="sleep-job", cwd=tmp_path, state_dir=state_dir, allowlist=ALLOW, now=NOW, spawn_supervisor=False)
+
+    res = run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 1,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+    )
+    assert res["active"] == 2
+    snap = {j["issue"]: j for j in run_job.job_status(state_dir)["jobs"]}
+    assert snap[301]["status"] == "running"
+    assert snap[302]["status"] == "new"
+
+    _wait_until(lambda: not run_executor.is_alive(run_executor.load(state_dir / "jobs" / "301.json")))
+    handoffs = []
+    run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 2,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+        handoff_fn=lambda st, _txt: handoffs.append(st["issue"]) or f"ref-{st['issue']}",
+    )
+    snap2 = {j["issue"]: j for j in run_job.job_status(state_dir)["jobs"]}
+    assert snap2[301]["status"] == "done" and handoffs == [301]
+    assert snap2[302]["status"] == "running"
+
+    _wait_until(lambda: not run_executor.is_alive(run_executor.load(state_dir / "jobs" / "302.json")))
+    run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 3,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+        handoff_fn=lambda st, _txt: handoffs.append(st["issue"]) or f"ref-{st['issue']}",
+    )
+    assert handoffs == [301, 302]
+
+
+def test_transient_github_error_holds_job_and_keeps_supervisor_alive(tmp_path):
+    from scripts import run_executor, run_job
+
+    state_dir = tmp_path / "state"
+    run_job.start_job(
+        issue=303,
+        target="daily-bars",
+        cwd=tmp_path,
+        state_dir=state_dir,
+        allowlist=ALLOW,
+        end_date="2026-12-04",
+        now=NOW,
+        spawn_supervisor=False,
+    )
+
+    # First tick: transient GitHub failure on eligibility fails closed (does NOT start) and keeps active=1.
+    res1 = run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 1,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (_ for _ in ()).throw(subprocess.CalledProcessError(1, "gh")),
+    )
+    assert res1["active"] == 1
+    assert run_job.job_status(state_dir)["jobs"][0]["status"] == "new"
+
+    # Second tick: eligibility recovers and job runs; handoff fails transiently on tick 3, succeeds on tick 4.
+    run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 2,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+    )
+    _wait_until(lambda: run_executor.read_exit(state_dir / "jobs" / "303.json") == 0)
+
+    calls = {"n": 0}
+
+    def flaky_handoff(_st, _txt):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise subprocess.CalledProcessError(1, "gh")
+        return "comment-ok"
+
+    res3 = run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 3,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+        handoff_fn=flaky_handoff,
+    )
+    assert res3["active"] == 1
+    assert run_job.job_status(state_dir)["jobs"][0]["handoff_done"] is False
+
+    res4 = run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 4,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+        handoff_fn=flaky_handoff,
+    )
+    assert res4["active"] == 0
+    assert run_job.job_status(state_dir)["jobs"][0]["handoff_ref"] == "comment-ok"
+
+
+def test_stalled_stuck_job_completes_sigkill_after_grace_period(tmp_path, monkeypatch):
+    from scripts import run_executor, run_job
+
+    state_dir = tmp_path / "state"
+    run_executor.save(
+        state_dir / "jobs" / "304.json",
+        {
+            "issue": 304,
+            "target": "slow-job",
+            "argv": ["echo"],
+            "status": "stuck",
+            "retries": 2,
+            "started": NOW,
+            "pid": 424242,
+            "lstart": "fake",
+            "log": str(tmp_path / "304.log"),
+            "exit": None,
+            "progress": NOW,
+            "stopped_at": NOW,
+            "cwd": str(tmp_path),
+            "repo": "o/r",
+            "handoff_done": False,
+            "handoff_ref": None,
+            "reported_stuck": True,
+            "ineligible_reason": None,
+        },
+    )
+    alive_flag = {"alive": True}
+    killed = []
+    monkeypatch.setattr(run_executor, "is_alive", lambda _st: alive_flag["alive"])
+
+    res = run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + run_executor.KILL_GRACE_S + 5,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+        kill_fn=lambda st: (killed.append(st["pid"]), alive_flag.update(alive=False)),
+    )
+    assert killed == [424242]
+    assert res["active"] == 0
+
+
+def test_gateway_notification_failure_leaves_notified_false(tmp_path):
+    from scripts import gateway_health, run_job
+
+    state_dir = tmp_path / "state"
+    run_job.start_job(
+        issue=305,
+        target="daily-bars",
+        cwd=tmp_path,
+        state_dir=state_dir,
+        allowlist=ALLOW,
+        end_date="2026-12-04",
+        now=NOW,
+        spawn_supervisor=False,
+    )
+
+    def fail_notify(_t, _m):
+        raise RuntimeError("notification unavailable")
+
+    for i in range(gateway_health.NOTIFY_AFTER):
+        run_job.tick_all(
+            state_dir=state_dir,
+            now=NOW + i + 1,
+            probe_fn=lambda _cwd: False,
+            eligibility_fn=lambda _r, _i: (True, "ok"),
+            notify_fn=fail_notify,
+        )
+    assert run_job.job_status(state_dir)["gateway"]["notified"] is False
+
+    sent = []
+    run_job.tick_all(
+        state_dir=state_dir,
+        now=NOW + 10,
+        probe_fn=lambda _cwd: False,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+        notify_fn=lambda t, m: sent.append((t, m)),
+    )
+    assert len(sent) == 1
+    assert run_job.job_status(state_dir)["gateway"]["notified"] is True
+
+
 def test_active_job_status_reports_supervisor_gateway_and_jobs(tmp_path, capsys):
     from scripts import run_job
 
@@ -375,7 +611,6 @@ def test_completion_produces_exactly_one_github_handoff_even_with_gateway_offlin
     )
     handoffs = []
 
-    # Start job with Gateway up, wait for exit 0, then flip Gateway offline BEFORE completion tick!
     run_job.tick_all(
         state_dir=state_dir,
         now=NOW + 1,
@@ -397,7 +632,6 @@ def test_completion_produces_exactly_one_github_handoff_even_with_gateway_offlin
     assert len(handoffs) == 1
     assert "bar-summary-complete" in handoffs[0][1]
 
-    # Subsequent ticks never duplicate the handoff.
     run_job.tick_all(
         state_dir=state_dir,
         now=NOW + 3,
@@ -437,7 +671,6 @@ def test_stuck_job_reported_once(tmp_path):
             break
         _wait_until(lambda: not run_executor.is_alive(run_executor.load(state_dir / "jobs" / "205.json")))
 
-    # Extra tick does not report stuck again.
     run_job.tick_all(
         state_dir=state_dir,
         now=NOW + 10,
@@ -449,10 +682,11 @@ def test_stuck_job_reported_once(tmp_path):
     assert run_job.job_status(state_dir)["jobs"][0]["status"] == "stuck"
 
 
-def test_launchd_plist_renders_valid_tick_command(tmp_path):
+def test_launchd_plist_renders_valid_tick_command_and_path(tmp_path):
     from scripts import run_job
 
     plist = run_job.launchd_plist(state_dir=tmp_path / "state", interval=120)
     assert "<string>com.algosiliguri.ibkr-run-job</string>" in plist
     assert "<string>tick</string>" in plist
     assert "<integer>120</integer>" in plist
+    assert "/opt/homebrew/bin:" in plist

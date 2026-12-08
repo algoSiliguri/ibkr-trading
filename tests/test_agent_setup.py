@@ -49,7 +49,9 @@ def test_archon_workflow_pr_script_and_skills_lock_are_valid():
     assert nodes["check-blocker"]["depends_on"] == ["build-and-test"]
     assert nodes["owner-decision"]["depends_on"] == ["check-blocker"]
     assert nodes["owner-decision"]["wait"]["attention"] == "$check-blocker.output"
-    assert nodes["local-review"]["depends_on"] == ["check-blocker", "owner-decision"]
+    assert nodes["apply-owner-decision"]["depends_on"] == ["owner-decision"]
+    assert nodes["test-after-decision"]["depends_on"] == ["apply-owner-decision"]
+    assert nodes["local-review"]["depends_on"] == ["check-blocker", "test-after-decision"]
     assert nodes["local-review"]["trigger_rule"] == "none_failed_min_one_success"
     assert "git ls-remote --exit-code --heads origin" in nodes["local-review"]["bash"]
     assert "classify_flags" in nodes["local-review"]["bash"]
