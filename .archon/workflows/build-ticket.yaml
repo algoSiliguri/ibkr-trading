@@ -1,5 +1,5 @@
 name: build-ticket
-description: Build one GitHub issue in an isolated worktree, loop tests until green (hard capped), and open a PR with code-generated evidence.
+description: Build one GitHub issue on a ticket branch, loop full tests until green (hard capped), review locally before pushing, and open a PR with verified evidence.
 
 inputs:
   issue:
@@ -14,6 +14,20 @@ nodes:
     bash: |
       set -euo pipefail
       export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+      branch=$(git rev-parse --abbrev-ref HEAD)
+      case "$branch" in
+        main|master|HEAD)
+          echo "Refusing to run on '$branch'; check out ticket branch '${INPUTS_ISSUE}-<slug>'." >&2
+          exit 1
+          ;;
+      esac
+      case "$branch" in
+        "${INPUTS_ISSUE}-"*) ;;
+        *)
+          echo "Branch '$branch' does not match required ticket prefix '${INPUTS_ISSUE}-'." >&2
+          exit 1
+          ;;
+      esac
       gh issue view "$INPUTS_ISSUE" -R "$INPUTS_REPO" --json number,title,body > "$ARTIFACTS_DIR/issue.json"
       if [ -f skills-lock.json ]; then
         shasum -a 256 skills-lock.json | awk '{print $1}' > "$ARTIFACTS_DIR/skills-lock.sha256"
@@ -29,7 +43,7 @@ nodes:
       nodes:
         - id: implement
           prompt: |
-            You are implementing GitHub issue #$INPUTS.issue in this isolated worktree.
+            You are implementing GitHub issue #$INPUTS.issue in this isolated ticket branch worktree.
 
             First, read the repository's existing contract (such as `PRODUCT.md`, `AGENTS.md`, `CONSTRAINTS.md`, `docs/adr/`, or the project's test suite) and `$ARTIFACTS_DIR/issue.json`.
 
@@ -46,14 +60,16 @@ nodes:
 
             Required outputs and rules:
             - Always run Python/pytest with `PYTHONDONTWRITEBYTECODE=1`.
-            - Do NOT push or open a PR (`open-pr` handles that).
+            - Do NOT push or open a PR (`open-pr` handles that). Never push to `main`.
             - Write one plain-English sentence (no filenames, flags, or test names) describing the product change to `$ARTIFACTS_DIR/summary.txt`.
+            - Write `$ARTIFACTS_DIR/ac-evidence.json` mapping every acceptance criterion key (`"AC1"`, `"AC2"`, ...) to a JSON list of exact passing test references (`"tests/test_file.py::test_name"`) or changed non-code documentation/report paths (`"docs/reports/x.md"`) that verify that criterion.
+            - If the ticket is a spec's final whole-outcome demo, write 1–2 plain-English sentences telling the owner what to inspect and what "good" looks like to `$ARTIFACTS_DIR/demo.txt`.
             - If your change can affect research results or shared inputs (`research/`, `barstore/`, `membership/`, `earnings/`, `pool/`), write `$ARTIFACTS_DIR/result-proof.md` with three labeled lines:
               `Approved rule: ...`
               `Example: <one concrete input and expected output>`
               `Evidence: <backticked test name(s) proving it>`
             - If the change alters an approved rule and needs an owner decision before running, write the decision question, 2-3 options, and recommendation to `$ARTIFACTS_DIR/decision.txt`.
-            - Stage and commit all repository changes on the current branch before ending your turn.
+            - Stage and commit all repository changes on the current ticket branch before ending your turn.
 
         - id: test
           depends_on: [implement]
@@ -61,18 +77,63 @@ nodes:
             set +e
             export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
             export PYTHONDONTWRITEBYTECODE=1
-            uv run pytest -k "not test_installer_installs_the_menu_bar_plugin_in_the_default_dir" --junitxml="$ARTIFACTS_DIR/junit.xml" > "$ARTIFACTS_DIR/pytest.log" 2>&1
+            uv run pytest --junitxml="$ARTIFACTS_DIR/junit.xml" > "$ARTIFACTS_DIR/pytest.log" 2>&1
             rc=$?
             echo "$rc" > "$ARTIFACTS_DIR/pytest.rc"
             tail -n 30 "$ARTIFACTS_DIR/pytest.log"
             exit 0
 
-  - id: open-pr
+  - id: local-review
     depends_on: [build-and-test]
     bash: |
       set -euo pipefail
       export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+      codex review --base origin/main > "$ARTIFACTS_DIR/local-review.log" 2>&1
+      test -s "$ARTIFACTS_DIR/local-review.log"
+
+  - id: address-local-review
+    depends_on: [local-review]
+    prompt: |
+      Read `$ARTIFACTS_DIR/local-review.log` (output of local `codex review --base origin/main`) alongside `$ARTIFACTS_DIR/issue.json`.
+
+      - If there are any P0, P1, or small well-scoped P2 findings within issue #$INPUTS.issue's scope, fix them cleanly test-first, update affected run artifacts (`summary.txt`, `ac-evidence.json`, `result-proof.md`, `demo.txt`, `decision.txt`), and stage and commit on the current ticket branch.
+      - If there are no actionable findings, leave git history and artifacts unchanged.
+      - Do NOT push or open a PR (`open-pr` handles that).
+
+  - id: retest-after-review
+    depends_on: [address-local-review]
+    bash: |
+      set -euo pipefail
+      export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
       export PYTHONDONTWRITEBYTECODE=1
+      uv run pytest --junitxml="$ARTIFACTS_DIR/junit.xml" > "$ARTIFACTS_DIR/pytest.log" 2>&1
+      echo "0" > "$ARTIFACTS_DIR/pytest.rc"
+      tail -n 20 "$ARTIFACTS_DIR/pytest.log"
+
+  - id: open-pr
+    depends_on: [retest-after-review]
+    bash: |
+      set -euo pipefail
+      export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+      export PYTHONDONTWRITEBYTECODE=1
+      branch=$(git rev-parse --abbrev-ref HEAD)
+      case "$branch" in
+        main|master|HEAD)
+          echo "Refusing to push from '$branch'." >&2
+          exit 1
+          ;;
+      esac
+      case "$branch" in
+        "${INPUTS_ISSUE}-"*) ;;
+        *)
+          echo "Branch '$branch' does not match required ticket prefix '${INPUTS_ISSUE}-'." >&2
+          exit 1
+          ;;
+      esac
+      if [ ! -s "$ARTIFACTS_DIR/local-review.log" ]; then
+        echo "Missing required pre-push local review log." >&2
+        exit 1
+      fi
       if [ -n "$(git status --porcelain)" ]; then
         echo "Uncommitted changes remain in worktree" >&2
         exit 1
@@ -82,17 +143,19 @@ nodes:
         echo "No commits ahead of origin/main" >&2
         exit 1
       fi
-      branch=$(git rev-parse --abbrev-ref HEAD)
-      git push -u origin "$branch"
       uv run python .archon/scripts/make_pr_body.py \
         --issue "$INPUTS_ISSUE" \
         --repo "$INPUTS_REPO" \
+        --issue-json "$ARTIFACTS_DIR/issue.json" \
         --junit "$ARTIFACTS_DIR/junit.xml" \
         --summary "$ARTIFACTS_DIR/summary.txt" \
+        --ac-evidence "$ARTIFACTS_DIR/ac-evidence.json" \
         --result-proof "$ARTIFACTS_DIR/result-proof.md" \
         --decision "$ARTIFACTS_DIR/decision.txt" \
+        --demo "$ARTIFACTS_DIR/demo.txt" \
         --skills-sha "$ARTIFACTS_DIR/skills-lock.sha256" \
         --out "$ARTIFACTS_DIR/pr-body.md"
+      git push -u origin "$branch"
       title=$(uv run python -c "import json; print(json.load(open('$ARTIFACTS_DIR/issue.json'))['title'])")
       pr_url=$(gh pr view "$branch" -R "$INPUTS_REPO" --json url --jq .url 2>/dev/null || true)
       if [ -n "$pr_url" ]; then

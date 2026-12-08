@@ -79,18 +79,24 @@ def _file_problem(path, changed):
     return None
 
 
-def row_problems(evidence, results, changed):
+def row_problems(evidence, results, changed, require_test=False):
     """Why the evidence cell proves nothing; empty when every cited item checks out and at least one exists."""
-    problems, cited = [], 0
+    problems, cited, tests_cited = [], 0, 0
     for ref in TICK.findall(evidence):
         ref = ref.strip()
         if TEST_NAME.match(ref) or "::" in ref or (ref.endswith(".py") and ref.startswith("tests/")):
             cited += 1
+            tests_cited += 1
             problems.append(_test_problem(ref, results))
         elif " " not in ref and ("/" in ref or ref.endswith(NONCODE_SUFFIXES + (".py",))):
             cited += 1
             problems.append(_file_problem(ref, changed))
-    return [p for p in problems if p] or ([] if cited else ["cites no test or changed file"])
+    errs = [p for p in problems if p]
+    if require_test and tests_cited == 0:
+        msg = "cites no passing test from this commit"
+        if msg not in errs:
+            errs.append(msg)
+    return errs or ([] if cited else ["cites no test or changed file"])
 
 
 def evidence_reasons(issue_body, pr_body, results, changed):
@@ -141,5 +147,5 @@ def result_proof_reasons(pr_body, results, changed):
         elif field == "Evidence":
             evidence_val = val
     if evidence_val:
-        reasons += [f"Result proof: {p}" for p in row_problems(evidence_val, results, changed)]
+        reasons += [f"Result proof: {p}" for p in row_problems(evidence_val, results, changed, require_test=True)]
     return reasons

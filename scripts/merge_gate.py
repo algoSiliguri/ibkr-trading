@@ -24,6 +24,7 @@ OWNER = "algoSiliguri"
 PING = "<!-- merge-ready-ping {sha} -->"
 GATE_STATUS_MARKER = "<!-- merge-gate-status -->"
 OWN_JOBS = {"gate", "gate-targets"}
+PENDING_RESULTS_REASON = "CI test results for this commit are still running"
 
 
 def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(), result_proof=()):
@@ -46,7 +47,7 @@ def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(
     if needs_owner_look and answer not in ("look", "decision"):
         reasons.append('changes guardrails/results/verdicts; the PR must answer "Look at this" or "A decision"')
     extra = list(result_proof) if "changes results" in flags else []
-    return reasons + list(evidence) + extra
+    return list(dict.fromkeys(reasons + list(evidence) + extra))
 
 
 def _is_pending_reason(reason, codex):
@@ -219,17 +220,32 @@ def published_results(repo, head):
     return out
 
 
-def _head_results(repo, head):
+def _results_pending(repo, head, checks=None):
+    """True when the push check workflow producing test results has not finished yet."""
+    if checks is not None and (not checks or any(c.get("status") != "completed" for c in checks)):
+        return True
+    pages = gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs?head_sha={head}")
+    if pages:
+        for page in pages:
+            for run in page.get("workflow_runs", []):
+                if run.get("name") == "check" and run.get("event") == "push" and run.get("status") != "completed":
+                    return True
+    return False
+
+
+def _head_results(repo, head, checks=None):
     try:
         results = published_results(repo, head)
     except (subprocess.CalledProcessError, zipfile.BadZipFile, ET.ParseError) as e:
         return None, [f"CI test results for this commit could not be read ({type(e).__name__})"]
     if not results:
+        if _results_pending(repo, head, checks):
+            return None, [PENDING_RESULTS_REASON]
         return None, ["CI has not published test results for this commit"]
     return results, []
 
 
-def evidence(repo, p, head, files):
+def evidence(repo, p, head, files, checks=None):
     """Reasons the PR's evidence table does not show every criterion of its closing issue met."""
     n = closing_issue(visible(p["body"]))
     issue = None
@@ -241,22 +257,22 @@ def evidence(repo, p, head, files):
                 raise
     if issue is None or "pull_request" in issue:
         return evidence_reasons(None, p["body"], [], set())
-    results, errs = _head_results(repo, head)
+    results, errs = _head_results(repo, head, checks)
     if errs:
         return errs
     return evidence_reasons(issue.get("body") or "", p["body"], results, set(files))
 
 
-def result_proof(repo, p, head, files):
+def result_proof(repo, p, head, files, checks=None):
     """Reasons a result-changing PR lacks an approved rule, example, and passing commit evidence."""
-    results, errs = _head_results(repo, head)
+    results, errs = _head_results(repo, head, checks)
     if errs:
         return errs
     return result_proof_reasons(p["body"], results, set(files))
 
 
 def sync_status_comment(repo, pr, head, comments, state, reasons):
-    """Maintain one sticky `<!-- merge-gate-status -->` comment when actionable failures exist or clear."""
+    """Maintain one sticky `<!-- merge-gate-status -->` comment when actionable failures exist, pend, or clear."""
     existing = next(
         (c for c in reversed(comments)
          if (c.get("user") or {}).get("login") == "github-actions[bot]" and GATE_STATUS_MARKER in (c.get("body") or "")),
@@ -265,6 +281,9 @@ def sync_status_comment(repo, pr, head, comments, state, reasons):
     if state == "failure":
         bullets = "\n".join(f"- {r}" for r in reasons)
         body = f"{GATE_STATUS_MARKER}\nMerge gate failed for `{head[:7]}`:\n{bullets}"
+    elif state == "pending" and existing:
+        bullets = "\n".join(f"- {r}" for r in reasons)
+        body = f"{GATE_STATUS_MARKER}\nMerge gate pending for `{head[:7]}`:\n{bullets}"
     elif state == "success" and existing:
         body = f"{GATE_STATUS_MARKER}\nMerge gate passed for `{head[:7]}`."
     else:
@@ -293,9 +312,9 @@ def main(repo, pr):
     files = [x for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page
              for x in (f["filename"], f.get("previous_filename")) if x]
     flags = risk_flags(files)
-    proof_reasons = result_proof(repo, p, head, files) if "changes results" in flags else []
+    proof_reasons = result_proof(repo, p, head, files, checks) if "changes results" in flags else []
     reasons = gate(checks, codex, p["mergeable"], flags, answer_kind(p["body"]),
-                   evidence(repo, p, head, files), proof_reasons)
+                   evidence(repo, p, head, files, checks), proof_reasons)
     state, desc = gate_status(checks, codex, p["mergeable"], reasons)
     gh("api", f"repos/{repo}/statuses/{head}", "-f", f"state={codex[0]}",
        "-f", "context=codex-review", "-f", f"description={codex[1][:140]}")

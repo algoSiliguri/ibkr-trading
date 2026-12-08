@@ -364,7 +364,7 @@ def _swiftbar_env(tmp_path, configured=None):
         (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
         (bin_dir / name).chmod(0o755)
     script = Path(dispatch.__file__).parent / "install_dispatcher.sh"
-    env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin"}
+    env = {"HOME": str(tmp_path), "PATH": f"{bin_dir}:/usr/bin:/bin", "IBKR_APPLICATIONS_DIR": str(tmp_path / "Applications")}
     return script, env, calls
 
 

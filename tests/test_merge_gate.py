@@ -422,13 +422,67 @@ def test_gate_status_and_sticky_comment_lifecycle(monkeypatch):
     assert any("context=merge-gate" in s and "state=failure" in s for s in statuses)
     assert len(writes) == 1 and GATE_STATUS_MARKER in writes[0][1]
 
-    # Second failure updates the same comment via PATCH instead of creating a new one; later success updates it too.
+    # Second failure updates the same comment via PATCH instead of creating a new one;
+    # later pending clears the stale failure text; later success marks it passed.
     mg.main("o/r", 31)
     assert "-X" in writes[-1][0] and "PATCH" in writes[-1][0] and any("99" in x for x in writes[-1][0])
+
+    class PendingStickyFake(StickyFake):
+        def __call__(self, *a, data=None):
+            path = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if path.endswith("/comments"):
+                return [[{"id": 10, "user": {"login": "chatgpt-codex-connector[bot]"}, "body": "plain"}, *comments[1:]]]
+            return super().__call__(*a, data=data)
+
+    monkeypatch.setattr(mg, "gh", PendingStickyFake([True], labels=()))
+    mg.main("o/r", 31)
+    assert any("context=merge-gate" in s and "state=pending" in s for s in statuses)
+    assert "-X" in writes[-1][0] and "PATCH" in writes[-1][0]
+    assert GATE_STATUS_MARKER in writes[-1][1] and "Merge gate pending" in writes[-1][1]
+
     monkeypatch.setattr(mg, "gh", StickyFake([True], labels=()))
     mg.main("o/r", 31)
     assert any("context=merge-gate" in s and "state=success" in s for s in statuses)
     assert any(GATE_STATUS_MARKER in b and "passed" in b.lower() for _, b in writes)
+
+
+def test_pending_with_no_prior_comment_does_not_post_and_in_progress_push_producer_stays_pending(monkeypatch):
+    import scripts.merge_gate as mg
+
+    statuses, comments_written = [], []
+    push_status = "in_progress"
+
+    class ProducerFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            path = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r = super().__call__(*a, data=data)
+                r["body"] = ("Closes #15\n\n## What do you need from me?\n**Look at this.** Combined.\n\n"
+                             "| Criterion | Status | Evidence |\n|---|---|---|\n| AC1 | met | `test_ok` |\n")
+                return r
+            if "actions/runs?head_sha=abc" in path:
+                return [{"workflow_runs": [{"id": 7, "name": "check", "status": push_status, "event": "push"}]}]
+            if path.endswith("/actions/runs/7/artifacts"):
+                return [{"artifacts": []}]
+            if len(a) >= 2 and a[1] == "repos/o/r/statuses/abc":
+                statuses.append(a[2:])
+                return {}
+            if data and any("/comments" in x for x in a):
+                comments_written.append(json.loads(data)["body"])
+                return {}
+            return super().__call__(*a, data=data)
+
+    monkeypatch.undo()
+    monkeypatch.setattr(mg, "gh", ProducerFake([True]))
+    mg.main("o/r", 31)
+    assert any("context=merge-gate" in s and "state=pending" in s for s in statuses)
+    assert comments_written == []  # pending with no prior comment creates no comment
+
+    statuses.clear()
+    push_status = "completed"
+    mg.main("o/r", 31)
+    assert any("context=merge-gate" in s and "state=failure" in s for s in statuses)
+    assert len(comments_written) == 1 and "Merge gate failed" in comments_written[0]
 
 
 def test_main_checks_result_proof_even_when_guardrails_also_changed(monkeypatch):

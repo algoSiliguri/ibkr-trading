@@ -200,3 +200,13 @@ def test_result_proof_requires_rule_example_and_passing_commit_evidence():
              "Example: exact tie at 20-day high -> no signal\n"
              "Evidence: `tests/test_a.py::test_two`\n")
     assert result_proof_reasons(valid, RESULTS, {"research/breakout.py"}) == []
+
+    docs_only = ("### Result change & proof\n"
+                 "Approved rule: PRODUCT.md Strategy #3 strict breakout\n"
+                 "Example: exact tie at 20-day high -> no signal\n"
+                 "Evidence: `docs/example.md`\n")
+    r_docs = result_proof_reasons(docs_only, RESULTS, {"research/breakout.py", "docs/example.md"})
+    assert any("cites no passing test from this commit" in x for x in r_docs)
+    # Ordinary AC evidence still accepts changed non-code files.
+    ac_docs = body("AC1 | met | `docs/example.md`", "AC2 | met | `test_one`")
+    assert reasons(ac_docs, changed={"docs/example.md"}) == []
