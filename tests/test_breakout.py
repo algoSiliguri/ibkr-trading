@@ -1,0 +1,306 @@
+"""Strategy #3 on synthetic NYSE daily bars."""
+
+from dataclasses import replace
+from datetime import date, datetime, time
+from decimal import Decimal as D
+
+import exchange_calendars as xc
+import pytest
+
+from research.breakout import as_traded, find_signals, simulate_trades
+from research.trades import load_costs
+from research.variants import load_registry
+from tests.invariants.bars import NEW_YORK, bar, rebuild
+
+T = date(2025, 6, 12)  # Thursday
+SESSIONS = tuple(d.date() for d in xc.get_calendar("XNYS").sessions_in_range("2024-07-01", "2025-06-30"))
+
+
+def day(offset):
+    return SESSIONS[SESSIONS.index(T) + offset]
+
+
+def daily(session, o, h, low, c, volume=1_000_000):
+    return rebuild(bar(datetime.combine(session, time(), NEW_YORK), *map(D, (o, h, low, c))), volume=D(volume))
+
+
+def market(*, close=82, price=100, volume=1_000_000, signal_day=T, half_range=1):
+    actual, adjusted = {}, {}
+    i = SESSIONS.index(signal_day)
+    for session in SESSIONS[i - 199:i + 10]:
+        actual[session] = daily(session, price, price + half_range, price - half_range, price, volume)
+        p = 80 if session < signal_day else close
+        adjusted[session] = daily(session, p, p + 1, p - 1, p)
+    return actual, adjusted
+
+
+def scan(actual, adjusted, is_member=lambda _symbol, _session: True, span=(T, T)):
+    return find_signals({"XYZ": list(actual.values())}, {"XYZ": list(adjusted.values())},
+                        is_member, load_costs(3), span=span)
+
+
+def test_registry_declares_breakout_variant_with_standard_costs():
+    variant = load_registry()[3]
+    assert variant.strategy == 3 and variant.hypothesis.strip()
+    costs = load_costs(3)
+    assert costs.risk_per_trade == D(100)
+    assert costs.commission_per_share == D("0.005")
+    assert costs.commission_min == D("0.35")
+    assert costs.slippage_per_share == D("0.01")
+
+
+def test_signal_uses_adjusted_breakout_and_actual_prices_to_size_at_the_close():
+    actual, adjusted = market()
+    result = scan(actual, adjusted)
+    (signal,) = result.signals
+    assert result.member_days == 1 and result.excluded == ()
+    assert (signal.symbol, signal.session, signal.close) == ("XYZ", T, D(100))
+    assert (signal.atr, signal.stop, signal.shares, signal.strength) == (D(2), D(96), 25, D("0.5"))
+
+
+@pytest.mark.parametrize("offset, expected_signals", [(-21, 1), (-20, 0), (-1, 0)])
+def test_breakout_is_strictly_above_the_high_of_exactly_the_prior_twenty_sessions(offset, expected_signals):
+    actual, adjusted = market()
+    session = day(offset)
+    adjusted[session] = daily(session, 80, 82, 79, 80)
+    assert len(scan(actual, adjusted).signals) == expected_signals
+
+
+def test_close_equal_to_the_200_session_sma_does_not_signal():
+    actual, adjusted = market()
+    for offset in range(-199, -20):
+        adjusted[day(offset)] = daily(day(offset), 82, 83, 81, 82)
+    # 20 closes at 80 and one at 122 offset one another around the other closes at 82.
+    adjusted[day(-199)] = daily(day(-199), 122, 123, 121, 122)
+    assert scan(actual, adjusted).signals == ()
+    adjusted[day(-199)] = daily(day(-199), 121, 122, 120, 121)
+    assert len(scan(actual, adjusted).signals) == 1
+
+
+def test_actual_price_and_trailing_dollar_volume_floors_are_inclusive():
+    actual, adjusted = market(price=10, volume=5_000_000)
+    assert len(scan(actual, adjusted).signals) == 1
+    # Only reducing today's volume makes the trailing average fall below the threshold.
+    actual[T] = daily(T, 10, 11, 9, 10, 4_999_999)
+    assert scan(actual, adjusted).signals == ()
+    actual[T] = daily(T, "9.99", 11, 9, "9.99", 6_000_000)
+    assert scan(actual, adjusted).signals == ()
+
+
+def test_only_members_on_the_signal_date_are_evaluated():
+    actual, adjusted = market()
+    result = scan(actual, adjusted, lambda symbol, session: symbol == "XYZ" and session == day(1),
+                  span=(T, day(1)))
+    assert result.member_days == 1 and result.signals == ()
+
+
+@pytest.mark.parametrize("series, offset", [("actual", -19), ("adjusted", -30)])
+def test_a_required_lookback_gap_excludes_the_day_and_names_the_missing_session(series, offset):
+    actual, adjusted = market()
+    (actual if series == "actual" else adjusted).pop(day(offset))
+    result = scan(actual, adjusted)
+    assert result.signals == ()
+    (excluded,) = result.excluded
+    assert (excluded.symbol, excluded.session) == ("XYZ", T)
+    assert series in excluded.reason and str(day(offset)) in excluded.reason
+
+
+def test_the_200_session_trend_window_only_requires_adjusted_bars():
+    actual, adjusted = market()
+    actual.pop(day(-20))  # This is in the adjusted breakout lookback, outside the actual liquidity and ATR windows.
+    result = scan(actual, adjusted)
+    assert len(result.signals) == 1 and result.excluded == ()
+
+
+def test_duplicate_malformed_and_non_session_bars_are_reported():
+    actual, adjusted = market()
+    actual["duplicate"] = actual[day(-4)]
+    bad = day(-9)
+    adjusted[bad] = rebuild(adjusted[bad], low=None)
+    saturday = date(2025, 6, 14)
+    actual[saturday] = daily(saturday, 100, 101, 99, 100)
+    result = scan(actual, adjusted)
+    assert result.signals == () and len(result.excluded) == 1
+    ignored = {session: reason for _, session, reason in result.ignored}
+    assert "duplicate" in ignored[day(-4)]
+    assert "adjusted" in ignored[bad]
+    assert "no NYSE session" in ignored[saturday]
+
+
+def simulate(actual, adjusted, *, costs=None, **options):
+    (signal,) = scan(actual, adjusted).signals
+    return simulate_trades({"XYZ": list(actual.values())}, {"XYZ": list(adjusted.values())}, [signal],
+                           costs or load_costs(3), **options)
+
+
+@pytest.mark.parametrize("opening, reason", [(None, "no bar"), (96, "at or below the stop"), (95, "at or below the stop")])
+def test_missing_or_gap_down_entry_is_reported_without_entering(opening, reason):
+    actual, adjusted = market()
+    if opening is None:
+        actual.pop(day(1))
+    else:
+        actual[day(1)] = daily(day(1), opening, 102, opening, 101)
+    run = simulate(actual, adjusted)
+    assert run.trades == run.open_trades == run.gaps == ()
+    (skip,) = run.skipped_signals
+    assert reason in skip.reason and str(day(1)) in skip.reason
+
+
+def test_sizing_under_one_share_is_reported():
+    actual, adjusted = market()
+    for offset in range(-13, 1):
+        actual[day(offset)] = daily(day(offset), 100, 160, 40, 100)
+    run = simulate(actual, adjusted)
+    assert run.trades == run.open_trades == run.gaps == ()
+    assert "0 shares" in run.skipped_signals[0].reason
+
+
+def test_friday_entry_and_stop_use_fixed_size_and_actual_risk_after_an_entry_gap_up():
+    actual, adjusted = market()
+    actual[day(1)] = daily(day(1), 101, 102, 96, 100)
+    (trade,) = simulate(actual, adjusted).trades
+    assert day(1) == date(2025, 6, 13)
+    assert (trade.entry_time, trade.entry_price) == (datetime(2025, 6, 13, 9, 30, tzinfo=NEW_YORK), D("101.01"))
+    assert (trade.exit_reason, trade.exit_price) == ("stop", D("95.99"))
+    assert (trade.shares, trade.stop, trade.risk, trade.risk_dollars) == (25, D(96), D(5), D(125))
+    assert (trade.commission, trade.net_pnl, trade.net_r) == (D("0.70"), D("-126.20"), D("-1.0096"))
+    (sensitivity,) = simulate(actual, adjusted, costs=replace(load_costs(3), slippage_per_share=D("0.02"))).trades
+    assert sensitivity.net_r == D("-1.0136")
+
+
+@pytest.mark.parametrize("opening", [96, 93])
+def test_stop_gap_fills_at_the_open_including_exactly_at_the_stop(opening):
+    actual, adjusted = market()
+    actual[day(2)] = daily(day(2), opening, 99, 92, 98)
+    (trade,) = simulate(actual, adjusted).trades
+    assert trade.exit_time == datetime(2025, 6, 16, 9, 30, tzinfo=NEW_YORK)
+    assert (trade.exit_reason, trade.exit_price) == ("stop", D(opening) - D("0.01"))
+
+
+def test_sizing_uses_the_unrounded_mean_of_actual_true_ranges():
+    actual, adjusted = market()
+    # 10 ranges of 8, 2 of 6 and 2 of 4 add up to 100, so the exact size is 7 shares.
+    for offset, half_range in enumerate([4] * 10 + [3, 3, 2, 2], start=-13):
+        actual[day(offset)] = daily(day(offset), 100, 100 + half_range, 100 - half_range, 100)
+    (signal,) = scan(actual, adjusted).signals
+    assert signal.atr == D(100) / 14 and signal.shares == 7
+
+
+def test_atr_includes_the_gap_from_the_previous_actual_close():
+    actual, adjusted = market()
+    actual[T] = daily(T, 110, 111, 109, 110)
+    (signal,) = scan(actual, adjusted).signals
+    assert signal.atr == D(37) / 14
+    assert (signal.stop, signal.shares) == (D("104.7142857142857142857142857"), 18)
+
+
+def test_commission_uses_the_per_share_rate_on_both_sides_when_it_exceeds_the_minimum():
+    actual, adjusted = market(half_range=D("0.25"))
+    actual[day(1)] = daily(day(1), 100, 101, 99, 100)
+    (trade,) = simulate(actual, adjusted).trades
+    assert (trade.shares, trade.commission, trade.net_r) == (100, D("1.00"), D("-1.03"))
+
+
+def test_trade_holds_over_the_weekend_and_an_earnings_gap_then_exits_at_the_next_open():
+    actual, adjusted = market()
+    friday = day(1)
+    earnings_session = day(2)  # synthetic Monday earnings gap, with the stop untouched
+    adjusted[friday] = daily(friday, 82, 83, 79, 79)  # equality with the prior low does not exit
+    actual[earnings_session] = daily(earnings_session, 106, 109, 105, 108)
+    adjusted[earnings_session] = daily(earnings_session, 82, 83, 77, 78)
+    next_open = day(3)
+    actual[next_open] = rebuild(daily(next_open, 105, 107, 104, 106), close=None)
+    (trade,) = simulate(actual, adjusted).trades
+    assert (trade.entry_session, earnings_session) == (date(2025, 6, 13), date(2025, 6, 16))
+    assert (trade.exit_reason, trade.exit_price) == ("donchian", D("104.99"))
+    assert trade.exit_time == datetime(2025, 6, 17, 9, 30, tzinfo=NEW_YORK)
+
+
+@pytest.mark.parametrize("offset, exits", [(-9, True), (-8, False)])
+def test_donchian_exit_uses_exactly_the_prior_ten_sessions(offset, exits):
+    actual, adjusted = market()
+    adjusted[day(offset)] = daily(day(offset), 80, 81, 77, 80)
+    adjusted[day(2)] = daily(day(2), 80, 81, 78, 78)
+    run = simulate(actual, adjusted)
+    assert bool(run.trades) == exits and bool(run.open_trades) != exits
+
+
+def test_intraday_stop_takes_precedence_over_the_same_sessions_donchian_exit():
+    actual, adjusted = market()
+    actual[day(2)] = daily(day(2), 100, 101, 96, 100)
+    adjusted[day(2)] = daily(day(2), 80, 81, 77, 78)
+    (trade,) = simulate(actual, adjusted).trades
+    assert (trade.exit_reason, trade.exit_price) == ("stop", D("95.99"))
+    assert trade.exit_time == datetime(2025, 6, 16, 16, tzinfo=NEW_YORK)
+
+
+@pytest.mark.parametrize("series", ["actual", "adjusted", "exit open"])
+def test_missing_bars_while_holding_are_reported_with_the_session_and_reason(series):
+    actual, adjusted = market()
+    missing = day(2)
+    if series == "exit open":
+        adjusted[day(2)] = daily(day(2), 80, 81, 77, 78)
+        missing = day(3)
+    (adjusted if series == "adjusted" else actual).pop(missing)
+    run = simulate(actual, adjusted)
+    assert run.trades == run.open_trades == run.skipped_signals == ()
+    (gap,) = run.gaps
+    assert (gap.entry_session, gap.missing) == (day(1), missing)
+    assert series in gap.reason and "no bar" in gap.reason
+
+
+def test_an_entry_with_a_usable_open_and_unusable_later_prices_is_reported_as_an_open_trade_gap():
+    actual, adjusted = market()
+    actual[day(1)] = rebuild(actual[day(1)], high=None)
+    run = simulate(actual, adjusted)
+    assert run.trades == run.open_trades == run.skipped_signals == ()
+    (gap,) = run.gaps
+    assert (gap.entry_session, gap.missing) == (day(1), day(1))
+
+
+@pytest.mark.parametrize("pending_exit", [False, True])
+def test_open_trades_are_reported_without_reading_beyond_the_evaluation_window(pending_exit):
+    actual, adjusted = market()
+    if pending_exit:
+        adjusted[day(2)] = daily(day(2), 80, 81, 77, 78)
+    actual[day(3)] = daily(day(3), 91, 94, 90, 92)
+    run = simulate(actual, adjusted, end=day(2))
+    assert run.trades == run.gaps == run.skipped_signals == ()
+    (open_trade,) = run.open_trades
+    assert (open_trade.entry_session, open_trade.as_of, open_trade.exit_pending) == (day(1), day(2), pending_exit)
+
+
+def portfolio(markets, *, end=day(6)):
+    actual = {symbol: list(a.values()) for symbol, (_, a, _) in markets.items()}
+    adjusted = {symbol: list(j.values()) for symbol, (_, _, j) in markets.items()}
+    costs = load_costs(3)
+    signals = find_signals(actual, adjusted, lambda symbol, session: markets[symbol][0] == session,
+                           costs).signals
+    assert len(signals) == len(markets)
+    run = simulate_trades(actual, adjusted, signals, costs, end=end)
+    return as_traded(run.trades, run.gaps, run.open_trades)
+
+
+def test_daily_limit_ranks_by_strength_over_atr_then_alphabetically_even_for_a_later_gap():
+    markets = {"Z": (T, *market(close=84)), "B": (T, *market(close=82)),
+               "A": (T, *market(close=83, half_range=2)), "C": (T, *market(close=83, half_range=4))}
+    markets["Z"][1].pop(day(2))
+    result = portfolio(markets)
+    assert [g.signal.symbol for g in result.gaps] == ["Z"]
+    assert [t.signal.symbol for t in result.open_trades] == ["A"]  # A and B have equal normalized strength
+    assert [(t.signal.symbol, "2 new entries" in reason) for t, reason in result.skipped] == [
+        ("B", True), ("C", True)]
+
+
+@pytest.mark.parametrize("exit_at_open", [True, False])
+def test_six_open_positions_include_unresolved_gaps_and_only_open_exits_free_slots_at_that_open(exit_at_open):
+    markets = {symbol: (day(i // 2), *market(signal_day=day(i // 2))) for i, symbol in enumerate("ABCDEFG")}
+    markets["B"][1].pop(day(2))  # B's missing exit leaves its slot occupied.
+    markets["A"][1][day(4)] = daily(day(4), 95 if exit_at_open else 100, 101, 95, 100)
+    result = portfolio(markets)
+    assert [t.signal.symbol for t in result.trades] == ["A"]
+    assert [g.signal.symbol for g in result.gaps] == ["B"]
+    expected_open = list("CDEFG" if exit_at_open else "CDEF")
+    assert [t.signal.symbol for t in result.open_trades] == expected_open
+    expected_skips = [] if exit_at_open else [("G", f"as-traded: 6 positions already open on {day(4)}")]
+    assert [(t.signal.symbol, reason) for t, reason in result.skipped] == expected_skips
