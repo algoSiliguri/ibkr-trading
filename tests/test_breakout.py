@@ -459,13 +459,14 @@ def test_a_gap_keeps_its_slot_until_later_data_proves_the_position_is_flat(exit_
     ]
 
 
-def test_a_stop_touch_without_volume_releases_a_gapped_positions_slot_after_that_session():
+@pytest.mark.parametrize("missing_field", ["volume", "close"])
+def test_a_stop_touch_on_a_partial_bar_releases_a_gapped_positions_slot_after_that_session(missing_field):
     markets = {symbol: (day(i // 2), *market(signal_day=day(i // 2))) for i, symbol in enumerate("ABCDEFG")}
     markets["H"] = (day(4), *market(signal_day=day(4)))
     actual = markets["B"][1]
     actual.pop(day(2))
     stop_session = day(4)
-    actual[stop_session] = rebuild(daily(stop_session, 100, 101, 96, 100), volume=None)
+    actual[stop_session] = rebuild(daily(stop_session, 100, 101, 96, 100), **{missing_field: None})
 
     result = portfolio(markets)
 
@@ -476,4 +477,46 @@ def test_a_stop_touch_without_volume_releases_a_gapped_positions_slot_after_that
     assert [t.signal.symbol for t in result.open_trades] == list("ACDEFH")
     assert [(t.signal.symbol, reason) for t, reason in result.skipped] == [
         ("G", f"as-traded: 6 positions already open on {stop_session}")
+    ]
+
+
+@pytest.mark.parametrize("defect", ["contradictory low", "duplicate bar"])
+def test_an_unreliable_low_cannot_release_a_gapped_positions_slot(defect):
+    actual, adjusted = market()
+    missing, stop_session = day(2), day(4)
+    actual.pop(missing)
+    stop_bar = daily(stop_session, 100, 101, 96, 100)
+    if defect == "contradictory low":
+        stop_bar = rebuild(stop_bar, open=D(95), close=None)
+    else:
+        actual["duplicate"] = actual[stop_session]
+    actual[stop_session] = stop_bar
+
+    result = simulate(actual, adjusted)
+
+    assert result.trades == ()
+    (gap,) = result.gaps
+    assert (gap.missing, gap.flat_by) == (missing, None)
+
+
+@pytest.mark.parametrize("missing_volume_on", [(2,), (3,), (2, 3)], ids=["lookback", "breach", "both"])
+def test_donchian_exit_can_release_a_gapped_positions_slot_without_adjusted_volume(missing_volume_on):
+    markets = {symbol: (day(i // 2), *market(signal_day=day(i // 2))) for i, symbol in enumerate("ABCDEFG")}
+    markets["H"] = (day(4), *market(signal_day=day(4)))
+    _, actual, adjusted = markets["B"]
+    actual.pop(day(2))
+    adjusted[day(3)] = daily(day(3), 80, 81, 77, 78)
+    for offset in missing_volume_on:
+        session = day(offset)
+        adjusted[session] = rebuild(adjusted[session], volume=None)
+
+    result = portfolio(markets)
+
+    assert result.trades == ()
+    (gap,) = result.gaps
+    assert (gap.signal.symbol, gap.missing) == ("B", day(2))
+    assert gap.flat_by == datetime.combine(day(4), time(9, 30), NEW_YORK)
+    assert [t.signal.symbol for t in result.open_trades] == list("ACDEFG")
+    assert [(t.signal.symbol, reason) for t, reason in result.skipped] == [
+        ("H", f"as-traded: 6 positions already open on {day(5)}")
     ]

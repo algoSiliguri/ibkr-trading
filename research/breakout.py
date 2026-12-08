@@ -159,6 +159,19 @@ class _DailyBars:
         group = self.by_day.get(day, ())
         return group[0] if len(group) == 1 and _usable_prices(group[0]) else None
 
+    def stop_low(self, day: date) -> Decimal | None:
+        """A low that can establish a stop touch even if other fields are missing."""
+        group = self.by_day.get(day, ())
+        if len(group) != 1:
+            return None
+        bar = group[0]
+        prices = [p for p in (bar.open, bar.high, bar.close) if p is not None]
+        if not _positive(bar.low) or any(not _positive(p) or p < bar.low for p in prices):
+            return None
+        if bar.high is not None and any(p > bar.high for p in prices):
+            return None
+        return bar.low
+
     def opening(self, day: date) -> tuple[Decimal | None, str | None]:
         """The price available when allocating positions at the session's open."""
         group = self.by_day.get(day, ())
@@ -346,12 +359,15 @@ def _simulate_trade(cal: Calendar, actual: _DailyBars, adjusted: _DailyBars,
                 gap = (day, f"actual bar: {why or actual.problem(day)}")
             elif jb is None:
                 gap = (day, f"adjusted bar: {adjusted.problem(day)}")
-        stop_bar = ab if ab is not None else actual.priced_bar(day)
-        if stop_bar is not None and stop_bar.low <= signal.stop:
+        low = ab.low if ab is not None else actual.stop_low(day)
+        if low is not None and low <= signal.stop:
             return finish(cal.close(i), signal.stop, "stop")
 
         if jb is None:
-            continue
+            # The gap has been recorded. Consistent adjusted prices can still prove an exit without volume.
+            jb = adjusted.priced_bar(day)
+            if jb is None:
+                continue
         if i < EXIT_DAYS:
             gap = gap or (day, f"insufficient history for the {EXIT_DAYS}-session exit lookback")
             continue
@@ -360,7 +376,9 @@ def _simulate_trade(cal: Calendar, actual: _DailyBars, adjusted: _DailyBars,
             bar = adjusted.get(previous)
             if bar is None:
                 gap = gap or (previous, f"adjusted exit lookback: {adjusted.problem(previous)}")
-                break
+                bar = adjusted.priced_bar(previous)
+                if bar is None:
+                    break
             lows.append(bar.low)
         else:
             exit_pending = jb.close < min(lows)
