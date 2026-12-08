@@ -153,13 +153,15 @@ def test_i1_an_open_trade_or_pending_exit_does_not_depend_on_bars_after_the_wind
 def test_i3_every_signal_has_exactly_one_outcome_and_every_bar_and_member_day_is_accounted_for(variant, mk):
     actual, adjusted = mk
     sc, r = run(mk, variant)
+    spanned, _ = run(mk, variant, span=(day(-5), day(AFTER)))
+    assert spanned.member_days == sum(day(-5) <= d <= day(AFTER) for d in SESSIONS)  # independent NYSE count
     key = lambda s: (s.symbol, s.session)
     got = [*(t.signal for t in r.trades), *(x.signal for x in r.skipped_signals), *(g.signal for g in r.gaps),
            *(o.signal for o in r.open_trades)]
     assert sorted(got, key=key) == sorted(sc.signals, key=key)
     assert all(x.reason for x in (*r.skipped_signals, *r.gaps, *sc.excluded))
     days = [s.session for s in sc.signals] + [e.session for e in sc.excluded]
-    assert len(set(days)) == len(days) <= sc.member_days  # a member-day is a signal or excluded, never both
+    assert len(set(days)) == len(days)  # a member-day is a signal or excluded, never both
     for name, bars in (("actual", actual), ("adjusted", adjusted)):
         seen = [_day(b) for b in bars]
         reported = {d for _, d, why in sc.ignored if f"({name})" in why}
@@ -184,7 +186,11 @@ def test_i3_a_bar_missing_while_a_trade_is_open_makes_it_a_reported_gap_not_a_ch
         held = [_day(b) for b in actual if t.entry_session <= _day(b) <= t.exit_session]
         gone = held[pick % len(held)]
         again = simulate_trades({"XYZ": [b for b in actual if _day(b) != gone]}, {"XYZ": adjusted}, [t.signal], costs)
-        assert t not in again.trades and (again.gaps or again.skipped_signals)
+        assert t not in again.trades and not again.open_trades
+        if gone == t.entry_session:
+            assert [x.signal for x in again.skipped_signals] == [t.signal] and not again.gaps
+        else:
+            assert [(g.signal, g.missing) for g in again.gaps] == [(t.signal, gone)] and not again.skipped_signals
 
 
 @FEW
@@ -212,7 +218,8 @@ def test_i4_more_slippage_keeps_the_same_trades_and_lowers_every_net_r(variant, 
     base_costs = load_costs(variant.id)
     worse = replace(base_costs, slippage_per_share=base_costs.slippage_per_share + extra * CENT)
     sc, x = run(mk, variant, base_costs)
-    y = simulate_trades({"XYZ": mk[0]}, {"XYZ": mk[1]}, sc.signals, worse)
+    sc_worse, y = run(mk, variant, worse)
+    assert sc_worse.signals == sc.signals
     assert [_shape(t) for t in x.trades] == [_shape(t) for t in y.trades]
     assert (x.skipped_signals, x.gaps) == (y.skipped_signals, y.gaps)
     assert [(o.signal, o.entry_time, o.exit_pending) for o in x.open_trades] == \
@@ -227,7 +234,8 @@ def test_i4_higher_commission_keeps_the_same_trades_and_lowers_every_net_r(varia
     worse = replace(base_costs, commission_per_share=base_costs.commission_per_share + extra,
                     commission_min=base_costs.commission_min + extra)
     sc, x = run(mk, variant, base_costs)
-    y = simulate_trades({"XYZ": mk[0]}, {"XYZ": mk[1]}, sc.signals, worse)
+    sc_worse, y = run(mk, variant, worse)
+    assert sc_worse.signals == sc.signals
     assert [_shape(t) for t in x.trades] == [_shape(t) for t in y.trades]
     assert all(q.net_r < p.net_r for p, q in zip(x.trades, y.trades))
 
@@ -301,7 +309,7 @@ def test_i5_entry_open_and_stop_edges_are_where_product_md_puts_them(variant, ov
     actual, adjusted = base()
     (s,) = scan(actual, adjusted, costs).signals
     assert s.stop == 96
-    o = s.stop + 1 + over * CENT
+    o = s.stop + over * CENT  # below, at and above the stop
     actual[day(1)] = daily(day(1), o, o + 2, o - 1, o + 1)
     a, j = {"XYZ": list(actual.values())}, {"XYZ": list(adjusted.values())}
     r = simulate_trades(a, j, [s], costs)
@@ -310,6 +318,20 @@ def test_i5_entry_open_and_stop_edges_are_where_product_md_puts_them(variant, ov
     actual[day(2)] = daily(day(2), 100, 101, s.stop + low_over * CENT, 100)
     r = simulate_trades({"XYZ": list(actual.values())}, {"XYZ": list(adjusted.values())}, [s], costs)
     assert bool(r.trades) == (low_over <= 0) and all(t.exit_reason == "stop" for t in r.trades)
+
+
+@FEW
+@given(delta=st.integers(-3, 3))
+def test_i5_the_donchian_exit_needs_a_close_strictly_below_the_prior_10_session_low(variant, delta):
+    actual, adjusted = base()  # stop out of reach; the prior 10 adjusted lows on day 3 bottom out at 79
+    c = D(79) + delta * CENT
+    adjusted[day(3)] = daily(day(3), 80, max(80, c) + 1, min(80, c) - 1, c)
+    (s,) = scan(actual, adjusted, load_costs(variant.id)).signals
+    r = simulate_trades({"XYZ": list(actual.values())}, {"XYZ": list(adjusted.values())}, [s], load_costs(variant.id))
+    if delta < 0:
+        assert [(t.exit_reason, t.exit_session) for t in r.trades] == [("donchian", day(4))] and not r.open_trades
+    else:
+        assert not r.trades and [o.exit_pending for o in r.open_trades] == [False]
 
 
 def _position(symbol, session_day, n):
