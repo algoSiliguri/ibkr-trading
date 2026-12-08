@@ -761,3 +761,75 @@ def test_default_handoff_rechecks_marker_after_ambiguous_post_failure(tmp_path, 
     assert ref == "https://example.test/comment/77"
     assert post_attempts["n"] == 1
 
+
+def test_supervisor_releases_lock_atomically_under_register_lock(tmp_path, monkeypatch):
+    import fcntl
+    from scripts import run_job
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    sup_path = run_job._supervisor_path(state_dir)
+    run_job.run_executor.save(sup_path, {"pid": os.getpid(), "lstart": "fake", "interval": 0.1})
+
+    real_flock = fcntl.flock
+    observed_while_reg_held = []
+
+    def spy_flock(fd, op):
+        res = real_flock(fd, op)
+        # When .supervisor.lock is unlocked on exit, verify supervisor.json is gone and .register.lock is still held.
+        if hasattr(fd, "name") and fd.name.endswith(".supervisor.lock") and (op & fcntl.LOCK_UN):
+            with open(state_dir / ".register.lock", "a+") as probe:
+                try:
+                    real_flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    reg_held = False
+                    real_flock(probe, fcntl.LOCK_UN)
+                except BlockingIOError:
+                    reg_held = True
+            observed_while_reg_held.append((sup_path.exists(), reg_held))
+        return res
+
+    monkeypatch.setattr(run_job.fcntl, "flock", spy_flock)
+    # 1) Idle exit path
+    res = run_job.supervise(
+        state_dir=state_dir,
+        interval=0.01,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+    )
+    assert res["already_running"] is False
+    assert observed_while_reg_held == [(False, True)]
+
+    # 2) max_ticks exit path also releases .supervisor.lock atomically under .register.lock
+    observed_while_reg_held.clear()
+    run_job.run_executor.save(sup_path, {"pid": os.getpid(), "lstart": "fake", "interval": 0.1})
+    run_job.supervise(
+        state_dir=state_dir,
+        interval=0.01,
+        max_ticks=1,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+    )
+    assert observed_while_reg_held == [(False, True)]
+
+    # 3) Replacement supervisor can immediately take ownership and drive a newly registered job.
+    run_job.start_job(
+        issue=308,
+        target="daily-bars",
+        cwd=tmp_path,
+        state_dir=state_dir,
+        allowlist=ALLOW,
+        end_date="2026-12-04",
+        now=NOW,
+        spawn_supervisor=False,
+    )
+    handoffs = []
+    res2 = run_job.supervise(
+        state_dir=state_dir,
+        interval=0.05,
+        probe_fn=lambda _cwd: True,
+        eligibility_fn=lambda _r, _i: (True, "ok"),
+        handoff_fn=lambda st, _t: handoffs.append(st["issue"]) or "ref-308",
+    )
+    assert res2["already_running"] is False
+    assert handoffs == [308]
+

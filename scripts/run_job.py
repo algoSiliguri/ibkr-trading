@@ -352,7 +352,7 @@ def start_job(
         if not ok_elig:
             raise ValueError(f"ticket #{issue} is not eligible for target {target!r}: {reason}")
 
-    with open(state_dir / ".register.lock", "w") as reg_lock:
+    with open(state_dir / ".register.lock", "a+") as reg_lock:
         fcntl.flock(reg_lock, fcntl.LOCK_EX)
         job_path = _jobs_dir(state_dir) / f"{issue}.json"
         existing = run_executor.load(job_path)
@@ -589,11 +589,24 @@ def supervise(
     ticks = 0
     last = {"busy": False, "active": 0, "gateway_ok": None, "notes": []}
 
-    with open(state_dir / ".supervisor.lock", "w") as guard:
+    with open(state_dir / ".supervisor.lock", "a+") as guard:
         try:
             fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {"already_running": True, "ticks": 0, "active": 0}
+
+        released = False
+
+        def _release_under_reg_lock():
+            nonlocal released
+            if released:
+                return
+            sup_path = _supervisor_path(state_dir)
+            sup = run_executor.load(sup_path)
+            if sup and sup.get("pid") == os.getpid():
+                sup_path.unlink(missing_ok=True)
+            fcntl.flock(guard, fcntl.LOCK_UN)
+            released = True
 
         try:
             while True:
@@ -602,20 +615,17 @@ def supervise(
                 if max_ticks is not None and ticks >= max_ticks:
                     break
                 if last["active"] == 0 and not last["busy"]:
-                    with open(state_dir / ".register.lock", "w") as reg_lock:
+                    with open(state_dir / ".register.lock", "a+") as reg_lock:
                         fcntl.flock(reg_lock, fcntl.LOCK_EX)
                         if not _has_active_jobs(state_dir):
-                            sup_path = _supervisor_path(state_dir)
-                            sup = run_executor.load(sup_path)
-                            if sup and sup.get("pid") == os.getpid():
-                                sup_path.unlink(missing_ok=True)
+                            _release_under_reg_lock()
                             break
                 sleep_fn(interval)
         finally:
-            sup_path = _supervisor_path(state_dir)
-            sup = run_executor.load(sup_path)
-            if sup and sup.get("pid") == os.getpid():
-                sup_path.unlink(missing_ok=True)
+            if not released:
+                with open(state_dir / ".register.lock", "a+") as reg_lock:
+                    fcntl.flock(reg_lock, fcntl.LOCK_EX)
+                    _release_under_reg_lock()
 
     return {"already_running": False, "ticks": ticks, **last}
 
