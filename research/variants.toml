@@ -21,3 +21,12 @@ risk_per_trade = "100"
 commission_per_share = "0.005"
 commission_min = "0.35"
 slippage_per_share = "0.01"
+
+[[variant]]
+id = 3
+strategy = 3
+hypothesis = "Baseline: buying S&P 500 stocks breaking above their prior 20-session high in an uptrend and exiting on a stop or a break below their prior 10-session low has positive net expectancy after costs."
+risk_per_trade = "100"
+commission_per_share = "0.005"
+commission_min = "0.35"
+slippage_per_share = "0.01"
