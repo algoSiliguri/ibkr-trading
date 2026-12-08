@@ -95,8 +95,12 @@ def heldout_start(bars: list[Bar]) -> date | None:
     sessions = [d for d in sorted(days) if d in _schedule(d, d)]  # a stray weekend or holiday bar is no anchor
     if not sessions:
         return None
-    last = sessions[-1]
-    y, m = divmod(last.year * 12 + last.month - 1 - HELDOUT_MONTHS, 12)
+    return months_before(sessions[-1], HELDOUT_MONTHS)
+
+
+def months_before(last: date, months: int) -> date:
+    """The same day `months` calendar months earlier (the month's last day if it has none such)."""
+    y, m = divmod(last.year * 12 + last.month - 1 - months, 12)
     first, nxt = date(y, m + 1, 1), date(y + (m == 11), (m + 1) % 12 + 1, 1)
     return first.replace(day=min(last.day, (nxt - first).days))
 
