@@ -4,6 +4,7 @@ Dividend-adjusted bars drive the trend and channel tests. Actual bars drive liqu
 The ATR is the mean of the last 14 true ranges, as in the daily pullback strategy.
 """
 
+from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -35,7 +36,7 @@ class Signal:
     atr: Decimal  # actual ATR
     stop: Decimal
     shares: int
-    strength: Fraction  # adjusted breakout distance / actual ATR, kept exact for ranking
+    strength: Fraction  # breakout distance on the actual price scale / actual ATR
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ class Trade(Position):
 class TradeGap(Position):
     missing: date
     reason: str
+    flat_by: datetime | None = None  # latest possible exit time, when established by usable data
 
 
 @dataclass(frozen=True)
@@ -170,7 +172,10 @@ def _make_signal(symbol: str, day: date, bars: Sequence[Bar], adjusted_close: De
     atr = total / ATR_DAYS
     risk = 2 * total / ATR_DAYS
     shares = (Fraction(costs.risk_per_trade) * ATR_DAYS) // (2 * Fraction(total))
-    strength = Fraction(adjusted_close - channel_high) * ATR_DAYS / Fraction(total)
+    # Convert the adjusted distance to actual dollars using T's close. A later dividend can rescale both
+    # adjusted prices, but cannot change the historical entry ranking.
+    distance = Fraction(adjusted_close - channel_high) * Fraction(current) / Fraction(adjusted_close)
+    strength = distance * ATR_DAYS / Fraction(total)
     return Signal(symbol, day, current, atr, current - risk, shares, strength)
 
 
@@ -195,7 +200,7 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
                     ignored.append((symbol, d, f"{name} bar rejected: {why}"))
         actual_days, adjusted_days = [], []
         close_sum, dollar_sum = [Decimal(0)], [Decimal(0)]
-        actual_gap = adjusted_gap = -1
+        actual_gaps, adjusted_gaps = [], []
         # A missing bar contributes nothing to the prefix totals. A window containing it cannot use those totals.
         for i, d in enumerate(cal.days):
             if d > last:
@@ -206,9 +211,9 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
             close_sum.append(close_sum[-1] + (jb.close if jb else 0))
             dollar_sum.append(dollar_sum[-1] + (ab.close * ab.volume if ab else 0))
             if ab is None:
-                actual_gap = i
+                actual_gaps.append(i)
             if jb is None:
-                adjusted_gap = i
+                adjusted_gaps.append(i)
             if (span and d < span[0]) or not is_member(symbol, d):
                 continue
             member_days += 1
@@ -217,11 +222,12 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
                 excluded.append(ExcludedDay(symbol, d, f"insufficient history: {TREND_DAYS} sessions needed"))
                 continue
             actual_start = i + 1 - max(DOLLAR_VOLUME_DAYS, ATR_DAYS + 1)
-            if actual_gap >= actual_start or adjusted_gap >= start:
+            if ((actual_gaps and actual_gaps[-1] >= actual_start)
+                    or (adjusted_gaps and adjusted_gaps[-1] >= start)):
                 details = [f"{name} {cal.days[k]}: {bars.problem(cal.days[k])}"
-                           for name, bars, k, lo in (("actual", a, actual_gap, actual_start),
-                                                     ("adjusted", j, adjusted_gap, start))
-                           if k >= lo]
+                           for name, bars, gaps, lo in (("actual", a, actual_gaps, actual_start),
+                                                        ("adjusted", j, adjusted_gaps, start))
+                           for k in gaps[bisect_left(gaps, lo):]]
                 excluded.append(ExcludedDay(symbol, d, f"missing or unusable bars ({', '.join(details)})"))
                 continue
             if ab.close < MIN_PRICE:
@@ -283,67 +289,87 @@ def _simulate_trade(cal: Calendar, actual: _DailyBars, adjusted: _DailyBars,
         return SkippedSignal(signal, f"sizing gives {signal.shares} shares")
     slip = costs.slippage_per_share
     position = (signal, cal.open(entry), opening + slip, opening - signal.stop)
+    gap = None
 
     def finish(when, price, reason):
+        if gap is not None:
+            return TradeGap(*position, *gap, flat_by=when)
         return Trade(*position, when, price - slip, reason, 2 * costs.commission(signal.shares))
 
     as_of = day
+    exit_pending = False
     for i in range(entry, len(cal.days)):
         day = cal.days[i]
         if day > end:
             break
         as_of = day
         o, why = actual.opening(day)
-        if why:
-            return TradeGap(*position, day, f"actual bar: {why}")
-        if o <= signal.stop:
-            return finish(cal.open(i), o, "stop")
-        if why := actual.problem(day):
-            return TradeGap(*position, day, f"actual bar: {why}")
-        if actual.get(day).low <= signal.stop:
+        if why is None:
+            if exit_pending:
+                return finish(cal.open(i), o, "donchian")
+            if o <= signal.stop:
+                return finish(cal.open(i), o, "stop")
+
+        # A gap invalidates the outcome. Keep checking usable prices for the latest time by which
+        # any position that survived the gap would have exited.
+        ab, jb = actual.get(day), adjusted.get(day)
+        if gap is None:
+            if exit_pending:
+                gap = (day, f"Donchian exit open: {why}")
+            elif ab is None:
+                gap = (day, f"actual bar: {actual.problem(day)}")
+            elif jb is None:
+                gap = (day, f"adjusted bar: {adjusted.problem(day)}")
+        if ab is not None and ab.low <= signal.stop:
             return finish(cal.close(i), signal.stop, "stop")
-        if why := adjusted.problem(day):
-            return TradeGap(*position, day, f"adjusted bar: {why}")
+
+        exit_pending = False
+        if jb is None:
+            continue
         if i < EXIT_DAYS:
-            return TradeGap(*position, day, f"insufficient history for the {EXIT_DAYS}-session exit lookback")
+            gap = gap or (day, f"insufficient history for the {EXIT_DAYS}-session exit lookback")
+            continue
         lows = []
         for previous in cal.days[i - EXIT_DAYS:i]:
-            if why := adjusted.problem(previous):
-                return TradeGap(*position, previous, f"adjusted exit lookback: {why}")
-            lows.append(adjusted.get(previous).low)
-        if adjusted.get(day).close < min(lows):
-            if i + 1 == len(cal.days) or cal.days[i + 1] > end:
-                return OpenTrade(*position, day, exit_pending=True)
-            exit_day = cal.days[i + 1]
-            o, why = actual.opening(exit_day)
-            if why:
-                return TradeGap(*position, exit_day, f"Donchian exit open: {why}")
-            return finish(cal.open(i + 1), o, "donchian")
-    return OpenTrade(*position, as_of)
+            bar = adjusted.get(previous)
+            if bar is None:
+                gap = gap or (previous, f"adjusted exit lookback: {adjusted.problem(previous)}")
+                break
+            lows.append(bar.low)
+        else:
+            exit_pending = jb.close < min(lows)
+    if gap is not None:
+        return TradeGap(*position, *gap)
+    return OpenTrade(*position, as_of, exit_pending=exit_pending)
 
 
 def as_traded(trades: Sequence[Trade], gaps: Sequence[TradeGap] = (),
               open_trades: Sequence[OpenTrade] = ()) -> AsTraded:
     """Apply position limits to all entered outcomes from one simulation window.
 
-    An outcome with a data gap has no verified exit and holds a slot through the end of the run. Exits at a
-    session's open free slots for that session's entries.
+    A gap holds its slot until usable data establishes that the position must be flat. Exits at a session's open
+    free slots for that session's entries.
     """
     candidates = sorted([*trades, *gaps, *open_trades],
                         key=lambda p: (p.entry_time, -p.signal.strength, p.signal.symbol))
     taken = {Trade: [], TradeGap: [], OpenTrade: []}
-    active = []
+    active_until: list[datetime | None] = []
     skipped = []
     for opening, entries in groupby(candidates, key=lambda p: p.entry_time):
-        active = [p for p in active if not isinstance(p, Trade) or p.exit_time > opening]
+        active_until = [until for until in active_until if until is None or until > opening]
         new = 0
         for position in entries:
             if new >= MAX_NEW_PER_DAY:
                 skipped.append((position, f"as-traded: {MAX_NEW_PER_DAY} new entries already taken on {opening.date()}"))
-            elif len(active) >= MAX_OPEN:
+            elif len(active_until) >= MAX_OPEN:
                 skipped.append((position, f"as-traded: {MAX_OPEN} positions already open on {opening.date()}"))
             else:
                 taken[type(position)].append(position)
-                active.append(position)
+                flat_by = None
+                if isinstance(position, Trade):
+                    flat_by = position.exit_time
+                elif isinstance(position, TradeGap):
+                    flat_by = position.flat_by
+                active_until.append(flat_by)
                 new += 1
     return AsTraded(tuple(taken[Trade]), tuple(taken[TradeGap]), tuple(taken[OpenTrade]), tuple(skipped))

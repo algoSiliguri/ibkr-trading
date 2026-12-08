@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import date, datetime, time
 from decimal import Decimal as D
+from fractions import Fraction
 
 import exchange_calendars as xc
 import pytest
@@ -55,7 +56,7 @@ def test_signal_uses_adjusted_breakout_and_actual_prices_to_size_at_the_close():
     (signal,) = result.signals
     assert result.member_days == 1 and result.excluded == ()
     assert (signal.symbol, signal.session, signal.close) == ("XYZ", T, D(100))
-    assert (signal.atr, signal.stop, signal.shares, signal.strength) == (D(2), D(96), 25, D("0.5"))
+    assert (signal.atr, signal.stop, signal.shares, signal.strength) == (D(2), D(96), 25, Fraction(25, 41))
 
 
 @pytest.mark.parametrize("offset, expected_signals", [(-21, 1), (-20, 0), (-1, 0)])
@@ -103,6 +104,22 @@ def test_a_required_lookback_gap_excludes_the_day_and_names_the_missing_session(
     (excluded,) = result.excluded
     assert (excluded.symbol, excluded.session) == ("XYZ", T)
     assert series in excluded.reason and str(day(offset)) in excluded.reason
+
+
+def test_excluded_member_day_names_every_missing_session_in_each_required_lookback():
+    actual, adjusted = market()
+    for bars, offsets in ((actual, (-20, -8, -5)), (adjusted, (-30, -24))):
+        for offset in offsets:
+            bars.pop(day(offset))
+
+    result = scan(actual, adjusted)
+    assert result.signals == () and result.member_days == 1
+    (excluded,) = result.excluded
+    assert excluded.session == T
+    for series, offsets in (("actual", (-8, -5)), ("adjusted", (-30, -24))):
+        for offset in offsets:
+            assert f"{series} {day(offset)}: no bar" in excluded.reason
+    assert f"actual {day(-20)}" not in excluded.reason
 
 
 def test_the_200_session_trend_window_only_requires_adjusted_bars():
@@ -234,6 +251,22 @@ def test_intraday_stop_takes_precedence_over_the_same_sessions_donchian_exit():
     assert trade.exit_time == datetime(2025, 6, 16, 16, tzinfo=NEW_YORK)
 
 
+@pytest.mark.parametrize("offset", [1, 2], ids=["entry-session", "held-session"])
+@pytest.mark.parametrize("missing", [True, False], ids=["missing-adjusted-bar", "unusable-adjusted-bar"])
+def test_an_intraday_stop_on_a_session_with_an_adjusted_bar_gap_is_excluded(offset, missing):
+    actual, adjusted = market()
+    session = day(offset)
+    actual[session] = daily(session, 100, 101, 96, 100)
+    if missing:
+        adjusted.pop(session)
+    else:
+        adjusted[session] = rebuild(adjusted[session], close=None)
+    run = simulate(actual, adjusted)
+    assert run.trades == run.open_trades == run.skipped_signals == ()
+    (gap,) = run.gaps
+    assert gap.missing == session and "adjusted bar" in gap.reason
+
+
 @pytest.mark.parametrize("series", ["actual", "adjusted", "exit open"])
 def test_missing_bars_while_holding_are_reported_with_the_session_and_reason(series):
     actual, adjusted = market()
@@ -281,9 +314,26 @@ def portfolio(markets, *, end=day(6)):
     return as_traded(run.trades, run.gaps, run.open_trades)
 
 
+def test_a_later_dividend_restatement_does_not_change_which_breakouts_are_taken():
+    markets = {"Z": (T, *market(close=84)), "A": (T, *market(close=D("82.1"))), "B": (T, *market())}
+    before = portfolio(markets)
+    assert [t.signal.symbol for t in before.open_trades] == ["Z", "A"]
+
+    adjusted = markets["A"][2]
+    for session, original in adjusted.items():
+        if session <= T:
+            adjusted[session] = daily(
+                session, original.open * D("0.8"), original.high * D("0.8"),
+                original.low * D("0.8"), original.close * D("0.8"),
+            )
+
+    after = portfolio(markets)
+    assert [t.signal.symbol for t in after.open_trades] == ["Z", "A"]
+
+
 def test_daily_limit_ranks_by_strength_over_atr_then_alphabetically_even_for_a_later_gap():
-    markets = {"Z": (T, *market(close=84)), "B": (T, *market(close=82)),
-               "A": (T, *market(close=83, half_range=2)), "C": (T, *market(close=83, half_range=4))}
+    markets = {"Z": (T, *market(close=84)), "B": (T, *market(close=82, price=82)),
+               "A": (T, *market(close=83, price=83, half_range=2)), "C": (T, *market(close=83, half_range=4))}
     markets["Z"][1].pop(day(2))
     result = portfolio(markets)
     assert [g.signal.symbol for g in result.gaps] == ["Z"]
@@ -304,3 +354,25 @@ def test_six_open_positions_include_unresolved_gaps_and_only_open_exits_free_slo
     assert [t.signal.symbol for t in result.open_trades] == expected_open
     expected_skips = [] if exit_at_open else [("G", f"as-traded: 6 positions already open on {day(4)}")]
     assert [(t.signal.symbol, reason) for t, reason in result.skipped] == expected_skips
+
+
+@pytest.mark.parametrize("exit_evidence", ["stop at open", "intraday stop", "donchian"])
+def test_a_gap_keeps_its_slot_until_later_data_proves_the_position_is_flat(exit_evidence):
+    markets = {symbol: (day(i // 2), *market(signal_day=day(i // 2))) for i, symbol in enumerate("ABCDEFG")}
+    markets["H"] = (day(4), *market(signal_day=day(4)))
+    _, actual, adjusted = markets["B"]
+    actual.pop(day(2))
+    if exit_evidence == "donchian":
+        adjusted[day(3)] = daily(day(3), 80, 81, 77, 78)
+    else:
+        opening = 96 if exit_evidence == "stop at open" else 100
+        actual[day(4)] = daily(day(4), opening, 101, 96, 100)
+
+    result = portfolio(markets)
+    assert result.trades == ()
+    assert [(g.signal.symbol, g.missing) for g in result.gaps] == [("B", day(2))]
+    taken, skipped, skipped_day = ("H", "G", day(4)) if exit_evidence == "intraday stop" else ("G", "H", day(5))
+    assert [t.signal.symbol for t in result.open_trades] == [*"ACDEF", taken]
+    assert [(t.signal.symbol, reason) for t, reason in result.skipped] == [
+        (skipped, f"as-traded: 6 positions already open on {skipped_day}")
+    ]
