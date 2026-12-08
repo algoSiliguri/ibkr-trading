@@ -17,7 +17,7 @@ from research.trades import simulate_trades
 from tests.invariants.bars import CENT, VARIANTS, costs, sessions
 
 pytestmark = pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"variant{v.id}")
-STRATEGIES = {1, 2}  # strategies this invariant covers; strategy #2 properties: test_s2_invariants.py
+STRATEGIES = {1, 2, 3}  # strategies this invariant covers; #2: test_s2_invariants.py, #3: test_s3_invariants.py
 
 
 def _shape(t):
