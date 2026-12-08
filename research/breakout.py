@@ -157,8 +157,15 @@ class _DailyBars:
             return None, "no bar"
         if len(group) > 1:
             return None, "duplicate bars"
-        o = group[0].open
-        return (o, None) if _positive(o) else (None, "no usable open")
+        bar = group[0]
+        opening = bar.open
+        if not _positive(opening):
+            return None, "no usable open"
+        # A missing later price does not invalidate an open, but a contradictory range does.
+        if ((bar.low is not None and bar.low.is_finite() and opening < bar.low)
+                or (bar.high is not None and bar.high.is_finite() and opening > bar.high)):
+            return None, "open outside the reported range"
+        return opening, None
 
 
 def _make_signal(symbol: str, day: date, bars: Sequence[Bar], adjusted_close: Decimal,
@@ -304,26 +311,29 @@ def _simulate_trade(cal: Calendar, actual: _DailyBars, adjusted: _DailyBars,
             break
         as_of = day
         o, why = actual.opening(day)
-        if why is None:
-            if exit_pending:
+        if exit_pending:
+            if o is not None:
                 return finish(cal.open(i), o, "donchian")
-            if o <= signal.stop:
-                return finish(cal.open(i), o, "stop")
+            gap = gap or (day, f"Donchian exit open: {why}")
+            # The adjusted open confirms trading occurred. The actual fill price remains unknown.
+            adjusted_open, _ = adjusted.opening(day)
+            if adjusted_open is not None:
+                return TradeGap(*position, *gap, flat_by=cal.open(i))
+            continue  # Keep the exit pending until either series confirms an open.
+        if o is not None and o <= signal.stop:
+            return finish(cal.open(i), o, "stop")
 
         # A gap invalidates the outcome. Keep checking usable prices for the latest time by which
         # any position that survived the gap would have exited.
         ab, jb = actual.get(day), adjusted.get(day)
         if gap is None:
-            if exit_pending:
-                gap = (day, f"Donchian exit open: {why}")
-            elif ab is None:
-                gap = (day, f"actual bar: {actual.problem(day)}")
+            if ab is None:
+                gap = (day, f"actual bar: {why or actual.problem(day)}")
             elif jb is None:
                 gap = (day, f"adjusted bar: {adjusted.problem(day)}")
         if ab is not None and ab.low <= signal.stop:
             return finish(cal.close(i), signal.stop, "stop")
 
-        exit_pending = False
         if jb is None:
             continue
         if i < EXIT_DAYS:

@@ -163,6 +163,17 @@ def test_missing_or_gap_down_entry_is_reported_without_entering(opening, reason)
     assert reason in skip.reason and str(day(1)) in skip.reason
 
 
+def test_entry_open_above_the_reported_high_is_skipped():
+    actual, adjusted = market()
+    session = day(1)
+    actual[session] = rebuild(actual[session], open=D(105))
+    run = simulate(actual, adjusted)
+
+    assert run.trades == run.open_trades == run.gaps == ()
+    (skip,) = run.skipped_signals
+    assert str(session) in skip.reason and "outside the reported range" in skip.reason
+
+
 def test_sizing_under_one_share_is_reported():
     actual, adjusted = market()
     for offset in range(-13, 1):
@@ -192,6 +203,30 @@ def test_stop_gap_fills_at_the_open_including_exactly_at_the_stop(opening):
     (trade,) = simulate(actual, adjusted).trades
     assert trade.exit_time == datetime(2025, 6, 16, 9, 30, tzinfo=NEW_YORK)
     assert (trade.exit_reason, trade.exit_price) == ("stop", D(opening) - D("0.01"))
+
+
+def test_open_below_the_reported_low_cannot_fill_a_stop():
+    actual, adjusted = market()
+    session = day(2)
+    actual[session] = rebuild(actual[session], open=D(93))
+    run = simulate(actual, adjusted)
+
+    assert run.trades == run.open_trades == run.skipped_signals == ()
+    (gap,) = run.gaps
+    assert gap.missing == session and gap.flat_by is None
+    assert "outside the reported range" in gap.reason
+
+
+def test_open_above_the_reported_high_cannot_price_a_donchian_exit():
+    actual, adjusted = market()
+    adjusted[day(2)] = daily(day(2), 80, 81, 77, 78)
+    session = day(3)
+    actual[session] = rebuild(actual[session], open=D(105))
+    run = simulate(actual, adjusted)
+
+    assert run.trades == run.open_trades == run.skipped_signals == ()
+    (gap,) = run.gaps
+    assert gap.missing == session and "outside the reported range" in gap.reason
 
 
 def test_sizing_uses_the_unrounded_mean_of_actual_true_ranges():
@@ -354,6 +389,36 @@ def test_six_open_positions_include_unresolved_gaps_and_only_open_exits_free_slo
     assert [t.signal.symbol for t in result.open_trades] == expected_open
     expected_skips = [] if exit_at_open else [("G", f"as-traded: 6 positions already open on {day(4)}")]
     assert [(t.signal.symbol, reason) for t, reason in result.skipped] == expected_skips
+
+
+@pytest.mark.parametrize("adjusted_open", ["usable", "missing", "outside range"])
+def test_donchian_exit_without_an_actual_fill_releases_its_slot_at_the_first_usable_open(adjusted_open):
+    markets = {symbol: (day(i // 2 - 1), *market(signal_day=day(i // 2 - 1))) for i, symbol in enumerate("ABCDEFG")}
+    markets["H"] = (day(3), *market(signal_day=day(3)))
+    _, actual, adjusted = markets["A"]
+    adjusted[day(2)] = daily(day(2), 80, 81, 77, 78)
+    exit_session = day(3)
+    actual.pop(exit_session)
+    if adjusted_open == "missing":
+        adjusted.pop(exit_session)
+    elif adjusted_open == "outside range":
+        adjusted[exit_session] = rebuild(adjusted[exit_session], open=D(90))
+
+    result = portfolio(markets)
+
+    assert result.trades == ()
+    (gap,) = result.gaps
+    assert (gap.signal.symbol, gap.missing) == ("A", exit_session)
+    assert gap.reason == "Donchian exit open: no bar"
+    if adjusted_open == "usable":
+        flat_session, taken, skipped, skipped_day = day(3), "G", "H", day(4)
+    else:
+        flat_session, taken, skipped, skipped_day = day(4), "H", "G", day(3)
+    assert gap.flat_by == datetime.combine(flat_session, time(9, 30), NEW_YORK)
+    assert [t.signal.symbol for t in result.open_trades] == [*"BCDEF", taken]
+    assert [(t.signal.symbol, reason) for t, reason in result.skipped] == [
+        (skipped, f"as-traded: 6 positions already open on {skipped_day}")
+    ]
 
 
 @pytest.mark.parametrize("exit_evidence", ["stop at open", "intraday stop", "donchian"])
