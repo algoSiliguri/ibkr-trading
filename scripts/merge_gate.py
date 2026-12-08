@@ -96,7 +96,7 @@ def answer_kind(body):
 GUARDRAILS = [".github/*", ".archon/*", "skills-lock.json",
               "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/evidence_gate.py",
               "scripts/door_check.py", "scripts/run_allowlist.json", "scripts/run_executor.py",
-              "scripts/dispatch*", "scripts/install_dispatcher.sh",
+              "scripts/run_job.py", "scripts/dispatch*", "scripts/install_dispatcher.sh",
               "barstore/guards.py", "barstore/gateway_probe.py", "barstore/ib_source.py", "discovery/probe_ibkr.py",
               "tests/test_safety.py", "AGENTS.md", "PRODUCT.md", ".agents/skills/*",
               # Verification harness (ADR 0003): invariants and step 1 integrity rules hold across every variant.

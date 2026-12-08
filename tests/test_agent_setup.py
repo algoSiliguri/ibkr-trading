@@ -40,10 +40,17 @@ def test_archon_workflow_pr_script_and_skills_lock_are_valid():
 
     loop = nodes["build-and-test"]
     assert loop["loop_group"]["max_iterations"] == 4
+    assert "decision.txt" in loop["loop_group"]["until_bash"]
     test_node = next(n for n in loop["loop_group"]["nodes"] if n["id"] == "test")
     assert "uv run pytest --junitxml=" in test_node["bash"] and "-k " not in test_node["bash"]
 
-    assert nodes["local-review"]["depends_on"] == ["build-and-test"]
+    assert "build-cap-" in nodes["fetch-issue"]["bash"]
+    assert nodes["record-exhausted"]["trigger_rule"] == "all_done"
+    assert nodes["check-blocker"]["depends_on"] == ["build-and-test"]
+    assert nodes["owner-decision"]["depends_on"] == ["check-blocker"]
+    assert nodes["owner-decision"]["wait"]["attention"] == "$check-blocker.output"
+    assert nodes["local-review"]["depends_on"] == ["check-blocker", "owner-decision"]
+    assert nodes["local-review"]["trigger_rule"] == "none_failed_min_one_success"
     assert "git ls-remote --exit-code --heads origin" in nodes["local-review"]["bash"]
     assert "classify_flags" in nodes["local-review"]["bash"]
     assert "codex review --base origin/main" in nodes["local-review"]["bash"]
