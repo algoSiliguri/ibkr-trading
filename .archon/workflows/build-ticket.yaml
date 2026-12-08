@@ -88,11 +88,26 @@ nodes:
     bash: |
       set -euo pipefail
       export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
+      export PYTHONDONTWRITEBYTECODE=1
+      branch=$(git rev-parse --abbrev-ref HEAD)
+      if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+        echo "skipped: branch '$branch' already exists on origin (local review runs once before first push)" > "$ARTIFACTS_DIR/local-review.log"
+        echo "skipped"
+        exit 0
+      fi
+      needs_review=$(uv run python -c "import sys; sys.path.insert(0, '.archon/scripts'); import make_pr_body as m; flags = m.classify_flags(m.changed_paths_from_git('origin/main')); print('yes' if (flags & {'changes guardrails', 'changes results'}) else 'no')")
+      if [ "$needs_review" != "yes" ]; then
+        echo "skipped: PR does not change guardrails or results" > "$ARTIFACTS_DIR/local-review.log"
+        echo "skipped"
+        exit 0
+      fi
       codex review --base origin/main > "$ARTIFACTS_DIR/local-review.log" 2>&1
       test -s "$ARTIFACTS_DIR/local-review.log"
+      echo "ran"
 
   - id: address-local-review
     depends_on: [local-review]
+    when: "$local-review.output == 'ran'"
     prompt: |
       Read `$ARTIFACTS_DIR/local-review.log` (output of local `codex review --base origin/main`) alongside `$ARTIFACTS_DIR/issue.json`.
 
@@ -102,6 +117,7 @@ nodes:
 
   - id: retest-after-review
     depends_on: [address-local-review]
+    when: "$local-review.output == 'ran'"
     bash: |
       set -euo pipefail
       export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"
@@ -111,7 +127,8 @@ nodes:
       tail -n 20 "$ARTIFACTS_DIR/pytest.log"
 
   - id: open-pr
-    depends_on: [retest-after-review]
+    depends_on: [local-review, retest-after-review]
+    trigger_rule: none_failed_min_one_success
     bash: |
       set -euo pipefail
       export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH"

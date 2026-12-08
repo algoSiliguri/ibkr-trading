@@ -195,6 +195,34 @@ def build_pr_body(
     )
 
 
+def parse_name_status(raw: bytes | str) -> list[str]:
+    """Extract both old and new paths from `git diff --name-status -z` output."""
+    text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    tokens = text.split("\x00")
+    paths: list[str] = []
+    i = 0
+    while i < len(tokens):
+        status = tokens[i]
+        if not status:
+            i += 1
+            continue
+        if status[0] in ("R", "C") and i + 2 < len(tokens):
+            paths.extend((tokens[i + 1], tokens[i + 2]))
+            i += 3
+        elif i + 1 < len(tokens):
+            paths.append(tokens[i + 1])
+            i += 2
+        else:
+            i += 1
+    return list(dict.fromkeys(p for p in paths if p))
+
+
+def changed_paths_from_git(base_ref: str = "origin/main") -> list[str]:
+    """Return changed file paths against base_ref, including original rename/copy paths."""
+    raw = subprocess.check_output(["git", "diff", "--name-status", "-z", f"{base_ref}...HEAD"])
+    return parse_name_status(raw)
+
+
 def _read_optional(path_str: str, default: str = "") -> str:
     if path_str and Path(path_str).exists():
         return Path(path_str).read_text().strip()
@@ -221,7 +249,7 @@ def main() -> int:
     if args.changed_files:
         changed = [line.strip() for line in Path(args.changed_files).read_text().splitlines() if line.strip()]
     else:
-        changed = subprocess.check_output(["git", "diff", "--name-only", "origin/main...HEAD"], text=True).splitlines()
+        changed = changed_paths_from_git("origin/main")
 
     if args.issue_json and Path(args.issue_json).exists():
         issue_data = json.loads(Path(args.issue_json).read_text())
