@@ -149,8 +149,15 @@ def test_held_out_bars_are_refused():
 def test_signal_on_last_development_day_is_left_out_not_looked_past():
     actual, adjusted = market()
     last = SESSIONS[SESSIONS.index(HELDOUT) - 1]
+    i = SESSIONS.index(last)
+    for bars in (actual["XYZ"], adjusted["XYZ"]):  # a breakout on the last development day itself
+        bars[:] = [b for b in bars if b.date.astimezone(ET).date() < last or b.date.astimezone(ET).date() > HELDOUT]
+        bars.append(daily(last, 100, 111, 99, 110))
     rep = run(actual, adjusted, span=(last, last))
     assert rep["every_signal"]["trades"] == 0
+    assert rep["skips"]["signals_in_member_days"] == 1
+    assert sum(rep["skips"]["skipped_signals_by_reason"].values()) == 1
+    assert "entry on or after the held-out start (left out)" in rep["skips"]["skipped_signals_by_reason"]
 
 
 def test_report_is_written_in_three_formats_and_names_every_required_section():
@@ -161,6 +168,30 @@ def test_report_is_written_in_three_formats_and_names_every_required_section():
                  "Verdict rules checked", "200 resamples", "Trades still open"):
         assert text in md
     assert "<title>Strategy #3 verdict</title>" in html and rep["pool"]["long"]["verdict"] == rep["verdict"]["verdict"]
+
+
+def test_main_writes_three_reports(tmp_path, monkeypatch):
+    import barstore.daily as bd
+    import membership.build as build
+    import membership.resolve as resolve
+    actual, _ = market(crash_on=SESSIONS[SESSIONS.index(T) + 3])
+    stored = [NS(session=b.date.astimezone(ET).date(), open=b.open, high=b.high, low=b.low, close=b.close, volume=b.volume)
+              for b in actual["XYZ"]]
+    monkeypatch.setattr(bd, "daily_store", lambda s, w: tmp_path / f"{s}-{w}")
+    monkeypatch.setattr(bd, "load_daily", lambda path: (stored, None))
+    monkeypatch.setattr(v, "require_committed", lambda *a: None)
+    monkeypatch.setattr(v, "heldout_start_for", lambda last: HELDOUT)
+    monkeypatch.setattr(build, "read", lambda: SPELLS)
+    monkeypatch.setattr(resolve, "read_contracts", lambda: {"XYZ": {"status": "servable"}})
+    monkeypatch.setattr(resolve, "sessions", lambda end: list(SESSIONS))
+    for w in ("TRADES", "ADJUSTED_LAST"):
+        (tmp_path / f"XYZ-{w}").write_text("")
+    v.main(["--out-dir", str(tmp_path / "out")])
+    written = {f.suffix: f.read_text() for f in (tmp_path / "out").glob(f"{v.REPORT_NAME}.*")}
+    assert set(written) == {".md", ".json", ".html"}
+    rep = json.loads(written[".json"])
+    assert rep["period"] == "development" and rep["heldout_run"] is False and rep["span"][1] < str(HELDOUT)
+    assert rep["verdict"]["verdict"] in written[".md"]
 
 
 def test_report_name_and_variant_are_strategy_3():
@@ -191,3 +222,24 @@ def test_as_traded_fill_in_fails_on_drawdown_over_20r():
     taken = [fake(0.5, d) for d in days]
     f = v.fill_in_both(taken, taken, [], taken, 50, missing_days=1000, servable_days=1000, resamples=200)
     assert f["as_traded_added_trades"] == 50 and not f["passes"]
+
+
+def test_fill_in_counts_open_positions_in_the_observed_rate():
+    days = [date(2025, 1, 6) + timedelta(days=i) for i in range(10)]
+    every = [fake(0.5, d) for d in days]
+    f = v.fill_in_both(every, every, [], every, 10, missing_days=100, servable_days=1000, resamples=200,
+                       every_open=10)
+    assert f["added_trades"] == 2  # 100 x (10 closed + 10 open) / 1000, not 1
+
+
+def test_each_data_gap_trade_is_listed_and_as_traded_has_a_ci():
+    actual, adjusted = market(crash_on=SESSIONS[SESSIONS.index(T) + 3])
+    nxt = SESSIONS[SESSIONS.index(T) + 2]
+    actual["XYZ"] = [b for b in actual["XYZ"] if b.date.astimezone(ET).date() != nxt]
+    rep = run(actual, adjusted)
+    gaps = rep["skips"]["trade_gaps"]
+    assert [(g["symbol"], g["signal"], g["missing"]) for g in gaps] == [("XYZ", str(T), str(nxt))]
+    actual, adjusted = market(crash_on=SESSIONS[SESSIONS.index(T) + 3])
+    at = run(actual, adjusted)["as_traded"]
+    assert at["average_r"] == pytest.approx(run(actual, adjusted)["every_signal"]["average_r"])
+    assert at["ci_low"] is not None and at["average_r_at_0_02"] is not None

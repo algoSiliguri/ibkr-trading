@@ -82,11 +82,12 @@ def _count(reasons) -> dict[str, int]:
 
 
 def fill_in_both(trades: list, sens: list, gaps: list, taken: list, taken_count: int, missing_days: int,
-                 servable_days: int, resamples: int = RESAMPLES) -> dict:
+                 servable_days: int, resamples: int = RESAMPLES, every_open: int = 0) -> dict:
     """The worst-case survivorship check for the every-signal and the as-traded run. Each run gets its own expected
     missing trades (missing member-days x that run's observed trades per evaluated member-day), added as -1R.
-    `taken`: the as-traded trades; `taken_count`: those plus the as-traded data-gap trades."""
-    fi = fill_in(trades, sens, missing_days, servable_days, resamples, observed=len(trades) + len(gaps))
+    `taken`: the as-traded trades; `taken_count`: those plus the as-traded data-gap and still-open trades;
+    `every_open`: every-signal trades still open at the window end (observed entries, unknown returns)."""
+    fi = fill_in(trades, sens, missing_days, servable_days, resamples, observed=len(trades) + len(gaps) + every_open)
     n = round(missing_days * taken_count / servable_days) if servable_days else 0
     stressed = [float(t.net_r) for t in sorted(taken, key=lambda t: (t.exit_time, t.entry_time, t.signal.symbol))]
     base = len(stressed)
@@ -138,9 +139,12 @@ def analyze(actual: dict, adjusted: dict, spells: list, not_servable: dict[str, 
 
     main = stats(pit_trades, pit_sens, resamples)
     taken = bo.as_traded(pit_trades, pit_gaps, pit_open)
-    at = as_traded_stats(list(taken.trades))
-    fi = fill_in_both(pit_trades, pit_sens, pit_gaps, list(taken.trades), len(taken.trades) + len(taken.gaps),
-                      sum(ns_md.values()), servable_md, resamples)
+    at = {**as_traded_stats(list(taken.trades)),
+          **{k: v for k, v in stats(list(taken.trades), [sens_by[key(t)] for t in taken.trades], resamples).items()
+             if k != "trades"}}
+    fi = fill_in_both(pit_trades, pit_sens, pit_gaps, list(taken.trades),
+                      len(taken.trades) + len(taken.gaps) + len(taken.open_trades),
+                      sum(ns_md.values()), servable_md, resamples, every_open=len(pit_open))
     today_stats = stats(today_trades, today_sens, resamples)
     pit_skips = [x for x in run.skipped_signals if pit(x.signal.symbol, x.signal.session)]
     pit_excluded = [x for x in scan.excluded if pit(x.symbol, x.session)]
@@ -157,6 +161,8 @@ def analyze(actual: dict, adjusted: dict, spells: list, not_servable: dict[str, 
     skips = {"signals_in_member_days": len([s for s in scan.signals if pit(s.symbol, s.session)]),
              "skipped_signals_by_reason": _count(x.reason for x in pit_skips), "skipped_signals_total": len(pit_skips),
              "trade_gaps_by_reason": _count(g.reason for g in pit_gaps), "trade_gaps_total": len(pit_gaps),
+             "trade_gaps": [{"symbol": g.signal.symbol, "signal": str(g.signal.session), "missing": str(g.missing),
+                             "reason": g.reason} for g in sorted(pit_gaps, key=lambda g: (g.signal.session, g.signal.symbol))],
              "open_at_window_end": [{"symbol": o.signal.symbol, "signal": str(o.signal.session), "entry": str(o.entry_session)}
                                     for o in sorted(pit_open, key=lambda o: (o.signal.session, o.signal.symbol))],
              "as_traded_skipped_by_reason": _count(r for _, r in taken.skipped),
@@ -191,12 +197,16 @@ def blocks(rep: dict) -> list:
               _f(m["average_r_at_0_02"]), pct(m["win_rate"]), _f(m["average_win_r"]), _f(m["average_loss_r"]),
               _f(m["holding_days"])]]),
            ("h2", "As-traded run (2 new entries a day, 6 open, strongest breakout first)"),
-           ("table", ["trades", "max drawdown (R)", "longest losing streak", "worst month"],
-            [[at["trades"], _f(at["max_drawdown_r"]), at["longest_losing_streak"], f"{at['worst_month']} ({_f(at['worst_month_r'])}R)"]]),
+           ("table", ["trades", "average net R [95% CI]", "average at $0.02", "max drawdown (R)", "longest losing streak",
+                      "worst month"],
+            [[at["trades"], f"{_f(at['average_r'])} [{_f(at['ci_low'])}, {_f(at['ci_high'])}]", _f(at["average_r_at_0_02"]),
+              _f(at["max_drawdown_r"]), at["longest_losing_streak"], f"{at['worst_month']} ({_f(at['worst_month_r'])}R)"]]),
            ("h2", "Skips and exclusions by reason"),
            ("p", f"{sk['signals_in_member_days']:,} signals on member-days."),
            ("h3", f"Skipped signals ({sk['skipped_signals_total']})"), ("table", ["reason", "count"], table(sk["skipped_signals_by_reason"])),
            ("h3", f"Trade gaps, trade excluded ({sk['trade_gaps_total']})"), ("table", ["reason", "count"], table(sk["trade_gaps_by_reason"])),
+           ("table", ["symbol", "signal day", "missing session", "reason"],
+            [[g["symbol"], g["signal"], g["missing"], g["reason"]] for g in sk["trade_gaps"]] or [["none", "", "", ""]]),
            ("h3", f"Trades still open at the end of the development window, excluded from the metrics ({len(sk['open_at_window_end'])})"),
            ("p", "Symbol, signal day and entry day of each are listed in the JSON report (skips.open_at_window_end)."),
            ("h3", "As-traded run, trades not taken"), ("table", ["reason", "count"], table(sk["as_traded_skipped_by_reason"])),
