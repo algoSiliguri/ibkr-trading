@@ -10,8 +10,9 @@ Rules (AGENTS.md "Agent loop"):
 - Nothing wakes for a PR whose CI is running, whose latest `@codex review` Codex hasn't answered, or that is
   labelled merge-ready, needs-owner or stuck. `needs-owner` counts only with a Decision / Options / Recommendation
   block in the item's body or comments; without one the tick reports it as invalid and ignores the label. A head with no review request gets `@codex review` from this script.
-- Otherwise, with fewer than 2 open agent PRs and running builds, build the unblocked ready ticket with the longest
-  chain of open tickets behind it (then the oldest); needs-gateway tickets only while the last gateway health probe
+- Otherwise, with fewer than 2 open agent PRs and running builds, build the unblocked ready ticket without
+  verification-change first, else one with it; within each group the longest chain of open tickets behind it (then
+  the oldest). At most 1 verification-change item (open agent PR or running build) is in flight; needs-gateway tickets only while the last gateway health probe
   (a read-only SPY history request, scripts/gateway_health.py) passed.
 - An open spec (has sub-issues) whose sub-issues are all closed is closed as completed with one comment. An open
   plain issue with no triage label gets needs-triage and one comment (once: the label).
@@ -55,6 +56,7 @@ PROMPT = Path(__file__).resolve().parent / "dispatch_prompt.md"
 OWNER = "algoSiliguri"
 MARKER = "<!-- dispatch-fix {sha} -->"
 BUILD_MARKER = "<!-- dispatch-build -->"
+VC = "verification-change"
 MAX_RUNS, MAX_ACTIVE, MAX_ROUNDS, MAX_BUILDS = 2, 2, 2, 2
 RUN_LIMIT_S, KILL_AFTER_S = 90 * 60, 5 * 60  # measured in awake time, not wall-clock
 TICK_CAP_S, SLEEP_GAP_S = 6 * 60, 10 * 60  # most awake time one tick adds; a longer gap since last_seen means sleep
@@ -135,7 +137,8 @@ def depths(blocking: Dict[int, List[int]]) -> Dict[int, int]:
     return {n: d(n) for n in blocking}
 
 
-def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int, jobs_active: int = 0):
+def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int, jobs_active: int = 0,
+           vc_running: Set[int] = frozenset()):
     """-> list of (kind, number, reason). Kinds: request_review, stuck, fix, build, start_job, issue_stuck, idle."""
     actions, fixes = [], []
     for p in prs:
@@ -174,12 +177,15 @@ def decide(prs: List[PR], issues: List[Issue], gateway_up: bool, live_runs: int,
         if fixes:
             actions.append(fixes[0])
         elif len(prs) + builds_running < MAX_ACTIVE:
+            vc_busy = bool(set(vc_running) | {p.issue for p in prs if VC in p.labels}
+                           | {i.number for i in issues if VC in i.labels and (i.has_pr or i.locked)})
             ready = [i for i in issues if "ready-for-agent" in i.labels and not i.labels & {"needs-owner", "stuck"}
                      and not i.blocked_by and not i.has_pr and not i.locked
                      and (gateway_up or "needs-gateway" not in i.labels or i.job == "done")  # hand-off reads saved output
-                     and (not i.run_target or i.job == "done")]  # a run ticket builds only to hand off its output
+                     and (not i.run_target or i.job == "done")  # a run ticket builds only to hand off its output
+                     and not (vc_busy and VC in i.labels)]  # at most 1 verification-change in flight
             if ready:
-                best = min(ready, key=lambda i: (-i.depth, i.number))
+                best = min(ready, key=lambda i: (VC in i.labels, -i.depth, i.number))  # product first
                 if best.builds >= MAX_BUILDS:
                     actions.append(("issue_stuck", best.number, f"{best.builds} build runs ended without a PR"))
                 else:
@@ -778,7 +784,8 @@ def tick(dry_run: bool, status: Optional[dict] = None) -> str:
     gw = gateway_health.load(LOGS / "gateway_health.json")["ok"] if dry_run else gateway_ok(issues, live, notes, jobs > 0)
     jobs = manage_jobs(gw, notes, dry_run, {i.number for i in issues if "ready-for-agent" in i.labels
                                           and "needs-owner" not in i.labels and not i.blocked_by})
-    actions = decide(prs, issues, gw, len(live), jobs)
+    vc_running = {n for n in live if VC in {l["name"] for l in gh_json("issue", "view", str(n), "-R", REPO, "--json", "labels")["labels"]}}
+    actions = decide(prs, issues, gw, len(live), jobs, vc_running)  # a live run keeps its slot after its label changed
     token = read_token()
     blocked = halt_reason(token, notes, dry_run)
     status.update(halt=blocked, gateway=gw, prs=[pr_facts(p) for p in prs])

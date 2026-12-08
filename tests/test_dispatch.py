@@ -827,3 +827,31 @@ def test_builder_prompt_routes_a_run_that_stops_without_a_pr():
                    "delete the dispatcher's latest `<!-- dispatch-build -->`", "`stuck`", "never `needs-owner`"):
         assert needle in text
     assert "label the issue needs-owner" not in text
+
+
+# --- Product tickets before verification-change ---------------------------------------------
+
+def test_product_ticket_beats_longer_verification_change_chain():
+    issues = [issue(number=1, labels={"ready-for-agent", "verification-change"}, depth=5),
+              issue(number=2, depth=1)]
+    assert kinds(decide([], issues, True, 0)) == [("build", 2)]
+
+
+def test_second_verification_change_not_started_but_product_is():
+    vc = {"ready-for-agent", "verification-change"}
+    prs = [pr(issue=9, labels=vc | {"merge-ready"})]
+    only_vc = [issue(number=1, labels=vc, depth=3)]
+    assert kinds(decide(prs, only_vc, True, 0)) == [("idle", None)]
+    assert kinds(decide(prs, only_vc + [issue(number=2)], True, 0)) == [("build", 2)]
+
+
+def test_running_verification_change_build_blocks_another():
+    vc = {"ready-for-agent", "verification-change"}
+    issues = [issue(number=1, labels=vc, locked=True), issue(number=2, labels=vc)]
+    assert kinds(decide([], issues, True, 1)) == [("idle", None)]
+
+
+def test_live_verification_build_counts_after_its_ticket_left_the_queue():
+    vc = {"ready-for-agent", "verification-change"}
+    issues = [issue(number=2, labels=vc)]  # #1's run is live but it is no longer ready-for-agent
+    assert kinds(decide([], issues, True, 1, 0, {1})) == [("idle", None)]
