@@ -11,13 +11,14 @@ import pytest
 
 from barstore.bars import Bar
 from barstore.report import session_report
+from tests.invariants.bar_builder import defective_bar, make_bar
 
 ET = ZoneInfo("America/New_York")
 
 
 def bars_for(day: date, n: int) -> list[Bar]:
     start = datetime(day.year, day.month, day.day, 9, 30, tzinfo=ET)
-    return [Bar(start + timedelta(minutes=5 * i), 1.0, 1.0, 1.0, 1.0, 100.0, 1.0, 1) for i in range(n)]
+    return [make_bar(start + timedelta(minutes=5 * i), 1.0, 1.0, 1.0, 1.0, 100.0, 1.0, 1) for i in range(n)]
 
 
 def test_full_session_expects_78_bars():
@@ -50,7 +51,7 @@ def test_bars_on_a_holiday_are_reported_not_dropped():
 def test_naive_timestamp_rejected():
     import pytest
     with pytest.raises(ValueError, match="naive"):
-        Bar(datetime(2025, 11, 24, 9, 30), 1, 1, 1, 1, 1, 1, 1)
+        defective_bar(datetime(2025, 11, 24, 9, 30), 1, 1, 1, 1, 1, 1, 1)
 
 
 class NoOffset(__import__("datetime").tzinfo):
@@ -61,7 +62,7 @@ class NoOffset(__import__("datetime").tzinfo):
 def test_tzinfo_without_offset_rejected():
     import pytest
     with pytest.raises(ValueError, match="naive"):
-        Bar(datetime(2025, 11, 24, 9, 30, tzinfo=NoOffset()), 1, 1, 1, 1, 1, 1, 1)
+        defective_bar(datetime(2025, 11, 24, 9, 30, tzinfo=NoOffset()), 1, 1, 1, 1, 1, 1, 1)
 
 
 def test_recent_sessions_come_from_the_calendar_not_the_response():
@@ -85,7 +86,7 @@ MON = date(2025, 11, 24)
 
 
 def bar(h: int, m: int, o=1, hi=1, lo=1, c=1, v=100, day=MON) -> Bar:
-    return Bar(datetime(day.year, day.month, day.day, h, m, tzinfo=ET), o, hi, lo, c, v, 1, 1)
+    return defective_bar(datetime(day.year, day.month, day.day, h, m, tzinfo=ET), o, hi, lo, c, v, 1, 1)  # the tests here feed it defects
 
 
 def test_one_bar_removed_reports_exactly_that_bar_time_missing():
@@ -226,7 +227,7 @@ def test_bar_outside_the_schedule_is_flagged_not_treated_as_forming():
 
 
 def test_off_grid_bar_is_flagged():
-    bars = bars_for(MON, 78) + [Bar(datetime(2025, 11, 24, 10, 2, tzinfo=ET), 1, 1, 1, 1, 100, 1, 1)]
+    bars = bars_for(MON, 78) + [make_bar(datetime(2025, 11, 24, 10, 2, tzinfo=ET), 1, 1, 1, 1, 100, 1, 1)]
     [row] = session_report(bars, MON, MON)
     assert row.unexpected == (datetime(2025, 11, 24, 10, 2, tzinfo=ET),)
 

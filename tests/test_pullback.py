@@ -12,6 +12,7 @@ from research.pullback import (AsTraded, MAX_NEW_PER_DAY, MAX_OPEN, _Series, as_
                                find_signals, simulate_trades)
 from research.trades import load_costs
 from research.variants import load_registry
+from tests.invariants.bar_builder import rebuild
 from tests.pullback_market import (HISTORY, T_FRI, T_GOOD_FRIDAY_WEEK, T_MON, T_THU, T_WED, Market, bar, members)
 
 COSTS = load_costs(2)
@@ -384,7 +385,7 @@ def test_a_gap_holds_its_slot_only_through_its_last_possible_exit_session():
 
 def test_an_entry_day_bar_with_a_usable_open_but_a_bad_later_field_is_a_gap_not_a_skip():
     m = Market(T_MON)
-    bars = [replace(b, close=None) if b.date.astimezone(ET).date() == m.day(1) else b for b in m.actual()["XYZ"]]
+    bars = [rebuild(b, close=None) if b.date.astimezone(ET).date() == m.day(1) else b for b in m.actual()["XYZ"]]
     sc = scan(m)
     r = simulate_trades({"XYZ": bars}, sc.signals, COSTS)
     assert r.skipped_signals == () and [(g.missing, g.entry_session) for g in r.gaps] == [(m.day(1), m.day(1))]
@@ -437,7 +438,7 @@ def test_the_target_exit_needs_only_the_next_days_open():
     c = sum(m.rows[m.day(n)][3] for n in (-2, -1, 0, 1)) / 4 + D("0.01")
     m.set(m.day(2), o=m.t_close, h=c + 1, low=m.t_close, c=c)
     bars = m.bars()
-    bars = [replace(b, close=None) if b.date.astimezone(ET).date() == m.day(3) else b for b in bars]
+    bars = [rebuild(b, close=None) if b.date.astimezone(ET).date() == m.day(3) else b for b in bars]
     sc = find_signals(m.actual(), m.adjusted(), members, COSTS, span=(T_MON, T_MON))
     t = simulate_trades({"XYZ": bars}, sc.signals, COSTS).trades[0]
     assert (t.exit_reason, t.exit_session) == ("target", m.day(3))
