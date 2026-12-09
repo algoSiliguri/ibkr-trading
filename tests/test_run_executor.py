@@ -5,10 +5,8 @@ import time
 
 import pytest
 
-import scripts.dispatch as dispatch
 import scripts.gateway_health as gh
 from scripts import run_executor as rx
-from scripts.dispatch import Issue, decide
 
 pytestmark = pytest.mark.allow_exec("sh", "ps")  # jobs are real detached sh processes; liveness asks ps (test guard, #118)
 
@@ -23,12 +21,6 @@ def running(**kw):
 
 def step(state, alive=False, exit_code=None, log_age=None, gateway_ok=True):
     return rx.step(state, alive=alive, exit_code=exit_code, log_age=log_age, gateway_ok=gateway_ok, now=NOW)
-
-
-def issue(**kw):
-    base = dict(number=5, labels={"ready-for-agent", "needs-gateway"}, blocked_by=0, has_pr=False, locked=False,
-                run_target="daily-bars")
-    return Issue(**{**base, **kw})
 
 
 # AC1
@@ -49,26 +41,6 @@ def test_the_committed_allowlist_has_the_daily_bars_target_with_fixed_args():
 def test_issue_text_is_only_a_name_lookup():
     from scripts import door_check
     assert door_check.run_target("Run target: `daily-bars`\n--port 1 ; rm -rf /") == "daily-bars"
-
-
-# AC2
-def test_a_run_ticket_starts_a_job_not_a_build_and_holds_no_slot():
-    acts = decide([], [issue()], True, 2, 0)  # both Claude slots busy
-    assert [(a[0], a[1]) for a in acts] == [("start_job", 5)]
-
-
-def test_a_run_ticket_is_never_built_by_claude_before_its_job_is_done():
-    for job in ("running", "paused", "retry", "stuck"):
-        assert decide([], [issue(job=job)], True, 0, 1)[0][0] == "idle"
-
-
-def test_one_job_at_a_time_and_only_with_gateway_up():
-    assert decide([], [issue()], True, 0, 1)[0][0] == "idle"
-    assert decide([], [issue()], False, 0, 0)[0][0] == "idle"
-
-
-def test_a_finished_job_hands_off_to_a_short_claude_build():
-    assert [(a[0], a[1]) for a in decide([], [issue(job="done")], True, 0, 0)] == [("build", 5)]
 
 
 def test_job_is_detached_and_records_exit(tmp_path):
@@ -144,20 +116,6 @@ def test_clean_exit_is_done():
     assert step(running(), exit_code=0)[0]["status"] == "done"
 
 
-def test_stuck_job_labels_the_ticket_once(tmp_path, monkeypatch):
-    monkeypatch.setattr(dispatch, "JOBS", tmp_path)
-    monkeypatch.setattr(dispatch, "LOGS", tmp_path)
-    monkeypatch.setattr(rx, "is_alive", lambda st: False)  # pid 1 is real: never let a test signal it
-    rx.save(tmp_path / "5.json", running(status="stuck", retries=2, log="l"))
-    calls = []
-    monkeypatch.setattr(dispatch, "gh_write", lambda *a: calls.append(a))
-    monkeypatch.setattr(dispatch, "worktree_for", lambda *a: tmp_path)
-    dispatch.manage_jobs(True, [], False)
-    dispatch.manage_jobs(True, [], False)
-    edits = [c for c in calls if c[0] == "issue" and c[1] == "edit"]
-    assert len(edits) == 1 and "stuck" in edits[0] and "ready-for-agent" in edits[0]
-
-
 # gateway checked every tick while a job exists
 def test_a_job_forces_the_gateway_check():
     assert gh.needs_check([], {}, 0, lambda l: None) is False
@@ -169,18 +127,15 @@ def test_state_file_round_trip(tmp_path):
     assert json.loads((tmp_path / "a.json").read_text())["argv"][-1] == "4002"
 
 
-# Codex review fixes
-def test_installed_dispatcher_imports_under_system_python_and_installer_copies_the_executor(tmp_path):
+def test_executor_imports_under_system_python(tmp_path):
     import shutil, subprocess
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    for f in ("dispatch.py", "review_currency.py", "hub.py", "notify.py", "gateway_health.py", "run_executor.py",
-              "door_check.py", "run_allowlist.json"):
+    for f in ("review_currency.py", "gateway_health.py", "run_executor.py", "run_job.py", "door_check.py", "run_allowlist.json"):
         shutil.copy(root / "scripts" / f, tmp_path / f)
-    r = subprocess.run(["/usr/bin/python3", "-c", "import sys; sys.path.insert(0, '.'); import dispatch"],
+    r = subprocess.run(["/usr/bin/python3", "-c", "import sys; sys.path.insert(0, '.'); import run_job"],
                        cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    assert "run_executor.py" in (root / "scripts" / "install_dispatcher.sh").read_text()
 
 
 def test_committed_daily_bars_target_pins_the_given_last_closed_session():
@@ -203,34 +158,9 @@ def test_stall_timer_counts_from_the_launch(tmp_path):
     assert rx.log_age({"log": str(log), "progress": NOW - 5}, NOW) == 5
 
 
-def test_a_job_whose_ticket_is_no_longer_ready_is_stopped_and_not_resumed(tmp_path, monkeypatch):
-    monkeypatch.setattr(dispatch, "JOBS", tmp_path)
-    monkeypatch.setattr(dispatch, "LOGS", tmp_path)
-    rx.save(tmp_path / "5.json", running(status="paused"))
-    ticks = []
-    monkeypatch.setattr(rx, "tick", lambda *a, **k: ticks.append(a))
-    dispatch.manage_jobs(True, [], False, eligible=set())
-    assert ticks == []
-
-
-def test_handoff_runs_while_gateway_is_down():
-    assert decide([], [issue(job="done")], False, 0, 0)[0][:2] == ("build", 5)
-
-
 def test_run_target_line_in_an_agent_ticket_is_not_a_run():
     from scripts import door_check
     assert door_check.issue_type("t", "Type: agent\nRun target: daily-bars") == "agent"
-
-
-def test_stuck_job_with_a_surviving_group_keeps_its_slot_and_is_escalated(tmp_path, monkeypatch):
-    monkeypatch.setattr(dispatch, "JOBS", tmp_path)
-    monkeypatch.setattr(dispatch, "LOGS", tmp_path)
-    monkeypatch.setattr(dispatch.run_executor, "is_alive", lambda st: True)
-    rx.save(tmp_path / "5.json", running(status="stuck", retries=2, log="l", reported=True))
-    ticks = []
-    monkeypatch.setattr(dispatch.run_executor, "tick", lambda f, *a, **k: (ticks.append(f), (rx.load(f), "n"))[1])
-    monkeypatch.setattr(dispatch, "worktree_for", lambda *a: tmp_path)
-    assert dispatch.manage_jobs(True, [], False) == 1 and len(ticks) == 1
 
 
 def test_a_recycled_pid_is_not_the_job(monkeypatch):

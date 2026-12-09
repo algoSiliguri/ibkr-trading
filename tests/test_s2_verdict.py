@@ -10,7 +10,6 @@ import pytest
 import research.s2_verdict as v
 from barstore.report import ET
 from research.trades import load_costs
-from scripts import hub
 from tests.pullback_market import T_MON, Market
 
 COSTS = load_costs(2)
@@ -182,15 +181,15 @@ def test_earnings_coverage_share_counts_members_with_no_cik_or_thin_filings():
 # --- outputs ----------------------------------------------------------------------------------------------------
 
 
-def test_reports_render_every_section_and_the_hub_reads_the_json():
+def test_reports_render_every_section_and_the_json_serializes():
     rep = run(Market(T_MON))
     md, html = v.render_markdown(rep), v.render_html(rep)
     for part in ("Every-signal results", "As-traded run", "Skips and exclusions", "Survivorship", "Events", "Data",
                  "Verdict: No verdict"):
         assert part in md and part in html
     assert "<script" not in html and "http" not in html
-    row = hub.parse_report("docs/reports/x.json", json.dumps(rep), "2026-12-07T10:00:00-05:00")
-    assert "error" not in row and row["long"]["trades"] == 1 and row["held_out"] is False
+    decoded = json.loads(json.dumps(rep))
+    assert decoded["kind"] == "pool" and decoded["pool"]["long"]["trades"] == 1 and decoded["period"] == "development"
 
 
 def test_held_out_start_is_12_months_before_the_last_stored_session_and_the_run_never_records_a_held_out_run():

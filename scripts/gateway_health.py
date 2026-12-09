@@ -1,6 +1,6 @@
-"""Gateway health for the dispatcher: healthy means a history request answers, not that port 4002 is open.
+"""Gateway health for the managed data-job runner: healthy means a history request answers, not that port 4002 is open.
 
-Stdlib only (the dispatcher runs on system python). The probe itself runs in the project environment
+Stdlib only (runs under system python). The probe itself runs in the project environment
 (`uv run python -m barstore.gateway_probe`). State lives in one small JSON file between ticks.
 """
 
@@ -72,7 +72,7 @@ def check(state_path, checkout, issues, live_locks, now, log_age, notify, probe=
         return state["ok"], "gateway not checked (no gateway work waiting)"
     ok = probe(checkout)
     if ok is None:
-        return state["ok"], "gateway probe unavailable in the dispatcher checkout (not counted as a failure)"
+        return state["ok"], "gateway probe unavailable in the runner checkout (not counted as a failure)"
     state, send = record(state, ok)
     note = "gateway probe " + ("passed" if ok else f"failed ({state['fails']} in a row)")
     if send:

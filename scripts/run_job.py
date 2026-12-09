@@ -10,6 +10,7 @@ import fcntl
 import inspect
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -18,12 +19,11 @@ from pathlib import Path
 from typing import Callable, Optional
 
 try:
-    from scripts import door_check, gateway_health, notify, run_executor
+    from scripts import door_check, gateway_health, run_executor
 except ImportError:  # invoked directly as `python3 scripts/run_job.py`
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import door_check
     import gateway_health
-    import notify
     import run_executor
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -180,9 +180,24 @@ def _call_eligibility(elig_fn: Callable, repo: str, issue: int, target: str) -> 
     return elig_fn(repo, issue)
 
 
+def _send_notification(title: str, message: str, group: str = "gateway-login") -> None:
+    """Deliver a local macOS notification via terminal-notifier or osascript; raise on failure."""
+    tn = shutil.which("terminal-notifier") or (
+        "/opt/homebrew/bin/terminal-notifier" if os.access("/opt/homebrew/bin/terminal-notifier", os.X_OK) else None
+    )
+    if tn:
+        cmd = [tn, "-title", title, "-message", message, "-group", group]
+    else:
+        esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
+        cmd = ["osascript", "-e", f'display notification "{esc(message)}" with title "{esc(title)}"']
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        raise RuntimeError(f"{cmd[0]} exited {r.returncode}: {(r.stderr or r.stdout).strip()[:200]}")
+
+
 def default_notify(title: str, message: str) -> None:
     """Deliver a local Gateway notification and raise on failure so `notified` stays accurate."""
-    notify.send(title, message, "", group="gateway-login")
+    _send_notification(title, message, group="gateway-login")
 
 
 def _find_comment_with_marker(repo: str, issue: int, marker: str):

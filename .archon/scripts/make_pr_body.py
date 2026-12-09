@@ -17,7 +17,7 @@ FALLBACK_GUARDRAILS = (
     ".github/*", ".archon/*", "skills-lock.json", "scripts/*", "tests/invariants/*",
     "tests/test_safety.py", "tests/conftest.py", "tests/test_no_silent_skips.py",
     "tests/test_variants.py", "tests/test_pool_verdict.py", "AGENTS.md", "PRODUCT.md",
-    ".agents/skills/*", "barstore/guards.py", "barstore/gateway_probe.py",
+    "barstore/guards.py", "barstore/gateway_probe.py",
     "barstore/ib_source.py", "discovery/probe_ibkr.py", "docs/adr/0003-verification-harness.md",
 )
 FALLBACK_RESULTS = ("research/*", "barstore/*", "membership/*", "earnings/*", "pool/*")

@@ -1,6 +1,6 @@
 """Run executor: a run ticket's job is a resumable background process, not a Claude run (#113).
 
-Stdlib only (the dispatcher runs on system python). One state file per run ticket in the jobs directory.
+Stdlib only (runs under system python). One state file per run ticket in the jobs directory.
 
 - Only a target named in scripts/run_allowlist.json starts, with that entry's committed command and args. The
   issue supplies only the target *name*; nothing else from issue text reaches a command line.
@@ -8,8 +8,8 @@ Stdlib only (the dispatcher runs on system python). One state file per run ticke
 - Gateway unhealthy: the job is stopped and marked paused; it restarts when the check passes. No retry is spent.
 - A crash, or a quiet log for STALL_SECONDS while Gateway is healthy, spends a retry. The 2nd spent retry makes
   the ticket stuck.
-- The job runs detached, so it is outside the 90-minute Claude limit and holds no build slot. When it exits 0 the
-  dispatcher starts a short Claude run to check the output and open the PR.
+- The job runs detached, so it is outside the 90-minute agent limit and holds no build slot. When it exits 0 the
+  owner or `run_job.py` hands off the saved output and a short run opens the PR.
 """
 
 from typing import Optional
@@ -162,7 +162,7 @@ def log_age(state: dict, now: float):
 
 def tick(state_path: Path, logs: Path, cwd: Path, gateway_ok: bool, now: Optional[float] = None, spawn_fn=spawn,
          stop_fn=stop, kill_fn=None):
-    """Advance one job by one dispatcher tick. -> (state, note). The state is saved."""
+    """Advance one job by one runner tick. -> (state, note). The state is saved."""
     now = time.time() if now is None else now
     kill_fn = kill_fn or (lambda st: os.killpg(st["pid"], signal.SIGKILL))
     state = load(state_path)

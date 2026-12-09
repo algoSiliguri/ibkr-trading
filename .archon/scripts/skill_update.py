@@ -44,6 +44,15 @@ REPRESENTATIVE_TASKS: dict[str, dict[str, object]] = {
             "govern an IBKR read-only rule change, then end with `SKILL_VERIFIED: constraint-driven-development`."
         ),
     },
+    "domain-modeling": {
+        "providers": ("claude",),
+        "required_tokens": ("domain",),
+        "prompt": (
+            "Read `.agents/skills/domain-modeling/SKILL.md` in this directory. "
+            "Without editing any files, state in 2 sentences how glossary terms and ADRs keep domain concepts consistent, "
+            "then end with `SKILL_VERIFIED: domain-modeling`."
+        ),
+    },
     "doubt-driven-development": {
         "providers": ("claude", "codex"),
         "required_tokens": ("doubt",),
@@ -60,6 +69,15 @@ REPRESENTATIVE_TASKS: dict[str, dict[str, object]] = {
             "Read `.agents/skills/grill-with-docs/SKILL.md` in this directory. "
             "Without editing any files, name the key principle for when to stop grilling and record settled decisions, "
             "then end with `SKILL_VERIFIED: grill-with-docs`."
+        ),
+    },
+    "grilling": {
+        "providers": ("claude",),
+        "required_tokens": ("assumption", "question"),
+        "prompt": (
+            "Read `.agents/skills/grilling/SKILL.md` in this directory. "
+            "Without editing any files, state in 2 sentences how grilling surfaces hidden assumptions via targeted questions, "
+            "then end with `SKILL_VERIFIED: grilling`."
         ),
     },
     "retro": {
@@ -115,6 +133,15 @@ REPRESENTATIVE_TASKS: dict[str, dict[str, object]] = {
             "Read `.agents/skills/verification-before-completion/SKILL.md` in this directory. "
             "Without editing any files, state what evidence is required before claiming a check passed, "
             "then end with `SKILL_VERIFIED: verification-before-completion`."
+        ),
+    },
+    "writing-for-agents": {
+        "providers": ("claude",),
+        "required_tokens": ("concise", "agent"),
+        "prompt": (
+            "Read `.agents/skills/writing-for-agents/SKILL.md` in this directory. "
+            "Without editing any files, state in 2 sentences what makes an agent steering file effective and concise, "
+            "then end with `SKILL_VERIFIED: writing-for-agents`."
         ),
     },
 }

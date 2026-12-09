@@ -833,3 +833,30 @@ def test_supervisor_releases_lock_atomically_under_register_lock(tmp_path, monke
     assert res2["already_running"] is False
     assert handoffs == [308]
 
+
+def test_send_notification_uses_terminal_notifier_or_osascript_and_raises_on_error(monkeypatch):
+    from scripts import run_job
+
+    seen = []
+
+    def ok_run(cmd, capture_output, text, timeout):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(run_job.shutil, "which", lambda _name: "/usr/local/bin/terminal-notifier")
+    monkeypatch.setattr(run_job.subprocess, "run", ok_run)
+    run_job._send_notification("Gateway login", "Login needed", group="gw")
+    assert seen[-1][:5] == ["/usr/local/bin/terminal-notifier", "-title", "Gateway login", "-message", "Login needed"]
+
+    monkeypatch.setattr(run_job.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(run_job.os, "access", lambda _p, _m: False)
+    run_job._send_notification('Title "x"', "Msg \\ y")
+    assert seen[-1][0] == "osascript"
+
+    def fail_run(cmd, capture_output, text, timeout):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="failed")
+
+    monkeypatch.setattr(run_job.subprocess, "run", fail_run)
+    with pytest.raises(RuntimeError, match="exited 1"):
+        run_job._send_notification("Title", "Msg")
+
