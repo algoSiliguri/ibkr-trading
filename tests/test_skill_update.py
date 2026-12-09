@@ -108,10 +108,13 @@ def test_exercise_changed_skills_requires_skill_verification_and_fails_on_refusa
         su.exercise_changed_skills([changes[0]], staging, runner=unverified_runner)
 
     def marker_only_runner(provider, prompt, cwd):
-        return 0, "SKILL_VERIFIED: test-driven-development"
+        name = prompt.rsplit("SKILL_VERIFIED: ", 1)[-1].rstrip(".")
+        return 0, f"SKILL_VERIFIED: {name}"
 
-    with pytest.raises(RuntimeError, match="did not verify"):
-        su.exercise_changed_skills([changes[0]], staging, runner=marker_only_runner)
+    for skill_name in ("test-driven-development", "constraint-driven-development", "doubt-driven-development", "to-spec"):
+        ch = su.SkillChange(skill_name, "updated", "c1", "c2", "h1", "h2")
+        with pytest.raises(RuntimeError, match="did not verify"):
+            su.exercise_changed_skills([ch], staging, runner=marker_only_runner)
 
 
 def test_default_runner_enforces_read_only_and_uses_stdout_only(monkeypatch, tmp_path):

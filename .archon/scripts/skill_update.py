@@ -212,9 +212,12 @@ def exercise_changed_skills(
                 raise RuntimeError(f"Representative probe failed for {change.name} ({provider}) [exit {rc}]: {output[:200]}")
             if not output or not output.strip():
                 raise RuntimeError(f"Representative probe returned empty output for {change.name} ({provider})")
-            lower = output.lower()
+            body = output.replace(marker, "")
+            lower = body.lower()
             refused = any(phrase in lower for phrase in REFUSAL_PHRASES)
-            has_task_token = not required_tokens or any(tok.lower() in lower for tok in required_tokens)
+            has_task_token = bool(body.strip()) and (
+                not required_tokens or any(tok.lower() in lower for tok in required_tokens)
+            )
             if marker not in output or refused or not has_task_token:
                 raise RuntimeError(
                     f"Representative probe did not verify {change.name} ({provider}); "
