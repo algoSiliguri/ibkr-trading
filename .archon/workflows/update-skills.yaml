@@ -128,16 +128,15 @@ nodes:
         echo "Failed to resolve or create tracking issue." >&2
         exit 1
       fi
-      push_branch="${issue_num}-skill-update"
-      pr_url=$(gh pr list -R "$INPUTS_REPO" --head "$push_branch" --state open --json url --jq '.[0].url // empty' || true)
+      open_pr_json=$(gh pr list -R "$INPUTS_REPO" --state open --json url,headRefName --jq "[.[] | select(.headRefName | startswith(\"${issue_num}-\"))][0] // empty" || true)
+      pr_url=$(printf '%s' "$open_pr_json" | uv run python -c "import json,sys; s=sys.stdin.read().strip(); print(json.loads(s)['url'] if s else '')")
+      push_branch=$(printf '%s' "$open_pr_json" | uv run python -c "import json,sys; s=sys.stdin.read().strip(); print(json.loads(s)['headRefName'] if s else '')")
       if [ -z "$pr_url" ]; then
+        push_branch="${issue_num}-skill-update"
         any_pr=$(gh pr list -R "$INPUTS_REPO" --head "$push_branch" --state all --json url --jq '.[0].url // empty' || true)
         if [ -n "$any_pr" ]; then
           push_branch="${issue_num}-skill-update-$(date -u +%Y%m%d-%H%M%S)"
         fi
-      fi
-      if [ "$push_branch" != "$cur" ]; then
-        git checkout -B "$push_branch"
       fi
       pytest_summary=$(grep -E "passed|failed|skipped" "$ARTIFACTS_DIR/pytest.log" | tail -n 1 || echo "pytest passed")
       validate_summary=$(grep -E "Results:" "$ARTIFACTS_DIR/validate.log" | tr '\n' '; ' || echo "workflows valid")
@@ -149,11 +148,16 @@ nodes:
         --validate-summary "$validate_summary" \
         --skills-sha "$skills_sha" \
         --out "$ARTIFACTS_DIR/pr-body.md"
-      git push -u origin "$push_branch"
       title="chore: update upstream skills lockfile"
       if [ -n "$pr_url" ]; then
+        git fetch -q origin "$push_branch"
+        if ! git diff --quiet "origin/${push_branch}" HEAD -- skills-lock.json; then
+          new_commit=$(git commit-tree "HEAD^{tree}" -p "origin/${push_branch}" -m "Update upstream skills lockfile")
+          git push origin "${new_commit}:refs/heads/${push_branch}"
+        fi
         gh pr edit "$pr_url" -R "$INPUTS_REPO" --title "$title" --body-file "$ARTIFACTS_DIR/pr-body.md" --add-label "verification-change"
       else
+        git push -u origin "HEAD:refs/heads/${push_branch}"
         pr_url=$(gh pr create -R "$INPUTS_REPO" --base main --head "$push_branch" --title "$title" --label "verification-change" --body-file "$ARTIFACTS_DIR/pr-body.md")
       fi
       echo "$pr_url" > "$ARTIFACTS_DIR/pr-url.txt"
