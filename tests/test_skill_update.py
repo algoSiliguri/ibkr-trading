@@ -242,7 +242,7 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
     assert wf["nodes"][4]["id"] == "open-pr"
 
     bare = tmp_path / "origin.git"
-    subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)
+    subprocess.run(["git", "init", "--bare", "--initial-branch=main", "-q", str(bare)], check=True)
 
     seed = tmp_path / "seed"
     subprocess.run(["git", "clone", "-q", str(bare), str(seed)], check=True)
@@ -279,38 +279,37 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
         "args = sys.argv[1:]\n"
         "def opt(flag, default=''):\n"
         "    return args[args.index(flag) + 1] if flag in args else default\n"
+        "def opts(flag):\n"
+        "    return [args[i + 1] for i, a in enumerate(args[:-1]) if a == flag]\n"
         "if args[:2] == ['issue', 'list']:\n"
-        "    out = [i for i in st['issues'] if i['state'] == opt('--state', 'open')]\n"
+        "    want_state = opt('--state', 'open')\n"
+        "    want_labels = set(opts('--label'))\n"
+        "    search_q = opt('--search', '').removesuffix(' in:title').strip()\n"
+        "    out = [i for i in st['issues'] if i['state'] == want_state and want_labels.issubset(i['labels']) and (not search_q or i['title'] == search_q)]\n"
         "    print(json.dumps(out if '--jq' not in args else (out[0]['number'] if out else None)) if out else '')\n"
         "elif args[:2] == ['issue', 'create']:\n"
         "    if 'ready-for-agent' in args:\n"
         "        raise SystemExit('unexpected ready-for-agent')\n"
         "    n = st['next_issue']; st['next_issue'] += 1\n"
-        "    st['issues'].append({'number': n, 'title': opt('--title'), 'state': 'open'})\n"
+        "    st['issues'].append({'number': n, 'title': opt('--title'), 'state': 'open', 'labels': opts('--label')})\n"
         "    state_p.write_text(json.dumps(st))\n"
         "    print(f'https://github.com/o/r/issues/{n}')\n"
         "elif args[:2] == ['pr', 'list']:\n"
         "    want_state = opt('--state', 'open')\n"
+        "    want_labels = set(opts('--label'))\n"
         "    want_head = opt('--head', '')\n"
-        "    hits = [p for p in st['prs'] if (want_state == 'all' or p['state'] == want_state) and (not want_head or p['headRefName'] == want_head)]\n"
+        "    hits = [p for p in st['prs'] if (want_state == 'all' or p['state'] == want_state) and want_labels.issubset(p.get('labels', [])) and (not want_head or p['headRefName'] == want_head)]\n"
         "    jq = opt('--jq', '')\n"
-        "    if 'startswith(\"160-\")' in jq:\n"
-        "        m = [p for p in hits if p['headRefName'].startswith('160-')]\n"
-        "        print(json.dumps(m[0]) if m else '')\n"
+        "    if not jq:\n"
+        "        print(json.dumps(hits))\n"
         "    else:\n"
-        "        print(m[0]['url'] if (m := hits) else '')\n"
+        "        print(hits[0]['url'] if hits else '')\n"
         "elif args[:2] == ['pr', 'create']:\n"
         "    n = st['next_pr']; st['next_pr'] += 1\n"
         "    url = f'https://github.com/o/r/pull/{n}'\n"
-        "    st['prs'].append({'number': n, 'url': url, 'headRefName': opt('--head'), 'state': 'open', 'body': pathlib.Path(opt('--body-file')).read_text()})\n"
+        "    st['prs'].append({'number': n, 'url': url, 'headRefName': opt('--head'), 'state': 'open', 'labels': opts('--label'), 'body': pathlib.Path(opt('--body-file')).read_text()})\n"
         "    state_p.write_text(json.dumps(st))\n"
         "    print(url)\n"
-        "elif args[:2] == ['pr', 'edit']:\n"
-        "    target = args[2]\n"
-        "    for p in st['prs']:\n"
-        "        if p['url'] == target:\n"
-        "            p['body'] = pathlib.Path(opt('--body-file')).read_text()\n"
-        "    state_p.write_text(json.dumps(st))\n"
         "elif args[:2] == ['pr', 'comment']:\n"
         "    st['comments'].append((args[2], opt('--body')))\n"
         "    state_p.write_text(json.dumps(st))\n"
@@ -341,51 +340,44 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
     heads = subprocess.check_output(["git", "--git-dir", str(bare), "for-each-ref", "--format=%(refname:short)", "refs/heads/"], text=True).splitlines()
     assert "160-skill-update" in heads and "skill-update-weekly" not in heads
     st = json.loads(gh_state.read_text())
-    assert st["prs"][0]["headRefName"] == "160-skill-update"
+    assert len(st["issues"]) == 1 and st["prs"][0]["headRefName"] == "160-skill-update"
+    assert (tmp_path / "art1" / "pr-url.txt").read_text().strip() == "https://github.com/o/r/pull/10"
 
-    # 2) Close PR #10, open replacement PR #11 on timestamped branch, then retry from a fresh worktree wt2 with same lockfile -> reuses #11 cleanly!
+    # 2) Close PR #10, open replacement PR #11 with BOTH a non-lockfile review fix AND a manual skills-lock.json pin edit.
+    #    Retry from fresh wt2 with a newer lockfile (c3) -> reuses open PR #11 untouched (no duplicate issue/PR, preserves both remote edits).
     st["prs"][0]["state"] = "closed"
-    st["prs"].append({"number": 11, "url": "https://github.com/o/r/pull/11", "headRefName": "160-skill-update-20261209-120000", "state": "open", "body": ""})
+    st["prs"].append({"number": 11, "url": "https://github.com/o/r/pull/11", "headRefName": "160-skill-update-20261209-120000", "state": "open", "labels": ["verification-change"], "body": ""})
     gh_state.write_text(json.dumps(st))
     subprocess.run(["git", "-C", str(wt1), "push", "-q", str(bare), "HEAD:refs/heads/160-skill-update-20261209-120000"], check=True)
 
-    wt2 = tmp_path / "wt2"
-    subprocess.run(["git", "clone", "-q", str(bare), str(wt2)], check=True)
-    for k, v in git_cfg:
-        subprocess.run(["git", "-C", str(wt2), "config", k, v], check=True)
-    subprocess.run(["git", "-C", str(wt2), "checkout", "-q", "-b", "skill-update-weekly"], check=True)
-    run_open_pr(wt2, tmp_path / "art2", "c2")
-    assert subprocess.check_output(["git", "-C", str(wt2), "rev-parse", "--abbrev-ref", "HEAD"], text=True).strip() == "skill-update-weekly"
-    st2 = json.loads(gh_state.read_text())
-    assert len(st2["prs"]) == 2  # reused open replacement PR #11, no third PR created!
-    assert "Closes #160" in st2["prs"][1]["body"]
-
-    # 2b) Remote review fix added to PR #11's branch outside skills-lock.json; retry from fresh wt2b with a newer lockfile (c3)
-    #     -> fast-forwards onto PR #11's head AND preserves the remote review fix in review_fix.txt.
     remote_fix_wt = tmp_path / "remote_fix_wt"
     subprocess.run(["git", "clone", "-q", str(bare), str(remote_fix_wt)], check=True)
     for k, v in git_cfg:
         subprocess.run(["git", "-C", str(remote_fix_wt), "config", k, v], check=True)
     subprocess.run(["git", "-C", str(remote_fix_wt), "checkout", "-q", "-b", "160-skill-update-20261209-120000", "origin/160-skill-update-20261209-120000"], check=True)
     (remote_fix_wt / "review_fix.txt").write_text("remote review fix\n")
-    subprocess.run(["git", "-C", str(remote_fix_wt), "add", "review_fix.txt"], check=True)
+    (remote_fix_wt / "skills-lock.json").write_text(json.dumps(_lock({"retro": ("c2-pinned", "h-c2-pinned")})) + "\n")
+    subprocess.run(["git", "-C", str(remote_fix_wt), "add", "review_fix.txt", "skills-lock.json"], check=True)
     subprocess.run(["git", "-C", str(remote_fix_wt), "commit", "-q", "-m", "address review finding"], check=True)
     subprocess.run(["git", "-C", str(remote_fix_wt), "push", "-q", "origin", "160-skill-update-20261209-120000"], check=True)
 
-    wt2b = tmp_path / "wt2b"
-    subprocess.run(["git", "clone", "-q", str(bare), str(wt2b)], check=True)
+    wt2 = tmp_path / "wt2"
+    subprocess.run(["git", "clone", "-q", str(bare), str(wt2)], check=True)
     for k, v in git_cfg:
-        subprocess.run(["git", "-C", str(wt2b), "config", k, v], check=True)
-    subprocess.run(["git", "-C", str(wt2b), "checkout", "-q", "-b", "skill-update-weekly"], check=True)
-    run_open_pr(wt2b, tmp_path / "art2b", "c3")
-    st2b = json.loads(gh_state.read_text())
-    assert len(st2b["prs"]) == 2
-    assert "c3" in subprocess.check_output(["git", "--git-dir", str(bare), "show", "160-skill-update-20261209-120000:skills-lock.json"], text=True)
+        subprocess.run(["git", "-C", str(wt2), "config", k, v], check=True)
+    subprocess.run(["git", "-C", str(wt2), "checkout", "-q", "-b", "skill-update-weekly"], check=True)
+    run_open_pr(wt2, tmp_path / "art2", "c3")
+    assert subprocess.check_output(["git", "-C", str(wt2), "rev-parse", "--abbrev-ref", "HEAD"], text=True).strip() == "skill-update-weekly"
+    st2 = json.loads(gh_state.read_text())
+    assert len(st2["issues"]) == 1  # no duplicate tracking issue created for c3!
+    assert len(st2["prs"]) == 2     # reused open PR #11 untouched, no third PR created!
+    assert (tmp_path / "art2" / "pr-url.txt").read_text().strip() == "https://github.com/o/r/pull/11"
+    assert "c2-pinned" in subprocess.check_output(["git", "--git-dir", str(bare), "show", "160-skill-update-20261209-120000:skills-lock.json"], text=True)
     assert subprocess.check_output(["git", "--git-dir", str(bare), "show", "160-skill-update-20261209-120000:review_fix.txt"], text=True) == "remote review fix\n"
 
-    # 3) Close PR #11 too -> next run creates a new timestamped branch and PR #12 without colliding with closed 160-skill-update.
-    st2b["prs"][1]["state"] = "closed"
-    gh_state.write_text(json.dumps(st2b))
+    # 3) Close PR #11 too -> next run with c2 reuses open issue #160 and creates a new timestamped branch and PR #12.
+    st2["prs"][1]["state"] = "closed"
+    gh_state.write_text(json.dumps(st2))
     wt3 = tmp_path / "wt3"
     subprocess.run(["git", "clone", "-q", str(bare), str(wt3)], check=True)
     for k, v in git_cfg:
@@ -393,7 +385,9 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
     subprocess.run(["git", "-C", str(wt3), "checkout", "-q", "-b", "skill-update-weekly"], check=True)
     run_open_pr(wt3, tmp_path / "art3", "c2")
     st3 = json.loads(gh_state.read_text())
-    assert len(st3["prs"]) == 3 and st3["prs"][2]["headRefName"].startswith("160-skill-update-")
+    assert len(st3["issues"]) == 1 and len(st3["prs"]) == 3
+    assert st3["prs"][2]["headRefName"].startswith("160-skill-update-")
+    assert "Closes #160" in st3["prs"][2]["body"]
 
 
 def test_skill_update_cli_diff_and_pr_body(tmp_path):
