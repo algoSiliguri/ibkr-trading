@@ -115,11 +115,34 @@ nodes:
         echo "Expected skills-lock.json diff against origin/main before opening PR." >&2
         exit 1
       fi
-      existing_pr=$(gh pr list -R "$INPUTS_REPO" --state open --label verification-change --json url,headRefName | uv run python -c 'import json,re,sys; prs=json.loads(sys.stdin.read() or "[]"); hit=next((p for p in prs if re.fullmatch(r"\d+-skill-update(?:-.*)?", p.get("headRefName",""))), None); print(hit["url"] + "\t" + hit["headRefName"] if hit else "")')
+      existing_pr=$(gh pr list -R "$INPUTS_REPO" --state open --label verification-change --json url,headRefName,title,body,headRefOid,comments,commits | uv run python -c '
+      import json, re, sys
+      prs = json.loads(sys.stdin.read() or "[]")
+      for p in prs:
+          if (
+              re.fullmatch(r"\d+-skill-update(?:-\d{8}-\d{6})?", p.get("headRefName", ""))
+              and p.get("title") == "chore: update upstream skills lockfile"
+              and "Upstream agent skills have new revisions ready to adopt" in p.get("body", "")
+          ):
+              head_oid = p.get("headRefOid", "")
+              commits = p.get("commits") or []
+              latest_ts = commits[-1].get("committedDate", "") if commits else ""
+              comments = p.get("comments") or []
+              reviewed = bool(head_oid and any(head_oid in c.get("body", "") for c in comments)) or any(
+                  "@codex review" in c.get("body", "") and (not latest_ts or c.get("createdAt", "") >= latest_ts)
+                  for c in comments
+              )
+              print("\t".join([p["url"], p["headRefName"], "1" if reviewed else "0"]))
+              break
+      ')
       if [ -n "$existing_pr" ]; then
         pr_url=$(printf '%s' "$existing_pr" | cut -f1)
         push_branch=$(printf '%s' "$existing_pr" | cut -f2)
+        reviewed=$(printf '%s' "$existing_pr" | cut -f3)
         echo "Existing open skill-update PR ${pr_url} (${push_branch}) already exists; leaving its branch untouched to preserve review state." >&2
+        if [ "$reviewed" != "1" ]; then
+          gh pr comment "$pr_url" -R "$INPUTS_REPO" --body "@codex review"
+        fi
         echo "$pr_url" > "$ARTIFACTS_DIR/pr-url.txt"
         exit 0
       fi
@@ -138,9 +161,13 @@ nodes:
       fi
       push_branch="${issue_num}-skill-update"
       any_pr=$(gh pr list -R "$INPUTS_REPO" --head "$push_branch" --state all --json url --jq '.[0].url // empty')
-      remote_exists=$(git ls-remote --heads origin "$push_branch")
-      if [ -n "$any_pr" ] || [ -n "$remote_exists" ]; then
+      remote_sha=$(git ls-remote --heads origin "$push_branch" | awk '{print $1}')
+      head_sha=$(git rev-parse HEAD)
+      if [ -n "$any_pr" ] || { [ -n "$remote_sha" ] && [ "$remote_sha" != "$head_sha" ]; }; then
         push_branch="${issue_num}-skill-update-$(date -u +%Y%m%d-%H%M%S)"
+        git push origin "HEAD:refs/heads/${push_branch}"
+      elif [ -z "$remote_sha" ]; then
+        git push origin "HEAD:refs/heads/${push_branch}"
       fi
       pytest_summary=$(grep -E "passed|failed|skipped" "$ARTIFACTS_DIR/pytest.log" | tail -n 1 || echo "pytest passed")
       validate_summary=$(grep -E "Results:" "$ARTIFACTS_DIR/validate.log" | tr '\n' '; ' || echo "workflows valid")
@@ -153,7 +180,6 @@ nodes:
         --skills-sha "$skills_sha" \
         --out "$ARTIFACTS_DIR/pr-body.md"
       title="chore: update upstream skills lockfile"
-      git push origin "HEAD:refs/heads/${push_branch}"
       pr_url=$(gh pr create -R "$INPUTS_REPO" --base main --head "$push_branch" --title "$title" --label "verification-change" --body-file "$ARTIFACTS_DIR/pr-body.md")
       echo "$pr_url" > "$ARTIFACTS_DIR/pr-url.txt"
       gh pr comment "$pr_url" -R "$INPUTS_REPO" --body "@codex review"
