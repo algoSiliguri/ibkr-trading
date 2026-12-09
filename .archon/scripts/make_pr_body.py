@@ -87,6 +87,15 @@ def _issue_ac_numbers(issue_body: str) -> list[int]:
         return [int(n) for n in re.findall(r"^\s*(?:-\s*\[[ xX]\]\s*)?AC(\d+)\s*:", issue_body or "", re.M)]
 
 
+_PARAM_TEST_REF = re.compile(r"^((?:[^\s:]+\.py::)?test_\w+)\[.*\]$")
+
+
+def _normalize_test_ref(ref: str) -> str:
+    """Strip pytest parametrize suffixes (`[variant3]`) from test references; keep file paths intact."""
+    m = _PARAM_TEST_REF.match(ref)
+    return m.group(1) if m else ref
+
+
 def _normalize_refs(raw_refs) -> list[str]:
     if isinstance(raw_refs, str):
         items = [raw_refs]
@@ -94,7 +103,8 @@ def _normalize_refs(raw_refs) -> list[str]:
         items = [x for x in raw_refs if isinstance(x, str)]
     else:
         return []
-    return [r.strip().strip("`") for r in items if r.strip().strip("`")]
+    normalized = (_normalize_test_ref(r.strip().strip("`")) for r in items)
+    return list(dict.fromkeys(r for r in normalized if r))
 
 
 def _passing_test_refs(ac_evidence: dict[str, object], junit_results: list[tuple[str, str, str]], changed: set[str]) -> str:
