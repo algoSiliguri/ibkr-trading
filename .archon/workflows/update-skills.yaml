@@ -1,0 +1,117 @@
+name: update-skills
+description: Weekly upstream skill update check on a dedicated branch; validates tests and Archon workflows, exercises changed skills on affected providers, and opens a review PR only when revisions changed.
+
+inputs:
+  repo:
+    default: algoSiliguri/ibkr-trading
+    description: GitHub owner/repo
+  branch:
+    default: skill-update-weekly
+    description: Target branch for weekly skill update PRs
+
+nodes:
+  - id: prepare-and-update
+    bash: |
+      set -euo pipefail
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
+      export PYTHONDONTWRITEBYTECODE=1
+      cur=$(git rev-parse --abbrev-ref HEAD)
+      case "$cur" in
+        main|master|HEAD)
+          echo "Refusing to run on '$cur'; launch with --branch <branch>." >&2
+          exit 1
+          ;;
+      esac
+      cp skills-lock.json "$ARTIFACTS_DIR/skills-lock.before.json"
+      staging="$ARTIFACTS_DIR/skill-staging"
+      rm -rf "$staging"
+      mkdir -p "$staging"
+      cp skills-lock.json "$staging/skills-lock.json"
+      (
+        cd "$staging"
+        npx --yes skills install --frozen-lockfile > "$ARTIFACTS_DIR/skill-update.log" 2>&1
+        npx --yes skills update -p -y >> "$ARTIFACTS_DIR/skill-update.log" 2>&1
+      )
+      status=$(uv run python .archon/scripts/skill_update.py diff \
+        --before "$ARTIFACTS_DIR/skills-lock.before.json" \
+        --after "$staging/skills-lock.json" \
+        --out "$ARTIFACTS_DIR/changes.json")
+      if [ "$status" = "changed" ]; then
+        cp "$staging/skills-lock.json" skills-lock.json
+      fi
+      echo "$status"
+
+  - id: validate
+    depends_on: [prepare-and-update]
+    bash: |
+      set -euo pipefail
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
+      export PYTHONDONTWRITEBYTECODE=1
+      uv run pytest --junitxml="$ARTIFACTS_DIR/junit.xml" > "$ARTIFACTS_DIR/pytest.log" 2>&1
+      archon validate workflows build-ticket > "$ARTIFACTS_DIR/validate.log" 2>&1
+      archon validate workflows update-skills >> "$ARTIFACTS_DIR/validate.log" 2>&1
+      tail -n 10 "$ARTIFACTS_DIR/pytest.log"
+      tail -n 10 "$ARTIFACTS_DIR/validate.log"
+
+  - id: exercise-skills
+    depends_on: [validate]
+    when: "$prepare-and-update.output == 'changed'"
+    bash: |
+      set -euo pipefail
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
+      export PYTHONDONTWRITEBYTECODE=1
+      uv run python .archon/scripts/skill_update.py exercise \
+        --changes "$ARTIFACTS_DIR/changes.json" \
+        --staging "$ARTIFACTS_DIR/skill-staging" \
+        --out "$ARTIFACTS_DIR/probe-results.json"
+
+  - id: open-pr
+    depends_on: [exercise-skills]
+    when: "$prepare-and-update.output == 'changed'"
+    bash: |
+      set -euo pipefail
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
+      export PYTHONDONTWRITEBYTECODE=1
+      cur=$(git rev-parse --abbrev-ref HEAD)
+      case "$cur" in
+        main|master|HEAD)
+          echo "Refusing to push from '$cur'." >&2
+          exit 1
+          ;;
+      esac
+      if git diff --quiet -- skills-lock.json; then
+        echo "Expected skills-lock.json diff before opening PR." >&2
+        exit 1
+      fi
+      git add skills-lock.json
+      git commit -m "Update upstream skills lockfile"
+      pytest_summary=$(grep -E "passed|failed|skipped" "$ARTIFACTS_DIR/pytest.log" | tail -n 1 || echo "pytest passed")
+      validate_summary=$(grep -E "Results:" "$ARTIFACTS_DIR/validate.log" | tr '\n' '; ' || echo "workflows valid")
+      skills_sha=$(shasum -a 256 skills-lock.json | awk '{print $1}')
+      uv run python .archon/scripts/skill_update.py pr-body \
+        --changes "$ARTIFACTS_DIR/changes.json" \
+        --probes "$ARTIFACTS_DIR/probe-results.json" \
+        --pytest-summary "$pytest_summary" \
+        --validate-summary "$validate_summary" \
+        --skills-sha "$skills_sha" \
+        --out "$ARTIFACTS_DIR/pr-body.md"
+      git push -u origin "$cur"
+      title="chore: update upstream skills lockfile"
+      pr_url=$(gh pr view "$cur" -R "$INPUTS_REPO" --json url --jq .url 2>/dev/null || true)
+      if [ -n "$pr_url" ]; then
+        gh pr edit "$cur" -R "$INPUTS_REPO" --title "$title" --body-file "$ARTIFACTS_DIR/pr-body.md" --add-label "verification-change"
+      else
+        pr_url=$(gh pr create -R "$INPUTS_REPO" --base main --head "$cur" --title "$title" --label "verification-change" --body-file "$ARTIFACTS_DIR/pr-body.md")
+      fi
+      echo "$pr_url" > "$ARTIFACTS_DIR/pr-url.txt"
+      gh pr comment "$pr_url" -R "$INPUTS_REPO" --body "@codex review"
+
+  - id: record-noop
+    depends_on: [validate]
+    when: "$prepare-and-update.output == 'no-changes'"
+    bash: |
+      set -euo pipefail
+      cat > "$ARTIFACTS_DIR/noop.json" <<'JSON'
+      {"status": "up-to-date", "changed_skills": [], "pr_opened": false}
+      JSON
+      cat "$ARTIFACTS_DIR/noop.json"

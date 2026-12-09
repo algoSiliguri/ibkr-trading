@@ -156,6 +156,17 @@ def test_make_pr_body_subprocess_uses_canonical_risk_classifier_and_gate_validat
     assert evidence_reasons(issue_body, ok_res_body, junit_parsed, {"research/breakout.py"}) == []
     assert result_proof_reasons(ok_res_body, junit_parsed, {"research/breakout.py"}) == []
 
+    # 4b. Parametrized test refs like [variant3] are normalized so evidence_gate passes.
+    proc, param_body = run_gen(
+        ["docs/note.md"],
+        {"AC1": ["tests/test_a.py::test_one[variant3]", "tests/test_a.py::test_one[variant1]"], "AC2": ["test_two[param]"]},
+        out_name="param.md",
+    )
+    assert proc.returncode == 0
+    assert "| AC1 | met | `tests/test_a.py::test_one` |" in param_body
+    assert "| AC2 | met | `test_two` |" in param_body
+    assert evidence_reasons(issue_body, param_body, junit_parsed, {"docs/note.md"}) == []
+
     # 5. Docs-only final spec whole-outcome demo preserves "Look at this."
     proc, demo_body = run_gen(
         ["README.md"],
