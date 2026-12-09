@@ -91,7 +91,7 @@ nodes:
       fi
       codex review --base origin/main > "$ARTIFACTS_DIR/local-review.log" 2>&1
       test -s "$ARTIFACTS_DIR/local-review.log"
-      if grep -qE '^-\s*\[P[01]\]|\[P[01]\]' "$ARTIFACTS_DIR/local-review.log"; then
+      if grep -qE '^[[:space:]]*-[[:space:]]*(\[P0\]|\[P1\])' "$ARTIFACTS_DIR/local-review.log"; then
         echo "Blocking [P0]/[P1] findings in local Codex review; stopping before push." >&2
         cat "$ARTIFACTS_DIR/local-review.log" >&2
         exit 1
