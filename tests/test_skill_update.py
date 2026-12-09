@@ -98,6 +98,23 @@ def test_exercise_changed_skills_runs_only_changed_and_fails_on_error(tmp_path):
         su.exercise_changed_skills([changes[0]], staging, runner=empty_runner)
 
 
+def test_default_runner_passes_skip_git_repo_check_for_codex(monkeypatch, tmp_path):
+    sys.path.insert(0, str(ROOT / ".archon" / "scripts"))
+    import skill_update as su
+
+    seen = []
+
+    def fake_run(cmd, cwd, capture_output, text, timeout):
+        seen.append((cmd, cwd))
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(su.subprocess, "run", fake_run)
+    assert su._default_runner("claude", "hello", tmp_path) == (0, "ok")
+    assert su._default_runner("codex", "hello", tmp_path) == (0, "ok")
+    assert seen[0][0][:3] == ["claude", "-p", "hello"]
+    assert seen[1][0] == ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "hello"]
+
+
 def test_build_pr_body_meets_merge_gate_top_answer_and_includes_details():
     sys.path.insert(0, str(ROOT / ".archon" / "scripts"))
     import skill_update as su

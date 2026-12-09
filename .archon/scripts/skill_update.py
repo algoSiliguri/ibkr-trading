@@ -124,7 +124,7 @@ def _default_runner(provider: str, prompt: str, cwd: Path) -> tuple[int, str]:
     if provider == "claude":
         cmd = ["claude", "-p", prompt, "--model", "sonnet"]
     elif provider == "codex":
-        cmd = ["codex", "exec", "--ephemeral", prompt]
+        cmd = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", prompt]
     else:
         raise ValueError(f"Unsupported provider: {provider!r}")
     proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=300)
