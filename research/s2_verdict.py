@@ -369,9 +369,9 @@ def blocks(rep: dict) -> list:
     return out
 
 
-def render_markdown(rep: dict) -> str:
+def render_markdown(rep: dict, blks: list | None = None) -> str:
     out = []
-    for b in blocks(rep):
+    for b in blks or blocks(rep):
         if b[0] in ("h1", "h2", "h3"):
             out.append(f"{'#' * int(b[0][1])} {b[1]}\n")
         elif b[0] == "p":
@@ -382,9 +382,9 @@ def render_markdown(rep: dict) -> str:
     return "\n".join(out)
 
 
-def render_html(rep: dict) -> str:
+def render_html(rep: dict, blks: list | None = None, title: str = "Strategy #2 verdict") -> str:
     out = []
-    for b in blocks(rep):
+    for b in blks or blocks(rep):
         if b[0] in ("h1", "h2", "h3"):
             out.append(f"<{b[0]}>{escape(b[1])}</{b[0]}>")
         elif b[0] == "p":
@@ -395,7 +395,7 @@ def render_html(rep: dict) -> str:
             out.append(f"<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>")
     css = ("body{font:14px system-ui,sans-serif;margin:24px;max-width:1100px;color:#1a1a1a}table{border-collapse:collapse;margin:6px 0}"
            "th,td{border-bottom:1px solid #ddd;padding:3px 8px;text-align:left}th{background:#f4f4f4}")
-    return (f"<!doctype html><html><head><meta charset=\"utf-8\"><title>Strategy #2 verdict</title><style>{css}</style></head>"
+    return (f"<!doctype html><html><head><meta charset=\"utf-8\"><title>{escape(title)}</title><style>{css}</style></head>"
             f"<body>{''.join(out)}</body></html>\n")
 
 

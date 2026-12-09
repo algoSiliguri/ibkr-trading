@@ -1,0 +1,2457 @@
+{
+  "kind": "pool",
+  "strategy": 3,
+  "variant": 3,
+  "variants_tried": 1,
+  "period": "development",
+  "span": [
+    "2019-01-02",
+    "2025-12-03"
+  ],
+  "heldout_start": "2025-12-04",
+  "heldout_run": false,
+  "bootstrap": {
+    "resamples": 10000,
+    "seed": 20251205,
+    "confidence": 0.95
+  },
+  "pool": {
+    "long": {
+      "verdict": "No verdict",
+      "decision": "No verdict",
+      "average_r": 0.05585026458088465,
+      "ci_low": 0.010127495023909193,
+      "trades": 46056
+    },
+    "short": {
+      "verdict": "Not traded",
+      "decision": "Not traded",
+      "average_r": null,
+      "ci_low": null,
+      "trades": 0
+    }
+  },
+  "verdict": {
+    "verdict": "No verdict",
+    "rule": "survivorship: adding the expected missing trades as -1R trades fails the edge rule",
+    "all_rules": [
+      "survivorship: adding the expected missing trades as -1R trades fails the edge rule"
+    ],
+    "edge_rule_failures": [
+      "average net R 0.056 is below +0.10",
+      "as-traded max drawdown 45.041R is above 20R",
+      "as-traded longest losing streak 17 is above 12"
+    ],
+    "edge_rule_on_data_as_is": "not met"
+  },
+  "every_signal": {
+    "trades": 46056,
+    "sessions": 1645,
+    "average_r": 0.05585026458088465,
+    "ci_low": 0.010127495023909193,
+    "ci_high": 0.10280865108383934,
+    "average_r_at_0_02": 0.04892824094799996,
+    "win_rate": 0.3386963696369637,
+    "average_win_r": 1.8877345292501306,
+    "average_loss_r": -0.8825790192523993,
+    "holding_days": 30.544684731631058
+  },
+  "as_traded": {
+    "trades": 465,
+    "max_drawdown_r": 45.04124895705458,
+    "longest_losing_streak": 17,
+    "worst_month": "2020-03",
+    "worst_month_r": -10.744232525774915,
+    "sessions": 369,
+    "average_r": -0.04739325215416454,
+    "ci_low": -0.17556129350406763,
+    "ci_high": 0.08643876617249967,
+    "average_r_at_0_02": -0.05296853944435462,
+    "win_rate": 0.35268817204301073,
+    "average_win_r": 1.4552077417878981,
+    "average_loss_r": -0.8660861525079793,
+    "holding_days": 30.96559139784946
+  },
+  "skips": {
+    "signals_in_member_days": 46779,
+    "skipped_signals_by_reason": {
+      "entry skipped: open at or below the stop (gap over 2 ATR)": 136,
+      "sizing gives under 1 share": 115,
+      "entry on or after the held-out start (left out)": 63
+    },
+    "skipped_signals_total": 314,
+    "trade_gaps_by_reason": {
+      "trade gap: actual bar missing or unusable while the trade was open": 1
+    },
+    "trade_gaps_total": 1,
+    "trade_gaps": [
+      {
+        "symbol": "SLG",
+        "signal": "2021-01-13",
+        "missing": "2021-01-21",
+        "reason": "actual bar: no bar"
+      }
+    ],
+    "open_at_window_end": [
+      {
+        "symbol": "HII",
+        "signal": "2025-04-24",
+        "entry": "2025-04-25"
+      },
+      {
+        "symbol": "HII",
+        "signal": "2025-04-25",
+        "entry": "2025-04-28"
+      },
+      {
+        "symbol": "HII",
+        "signal": "2025-04-28",
+        "entry": "2025-04-29"
+      },
+      {
+        "symbol": "FSLR",
+        "signal": "2025-07-03",
+        "entry": "2025-07-07"
+      },
+      {
+        "symbol": "XEL",
+        "signal": "2025-07-14",
+        "entry": "2025-07-15"
+      },
+      {
+        "symbol": "XEL",
+        "signal": "2025-07-17",
+        "entry": "2025-07-18"
+      },
+      {
+        "symbol": "IVZ",
+        "signal": "2025-07-18",
+        "entry": "2025-07-21"
+      },
+      {
+        "symbol": "XEL",
+        "signal": "2025-07-18",
+        "entry": "2025-07-21"
+      },
+      {
+        "symbol": "IVZ",
+        "signal": "2025-07-21",
+        "entry": "2025-07-22"
+      },
+      {
+        "symbol": "XEL",
+        "signal": "2025-07-21",
+        "entry": "2025-07-22"
+      },
+      {
+        "symbol": "IVZ",
+        "signal": "2025-07-22",
+        "entry": "2025-07-23"
+      },
+      {
+        "symbol": "FSLR",
+        "signal": "2025-08-15",
+        "entry": "2025-08-18"
+      },
+      {
+        "symbol": "STLD",
+        "signal": "2025-08-22",
+        "entry": "2025-08-25"
+      },
+      {
+        "symbol": "STLD",
+        "signal": "2025-08-25",
+        "entry": "2025-08-26"
+      },
+      {
+        "symbol": "STLD",
+        "signal": "2025-09-05",
+        "entry": "2025-09-08"
+      },
+      {
+        "symbol": "SRE",
+        "signal": "2025-09-11",
+        "entry": "2025-09-12"
+      },
+      {
+        "symbol": "SRE",
+        "signal": "2025-09-12",
+        "entry": "2025-09-15"
+      },
+      {
+        "symbol": "CAT",
+        "signal": "2025-09-16",
+        "entry": "2025-09-17"
+      },
+      {
+        "symbol": "STLD",
+        "signal": "2025-09-16",
+        "entry": "2025-09-17"
+      },
+      {
+        "symbol": "CAT",
+        "signal": "2025-09-17",
+        "entry": "2025-09-18"
+      },
+      {
+        "symbol": "CAT",
+        "signal": "2025-09-18",
+        "entry": "2025-09-19"
+      },
+      {
+        "symbol": "FSLR",
+        "signal": "2025-09-22",
+        "entry": "2025-09-23"
+      },
+      {
+        "symbol": "SRE",
+        "signal": "2025-09-23",
+        "entry": "2025-09-24"
+      },
+      {
+        "symbol": "SRE",
+        "signal": "2025-09-24",
+        "entry": "2025-09-25"
+      },
+      {
+        "symbol": "XEL",
+        "signal": "2025-09-24",
+        "entry": "2025-09-25"
+      },
+      {
+        "symbol": "SRE",
+        "signal": "2025-09-26",
+        "entry": "2025-09-29"
+      },
+      {
+        "symbol": "XEL",
+        "signal": "2025-09-26",
+        "entry": "2025-09-29"
+      },
+      {
+        "symbol": "SRE",
+        "signal": "2025-09-29",
+        "entry": "2025-09-30"
+      },
+      {
+        "symbol": "XEL",
+        "signal": "2025-09-29",
+        "entry": "2025-09-30"
+      },
+      {
+        "symbol": "SRE",
+        "signal": "2025-09-30",
+        "entry": "2025-10-01"
+      },
+      {
+        "symbol": "XEL",
+        "signal": "2025-09-30",
+        "entry": "2025-10-01"
+      },
+      {
+        "symbol": "A",
+        "signal": "2025-10-01",
+        "entry": "2025-10-02"
+      },
+      {
+        "symbol": "AMGN",
+        "signal": "2025-10-01",
+        "entry": "2025-10-02"
+      },
+      {
+        "symbol": "CAH",
+        "signal": "2025-10-01",
+        "entry": "2025-10-02"
+      },
+      {
+        "symbol": "DHR",
+        "signal": "2025-10-01",
+        "entry": "2025-10-02"
+      },
+      {
+        "symbol": "IQV",
+        "signal": "2025-10-01",
+        "entry": "2025-10-02"
+      },
+      {
+        "symbol": "TMO",
+        "signal": "2025-10-01",
+        "entry": "2025-10-02"
+      },
+      {
+        "symbol": "CAT",
+        "signal": "2025-10-02",
+        "entry": "2025-10-03"
+      },
+      {
+        "symbol": "FSLR",
+        "signal": "2025-10-02",
+        "entry": "2025-10-03"
+      },
+      {
+        "symbol": "IQV",
+        "signal": "2025-10-02",
+        "entry": "2025-10-03"
+      },
+      {
+        "symbol": "STLD",
+        "signal": "2025-10-02",
+        "entry": "2025-10-03"
+      },
+      {
+        "symbol": "A",
+        "signal": "2025-10-03",
+        "entry": "2025-10-06"
+      },
+      {
+        "symbol": "CAT",
+        "signal": "2025-10-03",
+        "entry": "2025-10-06"
+      },
+      {
+        "symbol": "SRE",
+        "signal": "2025-10-03",
+        "entry": "2025-10-06"
+      },
+      {
+        "symbol": "STLD",
+        "signal": "2025-10-03",
+        "entry": "2025-10-06"
+      },
+      {
+        "symbol": "TMO",
+        "signal": "2025-10-03",
+        "entry": "2025-10-06"
+      },
+      {
+        "symbol": "SRE",
+        "signal": "2025-10-06",
+        "entry": "2025-10-07"
+      },
+      {
+        "symbol": "GILD",
+        "signal": "2025-10-08",
+        "entry": "2025-10-09"
+      },
+      {
+        "symbol": "CAT",
+        "signal": "2025-10-14",
+        "entry": "2025-10-15"
+      },
+      {
+        "symbol": "BG",
+        "signal": "2025-10-15",
+        "entry": "2025-10-16"
+      },
+      {
+        "symbol": "CAT",
+        "signal": "2025-10-15",
+        "entry": "2025-10-16"
+      },
+      {
+        "symbol": "PLD",
+        "signal": "2025-10-15",
+        "entry": "2025-10-16"
+      },
+      {
+        "symbol": "BG",
+        "signal": "2025-10-16",
+        "entry": "2025-10-17"
+      },
+      {
+        "symbol": "KO",
+        "signal": "2025-10-17",
+        "entry": "2025-10-20"
+      },
+      {
+        "symbol": "AAPL",
+        "signal": "2025-10-20",
+        "entry": "2025-10-21"
+      },
+      {
+        "symbol": "IQV",
+        "signal": "2025-10-20",
+        "entry": "2025-10-21"
+      },
+      {
+        "symbol": "PLD",
+        "signal": "2025-10-20",
+        "entry": "2025-10-21"
+      },
+      {
+        "symbol": "WAT",
+        "signal": "2025-10-20",
+        "entry": "2025-10-21"
+      },
+      {
+        "symbol": "A",
+        "signal": "2025-10-21",
+        "entry": "2025-10-22"
+      },
+      {
+        "symbol": "DHR",
+        "signal": "2025-10-21",
+        "entry": "2025-10-22"
+      },
+      {
+        "symbol": "GM",
+        "signal": "2025-10-21",
+        "entry": "2025-10-22"
+      },
+      {
+        "symbol": "IQV",
+        "signal": "2025-10-21",
+        "entry": "2025-10-22"
+      },
+      {
+        "symbol": "MMM",
+        "signal": "2025-10-21",
+        "entry": "2025-10-22"
+      },
+      {
+        "symbol": "MTD",
+        "signal": "2025-10-21",
+        "entry": "2025-10-22"
+      },
+      {
+        "symbol": "STLD",
+        "signal": "2025-10-21",
+        "entry": "2025-10-22"
+      },
+      {
+        "symbol": "TMO",
+        "signal": "2025-10-21",
+        "entry": "2025-10-22"
+      },
+      {
+        "symbol": "WAT",
+        "signal": "2025-10-21",
+        "entry": "2025-10-22"
+      },
+      {
+        "symbol": "CAH",
+        "signal": "2025-10-22",
+        "entry": "2025-10-23"
+      },
+      {
+        "symbol": "HCA",
+        "signal": "2025-10-22",
+        "entry": "2025-10-23"
+      },
+      {
+        "symbol": "ISRG",
+        "signal": "2025-10-22",
+        "entry": "2025-10-23"
+      },
+      {
+        "symbol": "MMM",
+        "signal": "2025-10-22",
+        "entry": "2025-10-23"
+      },
+      {
+        "symbol": "DOV",
+        "signal": "2025-10-23",
+        "entry": "2025-10-24"
+      },
+      {
+        "symbol": "HAS",
+        "signal": "2025-10-23",
+        "entry": "2025-10-24"
+      },
+      {
+        "symbol": "HWM",
+        "signal": "2025-10-23",
+        "entry": "2025-10-24"
+      },
+      {
+        "symbol": "ISRG",
+        "signal": "2025-10-23",
+        "entry": "2025-10-24"
+      },
+      {
+        "symbol": "LVS",
+        "signal": "2025-10-23",
+        "entry": "2025-10-24"
+      },
+      {
+        "symbol": "MTD",
+        "signal": "2025-10-23",
+        "entry": "2025-10-24"
+      },
+      {
+        "symbol": "TMO",
+        "signal": "2025-10-23",
+        "entry": "2025-10-24"
+      },
+      {
+        "symbol": "GM",
+        "signal": "2025-10-24",
+        "entry": "2025-10-27"
+      },
+      {
+        "symbol": "GOOG",
+        "signal": "2025-10-24",
+        "entry": "2025-10-27"
+      },
+      {
+        "symbol": "GOOGL",
+        "signal": "2025-10-24",
+        "entry": "2025-10-27"
+      },
+      {
+        "symbol": "AAPL",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "CAH",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "CSCO",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "EW",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "GOOG",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "GOOGL",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "HCA",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "LVS",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "NUE",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "PH",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "ROST",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "STLD",
+        "signal": "2025-10-27",
+        "entry": "2025-10-28"
+      },
+      {
+        "symbol": "CSCO",
+        "signal": "2025-10-28",
+        "entry": "2025-10-29"
+      },
+      {
+        "symbol": "GM",
+        "signal": "2025-10-28",
+        "entry": "2025-10-29"
+      },
+      {
+        "symbol": "REGN",
+        "signal": "2025-10-28",
+        "entry": "2025-10-29"
+      },
+      {
+        "symbol": "UHS",
+        "signal": "2025-10-28",
+        "entry": "2025-10-29"
+      },
+      {
+        "symbol": "CAH",
+        "signal": "2025-10-29",
+        "entry": "2025-10-30"
+      },
+      {
+        "symbol": "CMI",
+        "signal": "2025-10-29",
+        "entry": "2025-10-30"
+      },
+      {
+        "symbol": "GOOG",
+        "signal": "2025-10-29",
+        "entry": "2025-10-30"
+      },
+      {
+        "symbol": "GOOGL",
+        "signal": "2025-10-29",
+        "entry": "2025-10-30"
+      },
+      {
+        "symbol": "ROK",
+        "signal": "2025-10-29",
+        "entry": "2025-10-30"
+      },
+      {
+        "symbol": "CAH",
+        "signal": "2025-10-30",
+        "entry": "2025-10-31"
+      },
+      {
+        "symbol": "CHRW",
+        "signal": "2025-10-30",
+        "entry": "2025-10-31"
+      },
+      {
+        "symbol": "CSCO",
+        "signal": "2025-10-30",
+        "entry": "2025-10-31"
+      },
+      {
+        "symbol": "GOOG",
+        "signal": "2025-10-30",
+        "entry": "2025-10-31"
+      },
+      {
+        "symbol": "GOOGL",
+        "signal": "2025-10-30",
+        "entry": "2025-10-31"
+      },
+      {
+        "symbol": "VTR",
+        "signal": "2025-10-30",
+        "entry": "2025-10-31"
+      },
+      {
+        "symbol": "FSLR",
+        "signal": "2025-10-31",
+        "entry": "2025-11-03"
+      },
+      {
+        "symbol": "EXE",
+        "signal": "2025-11-03",
+        "entry": "2025-11-04"
+      },
+      {
+        "symbol": "LLY",
+        "signal": "2025-11-03",
+        "entry": "2025-11-04"
+      },
+      {
+        "symbol": "LVS",
+        "signal": "2025-11-03",
+        "entry": "2025-11-04"
+      },
+      {
+        "symbol": "EXPD",
+        "signal": "2025-11-04",
+        "entry": "2025-11-05"
+      },
+      {
+        "symbol": "HSIC",
+        "signal": "2025-11-04",
+        "entry": "2025-11-05"
+      },
+      {
+        "symbol": "LLY",
+        "signal": "2025-11-04",
+        "entry": "2025-11-05"
+      },
+      {
+        "symbol": "ROL",
+        "signal": "2025-11-04",
+        "entry": "2025-11-05"
+      },
+      {
+        "symbol": "ROST",
+        "signal": "2025-11-04",
+        "entry": "2025-11-05"
+      },
+      {
+        "symbol": "SPG",
+        "signal": "2025-11-04",
+        "entry": "2025-11-05"
+      },
+      {
+        "symbol": "VTR",
+        "signal": "2025-11-04",
+        "entry": "2025-11-05"
+      },
+      {
+        "symbol": "WAT",
+        "signal": "2025-11-04",
+        "entry": "2025-11-05"
+      },
+      {
+        "symbol": "YUM",
+        "signal": "2025-11-04",
+        "entry": "2025-11-05"
+      },
+      {
+        "symbol": "AMGN",
+        "signal": "2025-11-05",
+        "entry": "2025-11-06"
+      },
+      {
+        "symbol": "EXPD",
+        "signal": "2025-11-05",
+        "entry": "2025-11-06"
+      },
+      {
+        "symbol": "FDX",
+        "signal": "2025-11-05",
+        "entry": "2025-11-06"
+      },
+      {
+        "symbol": "LLY",
+        "signal": "2025-11-05",
+        "entry": "2025-11-06"
+      },
+      {
+        "symbol": "LVS",
+        "signal": "2025-11-05",
+        "entry": "2025-11-06"
+      },
+      {
+        "symbol": "MAR",
+        "signal": "2025-11-05",
+        "entry": "2025-11-06"
+      },
+      {
+        "symbol": "ROL",
+        "signal": "2025-11-05",
+        "entry": "2025-11-06"
+      },
+      {
+        "symbol": "UHS",
+        "signal": "2025-11-05",
+        "entry": "2025-11-06"
+      },
+      {
+        "symbol": "BIIB",
+        "signal": "2025-11-06",
+        "entry": "2025-11-07"
+      },
+      {
+        "symbol": "CMI",
+        "signal": "2025-11-06",
+        "entry": "2025-11-07"
+      },
+      {
+        "symbol": "HST",
+        "signal": "2025-11-06",
+        "entry": "2025-11-07"
+      },
+      {
+        "symbol": "PH",
+        "signal": "2025-11-06",
+        "entry": "2025-11-07"
+      },
+      {
+        "symbol": "STE",
+        "signal": "2025-11-06",
+        "entry": "2025-11-07"
+      },
+      {
+        "symbol": "AKAM",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "BRK.B",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "CAH",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "CB",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "CBOE",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "CME",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "EQT",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "FDX",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "GM",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "ISRG",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "LVS",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "MAR",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "TRV",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "UHS",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "VTR",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "WELL",
+        "signal": "2025-11-07",
+        "entry": "2025-11-10"
+      },
+      {
+        "symbol": "AKAM",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "AMGN",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "CAH",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "CB",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "CBOE",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "DVN",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "EPAM",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "EQT",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "EXE",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "ISRG",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "LLY",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "LVS",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "TFC",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "TJX",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "TRV",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "WELL",
+        "signal": "2025-11-10",
+        "entry": "2025-11-11"
+      },
+      {
+        "symbol": "AKAM",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "AMGN",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "BIIB",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "CB",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "DVN",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "EXE",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "FDX",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "LLY",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "MRK",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "REGN",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "TRV",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "WAT",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "WELL",
+        "signal": "2025-11-11",
+        "entry": "2025-11-12"
+      },
+      {
+        "symbol": "ALB",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "ALL",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "BIIB",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "BRK.B",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "CB",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "HIG",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "LLY",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "MRK",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "REGN",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "TJX",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "VTR",
+        "signal": "2025-11-12",
+        "entry": "2025-11-13"
+      },
+      {
+        "symbol": "ACGL",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "ALB",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "ALL",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "BIIB",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "CB",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "CSCO",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "EIX",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "GILD",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "HIG",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "LLY",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "MRK",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "REGN",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "VTR",
+        "signal": "2025-11-13",
+        "entry": "2025-11-14"
+      },
+      {
+        "symbol": "ALL",
+        "signal": "2025-11-14",
+        "entry": "2025-11-17"
+      },
+      {
+        "symbol": "DVN",
+        "signal": "2025-11-14",
+        "entry": "2025-11-17"
+      },
+      {
+        "symbol": "FANG",
+        "signal": "2025-11-14",
+        "entry": "2025-11-17"
+      },
+      {
+        "symbol": "VTR",
+        "signal": "2025-11-14",
+        "entry": "2025-11-17"
+      },
+      {
+        "symbol": "WELL",
+        "signal": "2025-11-14",
+        "entry": "2025-11-17"
+      },
+      {
+        "symbol": "EXPD",
+        "signal": "2025-11-17",
+        "entry": "2025-11-18"
+      },
+      {
+        "symbol": "JNJ",
+        "signal": "2025-11-17",
+        "entry": "2025-11-18"
+      },
+      {
+        "symbol": "VTR",
+        "signal": "2025-11-17",
+        "entry": "2025-11-18"
+      },
+      {
+        "symbol": "WELL",
+        "signal": "2025-11-17",
+        "entry": "2025-11-18"
+      },
+      {
+        "symbol": "MDT",
+        "signal": "2025-11-18",
+        "entry": "2025-11-19"
+      },
+      {
+        "symbol": "MRK",
+        "signal": "2025-11-18",
+        "entry": "2025-11-19"
+      },
+      {
+        "symbol": "REGN",
+        "signal": "2025-11-18",
+        "entry": "2025-11-19"
+      },
+      {
+        "symbol": "VTR",
+        "signal": "2025-11-18",
+        "entry": "2025-11-19"
+      },
+      {
+        "symbol": "WELL",
+        "signal": "2025-11-18",
+        "entry": "2025-11-19"
+      },
+      {
+        "symbol": "GILD",
+        "signal": "2025-11-19",
+        "entry": "2025-11-20"
+      },
+      {
+        "symbol": "HCA",
+        "signal": "2025-11-19",
+        "entry": "2025-11-20"
+      },
+      {
+        "symbol": "JNJ",
+        "signal": "2025-11-19",
+        "entry": "2025-11-20"
+      },
+      {
+        "symbol": "LLY",
+        "signal": "2025-11-19",
+        "entry": "2025-11-20"
+      },
+      {
+        "symbol": "REGN",
+        "signal": "2025-11-20",
+        "entry": "2025-11-21"
+      },
+      {
+        "symbol": "BIIB",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "CTSH",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "DHR",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "EXPD",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "HCA",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "HIG",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "HSY",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "LLY",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "MAR",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "MRK",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "ORLY",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "PCAR",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "REGN",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "ROL",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "ROST",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "TJX",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "UHS",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "WAT",
+        "signal": "2025-11-21",
+        "entry": "2025-11-24"
+      },
+      {
+        "symbol": "A",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "BIIB",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "CMI",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "EXPD",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "GOOG",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "GOOGL",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "HAS",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "HCA",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "HSIC",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "IDXX",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "IQV",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "LLY",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "MDT",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "MNST",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "MRK",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "RL",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "RVTY",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "TSN",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "UHS",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "WAT",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "WELL",
+        "signal": "2025-11-24",
+        "entry": "2025-11-25"
+      },
+      {
+        "symbol": "A",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "ACGL",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "ADI",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "AMAT",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "CBRE",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "CFG",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "CMI",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "COO",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "DAL",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "DHR",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "EXPD",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "FDX",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "GEHC",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "GOOG",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "GOOGL",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "HAS",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "HBAN",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "HLT",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "IQV",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "JKHY",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "JNJ",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "KEYS",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "LEN",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "LUV",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "MAR",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "MDT",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "MGM",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "MNST",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "MRK",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "MTB",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "MTD",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "NUE",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "ORLY",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "PCAR",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "PHM",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "PNC",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "PRU",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "RL",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "ROL",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "ROST",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "RVTY",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "STE",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "SYF",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "TFC",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "UNP",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "USB",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "VLTO",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "WAT",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "WELL",
+        "signal": "2025-11-25",
+        "entry": "2025-11-26"
+      },
+      {
+        "symbol": "ACGL",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "ADI",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "AMAT",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "AMGN",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "AVGO",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "CHRW",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "CMI",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "CTSH",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "DAL",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "DG",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "DHI",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "DLTR",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "FDX",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "HAS",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "HBAN",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "HSY",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "IVZ",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "JKHY",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "LUV",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "LVS",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "MGM",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "MNST",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "NDAQ",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "NSC",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "NUE",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "PHM",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "RL",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "ROL",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "ROST",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "STLD",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "SYF",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "TJX",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "TKO",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "TSN",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "UAL",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "UNP",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "WELL",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "WMT",
+        "signal": "2025-11-26",
+        "entry": "2025-11-28"
+      },
+      {
+        "symbol": "ADI",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "ALB",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "AMGN",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "AVGO",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "CTSH",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "CTVA",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "DG",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "DHI",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "DVN",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "EXE",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "FCX",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "GM",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "MGM",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "NEE",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "NSC",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "NUE",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "STLD",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "TRGP",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "VTR",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "WMT",
+        "signal": "2025-11-28",
+        "entry": "2025-12-01"
+      },
+      {
+        "symbol": "AAPL",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "ADI",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "AMAT",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "CHRW",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "DVN",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "EPAM",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "FANG",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "FITB",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "HBAN",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "JBHT",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "KEY",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "LOW",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "LVS",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "MNST",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "MTCH",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "NUE",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "SYF",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "TRGP",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "TSN",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "ULTA",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "USB",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "WMB",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "WMT",
+        "signal": "2025-12-01",
+        "entry": "2025-12-02"
+      },
+      {
+        "symbol": "AAPL",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "ADI",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "AMAT",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "CMI",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "COF",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "DAL",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "DOV",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "EL",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "EPAM",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "INTC",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "JBHT",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "LUV",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "NXPI",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "PCAR",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "SYF",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "UAL",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      },
+      {
+        "symbol": "WMT",
+        "signal": "2025-12-02",
+        "entry": "2025-12-03"
+      }
+    ],
+    "as_traded_skipped_by_reason": {
+      "as-traded: 6 positions already open on <date>": 44533,
+      "as-traded: 2 new entries already taken on <date>": 1461
+    },
+    "excluded_days_by_reason": {
+      "excluded day: missing or unusable bar in a required lookback window": 9008
+    },
+    "excluded_days_total": 9008
+  },
+  "survivorship": {
+    "member_days": 877438,
+    "not_servable_member_days": 58049,
+    "not_servable_share": 0.06615738092036133,
+    "not_servable": {
+      "ABMD": {
+        "member_days": 1002,
+        "reason": "acquired: IBKR has no contract for ABMD"
+      },
+      "AES": {
+        "member_days": 1741,
+        "reason": "unknown: IBKR has no contract for AES"
+      },
+      "AGN": {
+        "member_days": 342,
+        "reason": "acquired: IBKR has no contract for AGN"
+      },
+      "ALXN": {
+        "member_days": 642,
+        "reason": "acquired: IBKR has no contract for ALXN"
+      },
+      "ANSS": {
+        "member_days": 1644,
+        "reason": "acquired: IBKR's ANSS is 'LEVERAGE SHARE 1X SH ANT ETF', not 'Ansys' (reused ticker)"
+      },
+      "APC": {
+        "member_days": 152,
+        "reason": "acquired: IBKR's APC is 'ARKO PETROLEUM CORP', not 'Anadarko Petroleum' (reused ticker)"
+      },
+      "ATVI": {
+        "member_days": 1207,
+        "reason": "acquired: IBKR has no contract for ATVI"
+      },
+      "AVB": {
+        "member_days": 1741,
+        "reason": "acquired: IBKR has no contract for AVB"
+      },
+      "CELG": {
+        "member_days": 225,
+        "reason": "acquired: IBKR has no contract for CELG"
+      },
+      "CERN": {
+        "member_days": 865,
+        "reason": "acquired: IBKR has no contract for CERN"
+      },
+      "CMA": {
+        "member_days": 1377,
+        "reason": "unknown: IBKR has no contract for CMA"
+      },
+      "CTLT": {
+        "member_days": 1071,
+        "reason": "acquired: IBKR has no contract for CTLT"
+      },
+      "CTRA": {
+        "member_days": 1741,
+        "reason": "acquired: IBKR has no contract for CTRA"
+      },
+      "CTXS": {
+        "member_days": 945,
+        "reason": "acquired: IBKR has no contract for CTXS"
+      },
+      "CXO": {
+        "member_days": 517,
+        "reason": "acquired: IBKR has no contract for CXO"
+      },
+      "DAY": {
+        "member_days": 1057,
+        "reason": "acquired: IBKR has no contract for DAY"
+      },
+      "DFS": {
+        "member_days": 1603,
+        "reason": "acquired: IBKR has no contract for DFS"
+      },
+      "DISCA": {
+        "member_days": 825,
+        "reason": "acquired: IBKR has no contract for DISCA"
+      },
+      "DISCK": {
+        "member_days": 825,
+        "reason": "acquired: IBKR has no contract for DISCK"
+      },
+      "DISH": {
+        "member_days": 1123,
+        "reason": "unknown: IBKR has no contract for DISH"
+      },
+      "DRE": {
+        "member_days": 945,
+        "reason": "acquired: IBKR has no contract for DRE"
+      },
+      "EA": {
+        "member_days": 1741,
+        "reason": "acquired: IBKR has no contract for EA"
+      },
+      "ETFC": {
+        "member_days": 445,
+        "reason": "acquired: IBKR has no contract for ETFC"
+      },
+      "FL": {
+        "member_days": 152,
+        "reason": "unknown: IBKR has no contract for FL"
+      },
+      "FLIR": {
+        "member_days": 596,
+        "reason": "acquired: IBKR has no contract for FLIR"
+      },
+      "FRC": {
+        "member_days": 1092,
+        "reason": "delisted: IBKR has no contract for FRC"
+      },
+      "HBI": {
+        "member_days": 748,
+        "reason": "unknown: IBKR has no contract for HBI"
+      },
+      "HES": {
+        "member_days": 1647,
+        "reason": "acquired: IBKR has no contract for HES"
+      },
+      "HFC": {
+        "member_days": 610,
+        "reason": "unknown: IBKR has no contract for HFC"
+      },
+      "HOLX": {
+        "member_days": 1741,
+        "reason": "acquired: IBKR has no contract for HOLX"
+      },
+      "INFO": {
+        "member_days": 797,
+        "reason": "acquired: IBKR's INFO is 'HARBOR PANAGORA DYC LCC ETF', not 'IHS Markit' (reused ticker)"
+      },
+      "IPG": {
+        "member_days": 1737,
+        "reason": "acquired: IBKR has no contract for IPG"
+      },
+      "JNPR": {
+        "member_days": 1637,
+        "reason": "acquired: IBKR has no contract for JNPR"
+      },
+      "JWN": {
+        "member_days": 370,
+        "reason": "unknown: IBKR has no contract for JWN"
+      },
+      "K": {
+        "member_days": 1741,
+        "reason": "acquired: IBKR has no contract for K"
+      },
+      "KSU": {
+        "member_days": 744,
+        "reason": "acquired: IBKR has no contract for KSU"
+      },
+      "KVUE": {
+        "member_days": 571,
+        "reason": "acquired: IBKR has no contract for KVUE"
+      },
+      "LEG": {
+        "member_days": 748,
+        "reason": "unknown: IBKR has no contract for LEG"
+      },
+      "LLL": {
+        "member_days": 124,
+        "reason": "acquired: IBKR has no contract for LLL"
+      },
+      "MRO": {
+        "member_days": 1486,
+        "reason": "acquired: IBKR has no contract for MRO"
+      },
+      "MXIM": {
+        "member_days": 670,
+        "reason": "acquired: IBKR has no contract for MXIM"
+      },
+      "NBL": {
+        "member_days": 448,
+        "reason": "acquired: IBKR has no contract for NBL"
+      },
+      "NFX": {
+        "member_days": 31,
+        "reason": "acquired: IBKR's NFX is 'CORGI NFLX 2X DAILY ETF', not 'Newfield Exploration' (reused ticker)"
+      },
+      "NLSN": {
+        "member_days": 952,
+        "reason": "acquired: IBKR has no contract for NLSN"
+      },
+      "PBCT": {
+        "member_days": 820,
+        "reason": "acquired: IBKR has no contract for PBCT"
+      },
+      "PXD": {
+        "member_days": 1346,
+        "reason": "acquired: IBKR has no contract for PXD"
+      },
+      "QRVO": {
+        "member_days": 1504,
+        "reason": "unknown: IBKR has no contract for QRVO"
+      },
+      "RHT": {
+        "member_days": 133,
+        "reason": "acquired: IBKR has no contract for RHT"
+      },
+      "RTN": {
+        "member_days": 317,
+        "reason": "acquired: IBKR has no contract for RTN"
+      },
+      "SEE": {
+        "member_days": 1249,
+        "reason": "unknown: IBKR has no contract for SEE"
+      },
+      "SIVB": {
+        "member_days": 1057,
+        "reason": "delisted: IBKR has no contract for SIVB"
+      },
+      "STI": {
+        "member_days": 236,
+        "reason": "acquired: IBKR's STI is 'SOLIDION TECHNOLOGY INC', not 'SunTrust Banks' (reused ticker)"
+      },
+      "TECH": {
+        "member_days": 1071,
+        "reason": "unknown: IBKR has no contract for TECH"
+      },
+      "TFCF": {
+        "member_days": 53,
+        "reason": "unknown: IBKR has no contract for TFCF"
+      },
+      "TFCFA": {
+        "member_days": 53,
+        "reason": "unknown: IBKR has no contract for TFCFA"
+      },
+      "TIF": {
+        "member_days": 508,
+        "reason": "acquired: IBKR has no contract for TIF"
+      },
+      "TSS": {
+        "member_days": 182,
+        "reason": "acquired: IBKR has no contract for TSS"
+      },
+      "TWTR": {
+        "member_days": 966,
+        "reason": "acquired: IBKR has no contract for TWTR"
+      },
+      "VAR": {
+        "member_days": 578,
+        "reason": "acquired: IBKR has no contract for VAR"
+      },
+      "VIAB": {
+        "member_days": 234,
+        "reason": "acquired: IBKR has no contract for VIAB"
+      },
+      "WBA": {
+        "member_days": 1673,
+        "reason": "acquired: IBKR has no contract for WBA"
+      },
+      "WBD": {
+        "member_days": 916,
+        "reason": "acquired: IBKR has no contract for WBD"
+      },
+      "WCG": {
+        "member_days": 269,
+        "reason": "acquired: IBKR has no contract for WCG"
+      },
+      "WRK": {
+        "member_days": 1386,
+        "reason": "unknown: IBKR has no contract for WRK"
+      },
+      "XEC": {
+        "member_days": 293,
+        "reason": "acquired: IBKR has no contract for XEC"
+      },
+      "XLNX": {
+        "member_days": 787,
+        "reason": "acquired: IBKR has no contract for XLNX"
+      }
+    },
+    "fill_in": {
+      "added_trades": 3292,
+      "trades": 49348,
+      "sessions": 1645,
+      "average_r": -0.014585397877579162,
+      "ci_low": -0.05710889360289487,
+      "average_r_at_0_02": -0.02104565402648362,
+      "stress_max_drawdown_r": 74.7519307821997,
+      "stress_longest_losing_streak": 19,
+      "passes": false,
+      "as_traded_added_trades": 33
+    },
+    "today_list": {
+      "trades": 48933,
+      "sessions": 1654,
+      "average_r": 0.1180018204763045,
+      "ci_low": 0.070862352154105,
+      "ci_high": 0.16736295830254969,
+      "average_r_at_0_02": 0.11118639511690234,
+      "win_rate": 0.3440622892526516,
+      "average_win_r": 2.0253348317074327,
+      "average_loss_r": -0.8826260990701235,
+      "holding_days": 30.990926368708234,
+      "symbols": 503,
+      "difference_average_r": 0.062151555895419854
+    }
+  },
+  "data": {
+    "member_days": 877438,
+    "servable_member_days": 819389,
+    "missing_bar_member_days": 4275,
+    "missing_bar_share": 0.005217302160512284,
+    "missing_bar_limit": 0.01,
+    "excluded_days_by_reason": {
+      "excluded day: missing or unusable bar in a required lookback window": 9008
+    },
+    "excluded_days_total": 9008,
+    "bars_not_used": 0
+  },
+  "caveat": "IBKR documents its TRADES daily bars as split-adjusted, so \"actual\" prices are as of the fetch date; splits are not undone here.",
+  "sessions": 1741
+}
