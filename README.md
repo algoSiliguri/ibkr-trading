@@ -1,36 +1,30 @@
 # ibkr-trading
 
-A personal research tool for opening range breakout and retest signals on US equities, built read-only on Interactive Brokers. Product decisions are in `PRODUCT.md`; agent rules are in `AGENTS.md`.
+A personal research and signal tool for US equities, built read-only on Interactive Brokers. Product decisions live in `PRODUCT.md`; agent instructions live in `AGENTS.md`.
 
-## How this works
+## 4-Layer Architecture
 
-Work moves through GitHub. Agents build; the owner only merges.
+Work moves through GitHub and Archon. Agents build and verify; the owner decides and merges.
 
 ```mermaid
 flowchart LR
-    I[Issue] --> D[Dispatcher]
-    D --> B[Build run]
-    B -->|opens PR| C[Codex review]
-    C -->|findings| B
-    C --> G[Merge gate]
+    I[Issue + door-check] --> A[Archon build-ticket / run_job.py]
+    A -->|pre-push Codex review + PR| C[GitHub check + Codex review]
+    C --> G[Independent merge-gate]
     G -->|merge-ready| O[Owner merges]
 ```
 
-- **Issue:** one ticket with acceptance criteria. Issues are the backlog.
-- **Dispatcher:** `scripts/dispatch.py` runs every 5 minutes, picks the next ready issue and starts a build run in its own worktree.
-- **Build run:** an agent works test-first, then opens a PR that closes the issue. PRs are work in progress.
-- **Codex review:** the agent requests it after each push, then fixes blocking findings and pushes again.
-- **Merge gate:** labels the PR `merge-ready` and pings the owner only when CI passed and Codex reviewed the latest commit with nothing unresolved.
-- **Owner merges:** agents never merge and never push to `main`.
+- **Execution:** `archon workflow run build-ticket` runs agent tickets in isolated worktrees with bounded test loops, owner attention waits, pre-push local review, and deterministic PR generation. Long IBKR data fetches run via `scripts/run_job.py` (`archon workflow attention --json` and `python3 scripts/run_job.py status --json` report status). The owner launches runs explicitly (manual queue).
+- **Verification:** `scripts/merge_gate.py` runs from `main`, checking CI JUnit artifacts, Codex head-commit currency, and `Result change & proof`. Locked invariants (`tests/invariants/`), AST safety (`tests/test_safety.py`), no-skips (`tests/test_no_silent_skips.py`), and `skills-lock.json` enforce honesty.
+- **Improvement:** `.archon/workflows/update-skills.yaml` runs weekly to validate and probe upstream skill updates; weekly `retro` passes turn recurring issues into executable checks.
+- **Product:** Strategy rules and verdicts (`PRODUCT.md`), free data store, research engine, and self-contained HTML/JSON/Markdown reports (`docs/reports/`).
 
-Every PR opens with "What do you need from me?", answered one of three ways:
+Every PR opens with `## What do you need from me?`, answered one of three ways:
 
 | Answer | Meaning |
 |---|---|
 | **Nothing, merge.** | No decision or inspection needed; merge once the PR is labelled `merge-ready`. |
 | **A decision.** | The owner picks between options; a recommendation is given. |
-| **Look at this.** | The owner inspects something specific. Required for a spec's whole-outcome demo and when a PR changes guardrail files (workflows, merge gate, dispatcher, `AGENTS.md`, `PRODUCT.md`, skills). |
-
-The last ticket of every spec carries a whole-outcome demo: one command, its real output, and what it means for the spec's goal.
+| **Look at this.** | The owner inspects something specific. Required for a spec's whole-outcome demo and any PR changing guardrails, results, or verdict reports. |
 
 Where to look: `gh issue list` for the backlog, `gh pr list` for work in progress. This file describes how the system works, never its status.

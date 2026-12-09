@@ -1,19 +1,28 @@
 """Gateway health: a history request answers (not an open port); checked only when needed; owner told once."""
 
 import ast
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 import scripts.gateway_health as gh
-from scripts.dispatch import Issue
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@dataclass
+class _Issue:
+    number: int
+    labels: set
+    blocked_by: int = 0
+    has_pr: bool = False
+    locked: bool = False
+
+
 def gw_issue(**kw):
     base = dict(number=8, labels={"ready-for-agent", "needs-gateway"}, blocked_by=0, has_pr=False, locked=False)
-    return Issue(**{**base, **kw})
+    return _Issue(**{**base, **kw})
 
 
 def run_check(tmp_path, issues, live=None, probe=lambda c: True, age=lambda l: None):
@@ -86,13 +95,11 @@ def test_work_waits_until_first_passing_probe(tmp_path):
 
 # AC3: the first failure pauses gateway work and spends nothing; a pass resumes it.
 def test_first_failure_pauses_without_spending_attempts(tmp_path):
-    issue = gw_issue(builds=0)
-    (ok, _), sent = run_check(tmp_path, [issue], probe=lambda c: False)
-    assert ok is False and sent == [] and issue.builds == 0
-    from scripts.dispatch import decide
-    assert decide([], [issue], ok, 0)[0][0] == "idle"  # paused: not built, not needs-owner
-    (ok, _), _ = run_check(tmp_path, [issue])
-    assert ok is True and decide([], [issue], ok, 0)[0][0] == "build"
+    issue = gw_issue()
+    (ok, note), sent = run_check(tmp_path, [issue], probe=lambda c: False)
+    assert ok is False and sent == [] and "failed (1 in a row)" in note
+    (ok, note), _ = run_check(tmp_path, [issue])
+    assert ok is True and "passed" in note
 
 
 # AC4: after 3 consecutive failures one notification; none more until a check passes again.

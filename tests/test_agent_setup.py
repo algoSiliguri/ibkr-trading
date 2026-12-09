@@ -4,17 +4,47 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ROOT / ".agents" / "skills"
 
 
-def test_claude_reads_the_shared_skills():
-    link = ROOT / ".claude" / "skills"
-    assert link.is_symlink() and link.resolve() == SKILLS.resolve()
+def test_vendored_skills_are_removed_and_skills_lock_is_canonical():
+    import subprocess
+
+    tracked = subprocess.check_output(["git", "ls-files", ".agents/skills", ".claude/skills"], cwd=ROOT, text=True)
+    assert tracked.strip() == ""
+    gitignore = (ROOT / ".gitignore").read_text().splitlines()
+    assert ".agents/skills/" in gitignore and ".claude/skills" in gitignore
+    lock = json.loads((ROOT / "skills-lock.json").read_text())
+    expected = {
+        "grill-with-docs", "to-spec", "to-tickets", "retro",
+        "test-driven-development", "systematic-debugging", "verification-before-completion",
+        "constraint-driven-development", "doubt-driven-development",
+    }
+    assert lock["version"] == 2 and expected <= set(lock["skills"])
 
 
-def test_every_skill_has_a_skill_file():
-    folders = [p for p in SKILLS.iterdir() if p.is_dir()]
-    assert folders and all((p / "SKILL.md").is_file() for p in folders)
+def test_retired_layer1_scripts_are_removed_and_guardrails_updated():
+    from scripts.merge_gate import GUARDRAILS
+
+    retired_scripts = (
+        "scripts/dispatch.py",
+        "scripts/dispatch_prompt.md",
+        "scripts/hub.py",
+        "scripts/notify.py",
+        "scripts/ibkr_status.30s.py",
+        "scripts/install_dispatcher.sh",
+    )
+    retired_tests = (
+        "tests/test_dispatch.py",
+        "tests/test_dispatch_status.py",
+        "tests/test_dispatcher_install.py",
+        "tests/test_hub.py",
+        "tests/test_notify.py",
+    )
+    for rel in retired_scripts + retired_tests:
+        assert not (ROOT / rel).exists(), f"{rel} should be deleted"
+    for removed_pat in ("scripts/dispatch*", "scripts/install_dispatcher.sh", ".agents/skills/*"):
+        assert removed_pat not in GUARDRAILS
+    assert "scripts/run_job.py" in GUARDRAILS and "skills-lock.json" in GUARDRAILS
 
 
 def test_agents_cannot_merge_or_push_main():
@@ -124,8 +154,8 @@ def test_make_pr_body_subprocess_uses_canonical_risk_classifier_and_gate_validat
         proc = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True)
         return proc, out_file.read_text()
 
-    # 1. Subprocess with PYTHONPATH unset picks up scripts.merge_gate.risk_flags for .agents/skills/
-    proc, skill_body = run_gen([".agents/skills/foo/SKILL.md"], {"AC1": ["test_one"], "AC2": [".agents/skills/foo/SKILL.md"]}, out_name="skills.md")
+    # 1. Subprocess with PYTHONPATH unset picks up scripts.merge_gate.risk_flags for skills-lock.json
+    proc, skill_body = run_gen(["skills-lock.json"], {"AC1": ["test_one"], "AC2": ["skills-lock.json"]}, out_name="skills.md")
     assert proc.returncode == 0
     assert "## What do you need from me?\n**Look at this.**" in skill_body
     assert "changes guardrails" in skill_body

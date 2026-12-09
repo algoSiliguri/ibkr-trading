@@ -140,30 +140,6 @@ def test_criterion_needs_exact_prefix_colon_and_text():
         assert problems(body=f"## Acceptance criteria\n- [ ] {bad}\n"), bad
 
 
-def test_skill_template_asks_for_blockers_in_the_body_too():
-    skill = (ROOT / ".agents/skills/to-tickets/SKILL.md").read_text()
-    assert "Omit this section" not in skill and "native edge; the door check needs both" in skill
-
-
 def test_workflow_rechecks_after_unlabel_and_on_a_schedule():
     wf = (ROOT / ".github/workflows/door-check.yml").read_text()
     assert "unlabeled" in wf and "schedule:" in wf
-
-
-def test_dispatcher_does_not_build_a_malformed_ready_ticket_even_if_the_action_has_not_run(monkeypatch):
-    from scripts import dispatch
-
-    def issue(n, body):
-        return {"number": n, "title": "t", "body": body, "labels": [{"name": "ready-for-agent"}],
-                "issue_dependencies_summary": {"blocked_by": 0}}
-    pages = {"issues?state=open&labels=ready-for-agent": [issue(1, AGENT), issue(2, "no criteria here")]}
-    monkeypatch.setattr(dispatch, "pages", lambda path, key=None: next(v for k, v in pages.items() if k in path))
-    monkeypatch.setattr(dispatch, "gh_json", lambda *a: [])
-    _, issues = dispatch.read_github({})
-    by = {i.number: i.labels for i in issues}
-    assert by[1] == {"ready-for-agent"} and by[2] == {"needs-triage"}
-
-
-def test_needs_triage_is_a_handled_state_for_housekeeping():
-    from scripts import dispatch
-    assert "needs-triage" in dispatch.TRIAGE

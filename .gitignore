@@ -6,3 +6,5 @@ data/
 *.parquet
 .env
 reports/
+.agents/skills/
+.claude/skills
