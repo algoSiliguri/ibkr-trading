@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.door_check import check as door_check_issue
+from scripts.evidence_gate import evidence_reasons, parse_junit
 from scripts.merge_gate import answer_kind, top_answer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,11 +62,13 @@ def test_representative_tasks_cover_every_locked_skill():
         assert set(task["providers"]) <= {"claude", "codex"}
         assert task["providers"]
         assert isinstance(task["prompt"], str) and len(task["prompt"].strip()) > 20
+        assert f"SKILL_VERIFIED: {name}" in task["prompt"]
+        assert task["required_tokens"]
     assert set(su.REPRESENTATIVE_TASKS["test-driven-development"]["providers"]) == {"claude", "codex"}
     assert set(su.REPRESENTATIVE_TASKS["doubt-driven-development"]["providers"]) == {"claude", "codex"}
 
 
-def test_exercise_changed_skills_runs_only_changed_and_fails_on_error(tmp_path):
+def test_exercise_changed_skills_requires_skill_verification_and_fails_on_refusal_or_error(tmp_path):
     sys.path.insert(0, str(ROOT / ".archon" / "scripts"))
     import skill_update as su
 
@@ -78,7 +82,7 @@ def test_exercise_changed_skills_runs_only_changed_and_fails_on_error(tmp_path):
 
     def fake_runner(provider, prompt, cwd):
         calls.append((provider, cwd, prompt))
-        return 0, f"{provider} ok: checked strict boundary"
+        return 0, f"{provider}: raise ValueError on '0' in RED first.\nSKILL_VERIFIED: test-driven-development"
 
     results = su.exercise_changed_skills(changes, staging, runner=fake_runner)
     assert [(c[0], c[1]) for c in calls] == [("claude", staging), ("codex", staging)]
@@ -97,8 +101,20 @@ def test_exercise_changed_skills_runs_only_changed_and_fails_on_error(tmp_path):
     with pytest.raises(RuntimeError, match="empty"):
         su.exercise_changed_skills([changes[0]], staging, runner=empty_runner)
 
+    def unverified_runner(provider, prompt, cwd):
+        return 0, "I could not read the skill file and skipped the task."
 
-def test_default_runner_passes_skip_git_repo_check_for_codex(monkeypatch, tmp_path):
+    with pytest.raises(RuntimeError, match="did not verify"):
+        su.exercise_changed_skills([changes[0]], staging, runner=unverified_runner)
+
+    def marker_only_runner(provider, prompt, cwd):
+        return 0, "SKILL_VERIFIED: test-driven-development"
+
+    with pytest.raises(RuntimeError, match="did not verify"):
+        su.exercise_changed_skills([changes[0]], staging, runner=marker_only_runner)
+
+
+def test_default_runner_enforces_read_only_and_uses_stdout_only(monkeypatch, tmp_path):
     sys.path.insert(0, str(ROOT / ".archon" / "scripts"))
     import skill_update as su
 
@@ -106,28 +122,37 @@ def test_default_runner_passes_skip_git_repo_check_for_codex(monkeypatch, tmp_pa
 
     def fake_run(cmd, cwd, capture_output, text, timeout):
         seen.append((cmd, cwd))
-        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="diagnostic noise")
 
     monkeypatch.setattr(su.subprocess, "run", fake_run)
-    assert su._default_runner("claude", "hello", tmp_path) == (0, "ok")
-    assert su._default_runner("codex", "hello", tmp_path) == (0, "ok")
-    assert seen[0][0][:3] == ["claude", "-p", "hello"]
-    assert seen[1][0] == ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "hello"]
+    # Empty stdout must stay empty even when stderr has text.
+    assert su._default_runner("claude", "hello", tmp_path) == (0, "")
+    assert su._default_runner("codex", "hello", tmp_path) == (0, "")
+    assert seen[0][0] == [
+        "claude", "-p", "hello", "--model", "sonnet", "--permission-mode", "plan", "--tools", "Read,Grep,Glob"
+    ]
+    assert seen[1][0] == [
+        "codex", "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "hello"
+    ]
 
 
-def test_build_pr_body_meets_merge_gate_top_answer_and_includes_details():
+def test_build_pr_body_passes_merge_gate_evidence_and_door_check():
     sys.path.insert(0, str(ROOT / ".archon" / "scripts"))
     import skill_update as su
 
+    assert door_check_issue("chore: update upstream skills lockfile", su.TRACKING_ISSUE_BODY, {"verification-change"}, set(), {}) == []
+
     changes = [su.SkillChange("test-driven-development", "updated", "old1234", "new5678", "hash1", "hash2")]
-    probes = [{"skill": "test-driven-development", "provider": "claude", "status": "passed", "excerpt": "Applied RED-GREEN-REFACTOR."}]
+    probes = [{"skill": "test-driven-development", "provider": "claude", "status": "passed", "excerpt": "Applied RED first."}]
     body = su.build_pr_body(
+        issue_num=201,
         changes=changes,
         pytest_summary="860 passed, 0 failed, 0 skipped",
         validate_summary="2 valid, 0 with errors",
         probe_results=probes,
         skills_sha="abc123",
     )
+    assert body.startswith("Closes #201\n")
     assert answer_kind(body) == "look"
     top = top_answer(body)
     assert len(top.splitlines()) <= 3
@@ -135,7 +160,14 @@ def test_build_pr_body_meets_merge_gate_top_answer_and_includes_details():
         assert forbidden not in top
     assert "old1234" in body and "new5678" in body
     assert "860 passed" in body and "2 valid, 0 with errors" in body
-    assert "Applied RED-GREEN-REFACTOR." in body
+    assert "Applied RED first." in body
+
+    junit = parse_junit(
+        "<testsuites><testsuite>"
+        '<testcase classname="tests.test_skill_update" name="test_exercise_changed_skills_requires_skill_verification_and_fails_on_refusal_or_error"/>'
+        "</testsuite></testsuites>"
+    )
+    assert evidence_reasons(su.TRACKING_ISSUE_BODY, body, junit, {"skills-lock.json"}) == []
 
 
 def test_render_weekly_plist_produces_valid_launchd_xml(tmp_path):
@@ -159,6 +191,8 @@ def test_update_skills_workflow_contract():
 
     prep = nodes["prepare-and-update"]["bash"]
     assert "main|master|HEAD" in prep
+    assert "git show origin/main:skills-lock.json" in prep
+    assert "git checkout origin/main -- skills-lock.json" in prep
     assert "npx --yes skills install --frozen-lockfile" in prep
     assert "npx --yes skills update -p -y" in prep
     assert "skill_update.py diff" in prep
@@ -173,11 +207,17 @@ def test_update_skills_workflow_contract():
     assert ex["when"] == "$prepare-and-update.output == 'changed'"
     assert "skill_update.py exercise" in ex["bash"]
 
+    rev = nodes["local-review"]
+    assert rev["depends_on"] == ["exercise-skills"]
+    assert rev["when"] == "$prepare-and-update.output == 'changed'"
+    assert "codex review --base origin/main" in rev["bash"]
+    assert "[P0]" in rev["bash"] and "[P1]" in rev["bash"]
+
     pr = nodes["open-pr"]
-    assert pr["depends_on"] == ["exercise-skills"]
+    assert pr["depends_on"] == ["local-review"]
     assert pr["when"] == "$prepare-and-update.output == 'changed'"
     assert "main|master|HEAD" in pr["bash"]
-    assert "git add skills-lock.json" in pr["bash"]
+    assert "--state open" in pr["bash"]
     assert "verification-change" in pr["bash"]
     assert "@codex review" in pr["bash"]
 
@@ -208,6 +248,7 @@ def test_skill_update_cli_diff_and_pr_body(tmp_path):
     subprocess.run(
         [
             sys.executable, str(SCRIPT), "pr-body",
+            "--issue", "201",
             "--changes", str(changes_out),
             "--probes", str(probes),
             "--pytest-summary", "10 passed",
@@ -217,4 +258,6 @@ def test_skill_update_cli_diff_and_pr_body(tmp_path):
         ],
         capture_output=True, text=True, check=True,
     )
-    assert answer_kind(pr_out.read_text()) == "look"
+    rendered = pr_out.read_text()
+    assert rendered.startswith("Closes #201\n")
+    assert answer_kind(rendered) == "look"

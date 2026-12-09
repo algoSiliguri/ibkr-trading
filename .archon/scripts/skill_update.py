@@ -11,6 +11,16 @@ from pathlib import Path
 
 DEFAULT_LABEL = "com.algosiliguri.ibkr-skill-update"
 
+TRACKING_ISSUE_BODY = """Type: agent
+
+Automated weekly upstream skill update check detected new skill revisions in `skills-lock.json`.
+
+## Acceptance criteria
+
+- [ ] AC1: `skills-lock.json` is updated on the review branch and passes `uv run pytest` and `archon validate workflows`.
+- [ ] AC2: Representative read-only skill probes pass on affected Archon providers before opening the PR.
+"""
+
 
 @dataclass(frozen=True)
 class SkillChange:
@@ -27,68 +37,84 @@ class SkillChange:
 REPRESENTATIVE_TASKS: dict[str, dict[str, object]] = {
     "constraint-driven-development": {
         "providers": ("claude",),
+        "required_tokens": ("constraint",),
         "prompt": (
             "Read `.agents/skills/constraint-driven-development/SKILL.md` in this directory. "
             "Without editing any files, state in 2-3 sentences how hard constraints vs. soft preferences "
-            "govern an IBKR read-only rule change."
+            "govern an IBKR read-only rule change, then end with `SKILL_VERIFIED: constraint-driven-development`."
         ),
     },
     "doubt-driven-development": {
         "providers": ("claude", "codex"),
+        "required_tokens": ("doubt",),
         "prompt": (
             "Read `.agents/skills/doubt-driven-development/SKILL.md` in this directory. "
             "Without editing any files, list the top 2 edge-case doubts you would check before modifying "
-            "a brokerage read-only guard or backtest fill rule."
+            "a brokerage read-only guard or backtest fill rule, then end with `SKILL_VERIFIED: doubt-driven-development`."
         ),
     },
     "grill-with-docs": {
         "providers": ("claude",),
+        "required_tokens": ("decision",),
         "prompt": (
             "Read `.agents/skills/grill-with-docs/SKILL.md` in this directory. "
-            "Without editing any files, name the key principle for when to stop grilling and record settled decisions."
+            "Without editing any files, name the key principle for when to stop grilling and record settled decisions, "
+            "then end with `SKILL_VERIFIED: grill-with-docs`."
         ),
     },
     "retro": {
         "providers": ("claude",),
+        "required_tokens": ("mechanical",),
         "prompt": (
             "Read `.agents/skills/retro/SKILL.md` in this directory. "
-            "Without editing any files, summarize in 2 sentences how mechanical mistakes vs. judgment calls are separated."
+            "Without editing any files, summarize in 2 sentences how mechanical mistakes vs. judgment calls are separated, "
+            "then end with `SKILL_VERIFIED: retro`."
         ),
     },
     "systematic-debugging": {
         "providers": ("claude",),
+        "required_tokens": ("root cause",),
         "prompt": (
             "Read `.agents/skills/systematic-debugging/SKILL.md` in this directory. "
-            "Without editing any files, state the required first phase before proposing any fix for a failing test."
+            "Without editing any files, state the required first phase (root cause investigation) before proposing any fix "
+            "for a failing test, then end with `SKILL_VERIFIED: systematic-debugging`."
         ),
     },
     "test-driven-development": {
         "providers": ("claude", "codex"),
+        "required_tokens": ("ValueError", "RED", "fail"),
         "prompt": (
             "Read `.agents/skills/test-driven-development/SKILL.md` in this directory. "
-            "Without editing any files, design one minimal failing boundary test for `parse_positive_price(s)` "
-            "on input `'0'` and explain why RED must be verified first."
+            "Without editing any files, design one minimal failing boundary test raising `ValueError` for "
+            "`parse_positive_price('0')` and explain why RED must be verified first, "
+            "then end with `SKILL_VERIFIED: test-driven-development`."
         ),
     },
     "to-spec": {
         "providers": ("claude",),
+        "required_tokens": ("spec",),
         "prompt": (
             "Read `.agents/skills/to-spec/SKILL.md` in this directory. "
-            "Without editing any files, state in 2 sentences what a spec defines before ticket splitting."
+            "Without editing any files, state in 2 sentences what a spec defines before ticket splitting, "
+            "then end with `SKILL_VERIFIED: to-spec`."
         ),
     },
     "to-tickets": {
         "providers": ("claude",),
+        "required_tokens": ("acceptance",),
         "prompt": (
             "Read `.agents/skills/to-tickets/SKILL.md` in this directory. "
-            "Without editing any files, describe how vertical-slice tickets and acceptance criteria should be bounded."
+            "Without editing any files, describe how vertical-slice tickets and acceptance criteria should be bounded, "
+            "then end with `SKILL_VERIFIED: to-tickets`."
         ),
     },
     "verification-before-completion": {
         "providers": ("claude",),
+        "required_tokens": ("evidence",),
         "prompt": (
             "Read `.agents/skills/verification-before-completion/SKILL.md` in this directory. "
-            "Without editing any files, state what evidence is required before claiming a check passed."
+            "Without editing any files, state what evidence is required before claiming a check passed, "
+            "then end with `SKILL_VERIFIED: verification-before-completion`."
         ),
     },
 }
@@ -122,18 +148,36 @@ def diff_lockfiles(before: dict, after: dict) -> list[SkillChange]:
 
 def _default_runner(provider: str, prompt: str, cwd: Path) -> tuple[int, str]:
     if provider == "claude":
-        cmd = ["claude", "-p", prompt, "--model", "sonnet"]
+        cmd = [
+            "claude", "-p", prompt, "--model", "sonnet",
+            "--permission-mode", "plan", "--tools", "Read,Grep,Glob",
+        ]
     elif provider == "codex":
-        cmd = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", prompt]
+        cmd = [
+            "codex", "exec", "--ephemeral", "--skip-git-repo-check",
+            "-s", "read-only", prompt,
+        ]
     else:
         raise ValueError(f"Unsupported provider: {provider!r}")
     proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=300)
-    output = (proc.stdout or "").strip() or (proc.stderr or "").strip()
-    return proc.returncode, output
+    if proc.returncode != 0:
+        err = (proc.stderr or "").strip() or (proc.stdout or "").strip()
+        return proc.returncode, err
+    return 0, (proc.stdout or "").strip()
 
 
 def _as_change(item: SkillChange | dict) -> SkillChange:
     return item if isinstance(item, SkillChange) else SkillChange(**item)
+
+
+REFUSAL_PHRASES = (
+    "could not read",
+    "cannot read",
+    "unable to read",
+    "unable to access",
+    "permission denied",
+    "skipped the task",
+)
 
 
 def exercise_changed_skills(
@@ -160,12 +204,22 @@ def exercise_changed_skills(
         spec = REPRESENTATIVE_TASKS.get(change.name)
         if not spec:
             raise RuntimeError(f"No representative task configured for changed skill {change.name!r}")
+        marker = f"SKILL_VERIFIED: {change.name}"
+        required_tokens = tuple(str(t) for t in spec.get("required_tokens", ()))
         for provider in spec["providers"]:
             rc, output = run_fn(provider, spec["prompt"], staging)
             if rc != 0:
                 raise RuntimeError(f"Representative probe failed for {change.name} ({provider}) [exit {rc}]: {output[:200]}")
             if not output or not output.strip():
                 raise RuntimeError(f"Representative probe returned empty output for {change.name} ({provider})")
+            lower = output.lower()
+            refused = any(phrase in lower for phrase in REFUSAL_PHRASES)
+            has_task_token = not required_tokens or any(tok.lower() in lower for tok in required_tokens)
+            if marker not in output or refused or not has_task_token:
+                raise RuntimeError(
+                    f"Representative probe did not verify {change.name} ({provider}); "
+                    f"missing_marker={marker not in output}, refused={refused}, has_task_token={has_task_token}"
+                )
             first_line = output.strip().splitlines()[0][:240]
             results.append(
                 {
@@ -179,6 +233,7 @@ def exercise_changed_skills(
 
 
 def build_pr_body(
+    issue_num: int | str,
     changes: list[SkillChange | dict],
     pytest_summary: str,
     validate_summary: str,
@@ -198,6 +253,7 @@ def build_pr_body(
     ) or "| (none) | - | - | - |"
 
     return (
+        f"Closes #{issue_num}\n\n"
         "## What do you need from me?\n"
         "**Look at this.** Upstream agent skills have new revisions ready to adopt; "
         "automated tests, workflow validation, and representative skill probes all passed before opening this request.\n\n"
@@ -219,6 +275,11 @@ def build_pr_body(
         "None.\n\n"
         "### Not verified\n"
         "None.\n\n"
+        "### Evidence for each acceptance criterion\n\n"
+        "| Criterion | Status | Evidence |\n"
+        "|---|---|---|\n"
+        "| AC1 | met | `skills-lock.json`, `tests/test_skill_update.py` |\n"
+        "| AC2 | met | `tests/test_skill_update.py::test_exercise_changed_skills_requires_skill_verification_and_fails_on_refusal_or_error` |\n\n"
         "</details>\n"
     )
 
@@ -271,11 +332,17 @@ def _cmd_exercise(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_issue_body(args: argparse.Namespace) -> int:
+    Path(args.out).write_text(TRACKING_ISSUE_BODY)
+    return 0
+
+
 def _cmd_pr_body(args: argparse.Namespace) -> int:
     doc = json.loads(Path(args.changes).read_text())
     changes = [SkillChange(**c) for c in doc.get("changes", [])]
     probes = json.loads(Path(args.probes).read_text()) if args.probes and Path(args.probes).exists() else []
     body = build_pr_body(
+        issue_num=args.issue,
         changes=changes,
         pytest_summary=args.pytest_summary,
         validate_summary=args.validate_summary,
@@ -315,7 +382,12 @@ def main() -> int:
     p_ex.add_argument("--out", required=True)
     p_ex.set_defaults(func=_cmd_exercise)
 
+    p_ib = sub.add_parser("issue-body")
+    p_ib.add_argument("--out", required=True)
+    p_ib.set_defaults(func=_cmd_issue_body)
+
     p_pr = sub.add_parser("pr-body")
+    p_pr.add_argument("--issue", required=True)
     p_pr.add_argument("--changes", required=True)
     p_pr.add_argument("--probes", default="")
     p_pr.add_argument("--pytest-summary", required=True)

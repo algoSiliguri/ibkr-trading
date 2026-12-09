@@ -1,5 +1,5 @@
 name: update-skills
-description: Weekly upstream skill update check on a dedicated branch; validates tests and Archon workflows, exercises changed skills on affected providers, and opens a review PR only when revisions changed.
+description: Weekly upstream skill update check on a dedicated branch; validates tests and Archon workflows, exercises changed skills on affected providers, reviews locally, and opens a review PR only when revisions changed.
 
 inputs:
   repo:
@@ -22,14 +22,16 @@ nodes:
           exit 1
           ;;
       esac
-      cp skills-lock.json "$ARTIFACTS_DIR/skills-lock.before.json"
+      git fetch -q origin main > "$ARTIFACTS_DIR/skill-update.log" 2>&1
+      git show origin/main:skills-lock.json > "$ARTIFACTS_DIR/skills-lock.before.json"
+      git checkout origin/main -- skills-lock.json >> "$ARTIFACTS_DIR/skill-update.log" 2>&1
       staging="$ARTIFACTS_DIR/skill-staging"
       rm -rf "$staging"
       mkdir -p "$staging"
-      cp skills-lock.json "$staging/skills-lock.json"
+      cp "$ARTIFACTS_DIR/skills-lock.before.json" "$staging/skills-lock.json"
       (
         cd "$staging"
-        npx --yes skills install --frozen-lockfile > "$ARTIFACTS_DIR/skill-update.log" 2>&1
+        npx --yes skills install --frozen-lockfile >> "$ARTIFACTS_DIR/skill-update.log" 2>&1
         npx --yes skills update -p -y >> "$ARTIFACTS_DIR/skill-update.log" 2>&1
       )
       status=$(uv run python .archon/scripts/skill_update.py diff \
@@ -65,8 +67,38 @@ nodes:
         --staging "$ARTIFACTS_DIR/skill-staging" \
         --out "$ARTIFACTS_DIR/probe-results.json"
 
-  - id: open-pr
+  - id: local-review
     depends_on: [exercise-skills]
+    when: "$prepare-and-update.output == 'changed'"
+    bash: |
+      set -euo pipefail
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
+      export PYTHONDONTWRITEBYTECODE=1
+      cur=$(git rev-parse --abbrev-ref HEAD)
+      case "$cur" in
+        main|master|HEAD)
+          echo "Refusing to review or commit on '$cur'." >&2
+          exit 1
+          ;;
+      esac
+      git add skills-lock.json
+      if ! git diff --cached --quiet -- skills-lock.json; then
+        git commit -m "Update upstream skills lockfile"
+      fi
+      if git diff --quiet origin/main..HEAD -- skills-lock.json; then
+        echo "Expected skills-lock.json diff against origin/main before local review." >&2
+        exit 1
+      fi
+      codex review --base origin/main > "$ARTIFACTS_DIR/local-review.log" 2>&1
+      test -s "$ARTIFACTS_DIR/local-review.log"
+      if grep -qE '^-\s*\[P[01]\]|\[P[01]\]' "$ARTIFACTS_DIR/local-review.log"; then
+        echo "Blocking [P0]/[P1] findings in local Codex review; stopping before push." >&2
+        cat "$ARTIFACTS_DIR/local-review.log" >&2
+        exit 1
+      fi
+
+  - id: open-pr
+    depends_on: [local-review]
     when: "$prepare-and-update.output == 'changed'"
     bash: |
       set -euo pipefail
@@ -79,29 +111,54 @@ nodes:
           exit 1
           ;;
       esac
-      if git diff --quiet -- skills-lock.json; then
-        echo "Expected skills-lock.json diff before opening PR." >&2
+      if git diff --quiet origin/main..HEAD -- skills-lock.json; then
+        echo "Expected skills-lock.json diff against origin/main before opening PR." >&2
         exit 1
       fi
-      git add skills-lock.json
-      git commit -m "Update upstream skills lockfile"
+      push_branch="$cur"
+      pr_url=$(gh pr list -R "$INPUTS_REPO" --head "$cur" --state open --json url --jq '.[0].url // empty' || true)
+      if [ -z "$pr_url" ]; then
+        any_pr=$(gh pr list -R "$INPUTS_REPO" --head "$cur" --state all --json url --jq '.[0].url // empty' || true)
+        if [ -n "$any_pr" ]; then
+          push_branch="${cur}-$(date -u +%Y%m%d-%H%M%S)"
+          git checkout -b "$push_branch"
+        fi
+      fi
+      skills_sha=$(shasum -a 256 skills-lock.json | awk '{print $1}')
+      short_sha=$(printf '%s' "$skills_sha" | cut -c1-12)
+      issue_num=""
+      if [ -n "$pr_url" ]; then
+        issue_num=$(gh pr view "$pr_url" -R "$INPUTS_REPO" --json body --jq '.body' | sed -n 's/.*Closes #\([0-9][0-9]*\).*/\1/p' | head -n 1 || true)
+      fi
+      if [ -z "$issue_num" ]; then
+        issue_title="chore: update upstream skills lockfile (${short_sha})"
+        issue_num=$(gh issue list -R "$INPUTS_REPO" --state open --label verification-change --search "${issue_title} in:title" --json number --jq '.[0].number // empty' || true)
+      fi
+      if [ -z "$issue_num" ]; then
+        uv run python .archon/scripts/skill_update.py issue-body --out "$ARTIFACTS_DIR/issue-body.md"
+        issue_url=$(gh issue create -R "$INPUTS_REPO" --title "chore: update upstream skills lockfile (${short_sha})" --label ready-for-agent --label verification-change --body-file "$ARTIFACTS_DIR/issue-body.md")
+        issue_num=$(printf '%s' "$issue_url" | sed -n 's#.*/issues/\([0-9][0-9]*\).*#\1#p')
+      fi
+      if [ -z "$issue_num" ]; then
+        echo "Failed to resolve or create tracking issue." >&2
+        exit 1
+      fi
       pytest_summary=$(grep -E "passed|failed|skipped" "$ARTIFACTS_DIR/pytest.log" | tail -n 1 || echo "pytest passed")
       validate_summary=$(grep -E "Results:" "$ARTIFACTS_DIR/validate.log" | tr '\n' '; ' || echo "workflows valid")
-      skills_sha=$(shasum -a 256 skills-lock.json | awk '{print $1}')
       uv run python .archon/scripts/skill_update.py pr-body \
+        --issue "$issue_num" \
         --changes "$ARTIFACTS_DIR/changes.json" \
         --probes "$ARTIFACTS_DIR/probe-results.json" \
         --pytest-summary "$pytest_summary" \
         --validate-summary "$validate_summary" \
         --skills-sha "$skills_sha" \
         --out "$ARTIFACTS_DIR/pr-body.md"
-      git push -u origin "$cur"
+      git push -u origin "$push_branch"
       title="chore: update upstream skills lockfile"
-      pr_url=$(gh pr view "$cur" -R "$INPUTS_REPO" --json url --jq .url 2>/dev/null || true)
       if [ -n "$pr_url" ]; then
-        gh pr edit "$cur" -R "$INPUTS_REPO" --title "$title" --body-file "$ARTIFACTS_DIR/pr-body.md" --add-label "verification-change"
+        gh pr edit "$pr_url" -R "$INPUTS_REPO" --title "$title" --body-file "$ARTIFACTS_DIR/pr-body.md" --add-label "verification-change"
       else
-        pr_url=$(gh pr create -R "$INPUTS_REPO" --base main --head "$cur" --title "$title" --label "verification-change" --body-file "$ARTIFACTS_DIR/pr-body.md")
+        pr_url=$(gh pr create -R "$INPUTS_REPO" --base main --head "$push_branch" --title "$title" --label "verification-change" --body-file "$ARTIFACTS_DIR/pr-body.md")
       fi
       echo "$pr_url" > "$ARTIFACTS_DIR/pr-url.txt"
       gh pr comment "$pr_url" -R "$INPUTS_REPO" --body "@codex review"
