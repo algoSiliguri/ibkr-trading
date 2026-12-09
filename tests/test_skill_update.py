@@ -196,7 +196,7 @@ def test_update_skills_workflow_contract():
     assert "main|master|HEAD" in prep
     assert "git show origin/main:skills-lock.json" in prep
     assert "git checkout origin/main -- skills-lock.json" in prep
-    assert "npx --yes skills install --frozen-lockfile" in prep
+    assert "npx --yes skills install --frozen-lockfile -a claude-code" in prep
     assert "npx --yes skills update -p -y" in prep
     assert "skill_update.py diff" in prep
 
@@ -220,6 +220,9 @@ def test_update_skills_workflow_contract():
     assert pr["depends_on"] == ["local-review"]
     assert pr["when"] == "$prepare-and-update.output == 'changed'"
     assert "main|master|HEAD" in pr["bash"]
+    assert 'push_branch="${issue_num}-skill-update"' in pr["bash"]
+    assert pr["bash"].index("issue_num=") < pr["bash"].index('push_branch="${issue_num}-skill-update"')
+    assert "--label ready-for-agent" not in pr["bash"]
     assert "--state open" in pr["bash"]
     assert "verification-change" in pr["bash"]
     assert "@codex review" in pr["bash"]

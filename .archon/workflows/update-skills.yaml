@@ -31,7 +31,7 @@ nodes:
       cp "$ARTIFACTS_DIR/skills-lock.before.json" "$staging/skills-lock.json"
       (
         cd "$staging"
-        npx --yes skills install --frozen-lockfile >> "$ARTIFACTS_DIR/skill-update.log" 2>&1
+        npx --yes skills install --frozen-lockfile -a claude-code >> "$ARTIFACTS_DIR/skill-update.log" 2>&1
         npx --yes skills update -p -y >> "$ARTIFACTS_DIR/skill-update.log" 2>&1
       )
       status=$(uv run python .archon/scripts/skill_update.py diff \
@@ -115,33 +115,29 @@ nodes:
         echo "Expected skills-lock.json diff against origin/main before opening PR." >&2
         exit 1
       fi
-      push_branch="$cur"
-      pr_url=$(gh pr list -R "$INPUTS_REPO" --head "$cur" --state open --json url --jq '.[0].url // empty' || true)
-      if [ -z "$pr_url" ]; then
-        any_pr=$(gh pr list -R "$INPUTS_REPO" --head "$cur" --state all --json url --jq '.[0].url // empty' || true)
-        if [ -n "$any_pr" ]; then
-          push_branch="${cur}-$(date -u +%Y%m%d-%H%M%S)"
-          git checkout -b "$push_branch"
-        fi
-      fi
       skills_sha=$(shasum -a 256 skills-lock.json | awk '{print $1}')
       short_sha=$(printf '%s' "$skills_sha" | cut -c1-12)
-      issue_num=""
-      if [ -n "$pr_url" ]; then
-        issue_num=$(gh pr view "$pr_url" -R "$INPUTS_REPO" --json body --jq '.body' | sed -n 's/.*Closes #\([0-9][0-9]*\).*/\1/p' | head -n 1 || true)
-      fi
-      if [ -z "$issue_num" ]; then
-        issue_title="chore: update upstream skills lockfile (${short_sha})"
-        issue_num=$(gh issue list -R "$INPUTS_REPO" --state open --label verification-change --search "${issue_title} in:title" --json number --jq '.[0].number // empty' || true)
-      fi
+      issue_title="chore: update upstream skills lockfile (${short_sha})"
+      issue_num=$(gh issue list -R "$INPUTS_REPO" --state open --label verification-change --search "${issue_title} in:title" --json number --jq '.[0].number // empty' || true)
       if [ -z "$issue_num" ]; then
         uv run python .archon/scripts/skill_update.py issue-body --out "$ARTIFACTS_DIR/issue-body.md"
-        issue_url=$(gh issue create -R "$INPUTS_REPO" --title "chore: update upstream skills lockfile (${short_sha})" --label ready-for-agent --label verification-change --body-file "$ARTIFACTS_DIR/issue-body.md")
+        issue_url=$(gh issue create -R "$INPUTS_REPO" --title "$issue_title" --label verification-change --body-file "$ARTIFACTS_DIR/issue-body.md")
         issue_num=$(printf '%s' "$issue_url" | sed -n 's#.*/issues/\([0-9][0-9]*\).*#\1#p')
       fi
       if [ -z "$issue_num" ]; then
         echo "Failed to resolve or create tracking issue." >&2
         exit 1
+      fi
+      push_branch="${issue_num}-skill-update"
+      pr_url=$(gh pr list -R "$INPUTS_REPO" --head "$push_branch" --state open --json url --jq '.[0].url // empty' || true)
+      if [ -z "$pr_url" ]; then
+        any_pr=$(gh pr list -R "$INPUTS_REPO" --head "$push_branch" --state all --json url --jq '.[0].url // empty' || true)
+        if [ -n "$any_pr" ]; then
+          push_branch="${issue_num}-skill-update-$(date -u +%Y%m%d-%H%M%S)"
+        fi
+      fi
+      if [ "$push_branch" != "$cur" ]; then
+        git checkout -B "$push_branch"
       fi
       pytest_summary=$(grep -E "passed|failed|skipped" "$ARTIFACTS_DIR/pytest.log" | tail -n 1 || echo "pytest passed")
       validate_summary=$(grep -E "Results:" "$ARTIFACTS_DIR/validate.log" | tr '\n' '; ' || echo "workflows valid")
