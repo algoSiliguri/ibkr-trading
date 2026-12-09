@@ -360,7 +360,18 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
     assert len(st2["prs"]) == 2  # reused open replacement PR #11, no third PR created!
     assert "Closes #160" in st2["prs"][1]["body"]
 
-    # 2b) Retry from fresh wt2b with a newer lockfile (c3) -> fast-forwards onto PR #11's head cleanly.
+    # 2b) Remote review fix added to PR #11's branch outside skills-lock.json; retry from fresh wt2b with a newer lockfile (c3)
+    #     -> fast-forwards onto PR #11's head AND preserves the remote review fix in review_fix.txt.
+    remote_fix_wt = tmp_path / "remote_fix_wt"
+    subprocess.run(["git", "clone", "-q", str(bare), str(remote_fix_wt)], check=True)
+    for k, v in git_cfg:
+        subprocess.run(["git", "-C", str(remote_fix_wt), "config", k, v], check=True)
+    subprocess.run(["git", "-C", str(remote_fix_wt), "checkout", "-q", "-b", "160-skill-update-20261209-120000", "origin/160-skill-update-20261209-120000"], check=True)
+    (remote_fix_wt / "review_fix.txt").write_text("remote review fix\n")
+    subprocess.run(["git", "-C", str(remote_fix_wt), "add", "review_fix.txt"], check=True)
+    subprocess.run(["git", "-C", str(remote_fix_wt), "commit", "-q", "-m", "address review finding"], check=True)
+    subprocess.run(["git", "-C", str(remote_fix_wt), "push", "-q", "origin", "160-skill-update-20261209-120000"], check=True)
+
     wt2b = tmp_path / "wt2b"
     subprocess.run(["git", "clone", "-q", str(bare), str(wt2b)], check=True)
     for k, v in git_cfg:
@@ -370,6 +381,7 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
     st2b = json.loads(gh_state.read_text())
     assert len(st2b["prs"]) == 2
     assert "c3" in subprocess.check_output(["git", "--git-dir", str(bare), "show", "160-skill-update-20261209-120000:skills-lock.json"], text=True)
+    assert subprocess.check_output(["git", "--git-dir", str(bare), "show", "160-skill-update-20261209-120000:review_fix.txt"], text=True) == "remote review fix\n"
 
     # 3) Close PR #11 too -> next run creates a new timestamped branch and PR #12 without colliding with closed 160-skill-update.
     st2b["prs"][1]["state"] = "closed"

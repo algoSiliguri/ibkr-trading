@@ -152,7 +152,14 @@ nodes:
       if [ -n "$pr_url" ]; then
         git fetch -q origin "$push_branch"
         if ! git diff --quiet "origin/${push_branch}" HEAD -- skills-lock.json; then
-          new_commit=$(git commit-tree "HEAD^{tree}" -p "origin/${push_branch}" -m "Update upstream skills lockfile")
+          tmp_idx="$ARTIFACTS_DIR/pr-update.index"
+          rm -f "$tmp_idx"
+          GIT_INDEX_FILE="$tmp_idx" git read-tree "origin/${push_branch}^{tree}"
+          lock_blob=$(git rev-parse "HEAD:skills-lock.json")
+          GIT_INDEX_FILE="$tmp_idx" git update-index --cacheinfo "100644,${lock_blob},skills-lock.json"
+          new_tree=$(GIT_INDEX_FILE="$tmp_idx" git write-tree)
+          rm -f "$tmp_idx"
+          new_commit=$(git commit-tree "$new_tree" -p "origin/${push_branch}" -m "Update upstream skills lockfile")
           git push origin "${new_commit}:refs/heads/${push_branch}"
         fi
         gh pr edit "$pr_url" -R "$INPUTS_REPO" --title "$title" --body-file "$ARTIFACTS_DIR/pr-body.md" --add-label "verification-change"
