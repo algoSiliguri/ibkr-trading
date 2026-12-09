@@ -68,7 +68,7 @@ def test_archon_workflow_pr_script_and_skills_lock_are_valid():
     assert "${INPUTS_ISSUE}-" in nodes["fetch-issue"]["bash"] and "main|master|HEAD" in nodes["fetch-issue"]["bash"]
     assert "${INPUTS_ISSUE}-" in nodes["open-pr"]["bash"] and "main|master|HEAD" in nodes["open-pr"]["bash"]
     assert "skills-lock.sha256" in nodes["fetch-issue"]["bash"]
-    assert "npx --yes skills install --frozen-lockfile" in nodes["fetch-issue"]["bash"]
+    assert "npx --yes skills install --frozen-lockfile -a claude-code" in nodes["fetch-issue"]["bash"]
 
     loop = nodes["build-and-test"]
     assert loop["loop_group"]["max_iterations"] == 4
