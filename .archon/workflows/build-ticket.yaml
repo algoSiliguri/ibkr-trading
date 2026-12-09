@@ -58,6 +58,8 @@ nodes:
       gh issue view "$INPUTS_ISSUE" -R "$INPUTS_REPO" --json number,title,body > "$ARTIFACTS_DIR/issue.json"
       if [ -f skills-lock.json ]; then
         shasum -a 256 skills-lock.json | awk '{print $1}' > "$ARTIFACTS_DIR/skills-lock.sha256"
+        npx --yes skills install --frozen-lockfile > "$ARTIFACTS_DIR/skills-restore.log" 2>&1
+        test -d .agents/skills && test -d .claude/skills
       fi
 
   - id: build-and-test

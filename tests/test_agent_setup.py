@@ -15,7 +15,8 @@ def test_vendored_skills_are_removed_and_skills_lock_is_canonical():
     assert ".agents/skills/" in gitignore and ".claude/skills" in gitignore
     lock = json.loads((ROOT / "skills-lock.json").read_text())
     expected = {
-        "grill-with-docs", "to-spec", "to-tickets", "retro",
+        "grill-with-docs", "grilling", "domain-modeling",
+        "to-spec", "to-tickets", "retro", "writing-for-agents",
         "test-driven-development", "systematic-debugging", "verification-before-completion",
         "constraint-driven-development", "doubt-driven-development",
     }
@@ -67,6 +68,7 @@ def test_archon_workflow_pr_script_and_skills_lock_are_valid():
     assert "${INPUTS_ISSUE}-" in nodes["fetch-issue"]["bash"] and "main|master|HEAD" in nodes["fetch-issue"]["bash"]
     assert "${INPUTS_ISSUE}-" in nodes["open-pr"]["bash"] and "main|master|HEAD" in nodes["open-pr"]["bash"]
     assert "skills-lock.sha256" in nodes["fetch-issue"]["bash"]
+    assert "npx --yes skills install --frozen-lockfile" in nodes["fetch-issue"]["bash"]
 
     loop = nodes["build-and-test"]
     assert loop["loop_group"]["max_iterations"] == 4
@@ -101,7 +103,8 @@ def test_archon_workflow_pr_script_and_skills_lock_are_valid():
     ast.parse((ROOT / ".archon" / "scripts" / "make_pr_body.py").read_text())
     lock = json.loads((ROOT / "skills-lock.json").read_text())
     expected = {
-        "grill-with-docs", "to-spec", "to-tickets", "retro",
+        "grill-with-docs", "grilling", "domain-modeling",
+        "to-spec", "to-tickets", "retro", "writing-for-agents",
         "test-driven-development", "systematic-debugging", "verification-before-completion",
         "constraint-driven-development", "doubt-driven-development",
     }

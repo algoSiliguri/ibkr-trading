@@ -2,25 +2,30 @@
 
 ## AC1: Queue Decision (`Manual queue`)
 
-- **Owner decision:** **Manual queue** — launch Archon builds (`archon workflow run build-ticket`) and IBKR data jobs (`scripts/run_job.py`) explicitly when ready; no background dispatcher polling.
+- **Owner decision:** **Manual queue** — launch Archon builds (`archon workflow run build-ticket --branch <issue>-<slug> --input issue=<number>`) and IBKR data jobs (`python3 scripts/run_job.py start --issue <number> --target daily-bars`) explicitly when ready; no background dispatcher polling.
 - Recorded on issue `#154`. Because manual queue was chosen, no unattended polling trigger or `forge-github` auto-claim loop is installed.
 
 ## AC2: Drain, Owner Visibility & Cleanup
 
-- **Drained state before deletion:**
+- **Legacy dispatcher drain verified before cutover:**
+  - `~/Developer/ibkr-worktrees/.locks`: empty (`0` live build or repair locks).
+  - `~/Library/Logs/ibkr-dispatcher/jobs`: absent (`0` legacy background data jobs).
+  - `~/Library/LaunchAgents/`: only `com.algosiliguri.ibkr-dispatcher.plist.disabled` and `com.algosiliguri.ibkr-skill-update.plist`; `launchctl list | grep -i algosiliguri` shows only `com.algosiliguri.ibkr-skill-update`.
+  - `ps -ef | grep -E "dispatch\.py|run_job\.py|ibkr_status"`: `0` running legacy processes.
+  - Installed SwiftBar plugin `~/Library/Application Support/SwiftBar/Plugins/ibkr_status.30s.py` removed (`rm -f`).
+- **Archon & `run_job.py` visibility verified:**
   - Stale `stopped` Archon items for already-merged PRs (`issue-144` PR `#148`, `issue-145` PR `#157`, `issue-146` PR `#158`) ended cleanly via `archon workflow end`.
   - `archon workflow status`: `No active workflows.`
-  - `archon workflow attention --json`: `"items": []`
+  - `archon workflow attention --json`: `{"ok": true, "action": "attention", ..., "items": []}`
   - `python3 scripts/run_job.py status --json`: `"active_jobs": []`, `"jobs": []`, `"supervisor": {"alive": false, "pid": null, "interval": null}`
-  - `launchctl list | grep -i algosiliguri`: only `com.algosiliguri.ibkr-skill-update` (weekly Monday 09:00 skill check); dispatcher plist remains disabled.
 - **Deleted retired artifacts:**
-  - Vendored `.agents/skills/` and `.claude/skills` symlink (ignored in `.gitignore`; restored cleanly on demand from `skills-lock.json` via `npx --yes skills install --frozen-lockfile`).
+  - Vendored `.agents/skills/` and `.claude/skills` symlink (ignored in `.gitignore`; all 12 pinned skills—including `retro`/`grill-with-docs` dependencies `writing-for-agents`, `grilling`, and `domain-modeling`—restored on demand from `skills-lock.json` via `npx --yes skills install --frozen-lockfile`, now wired into `.archon/workflows/build-ticket.yaml` `fetch-issue`).
   - Retired Layer 1 scripts (6): `scripts/dispatch.py`, `scripts/dispatch_prompt.md`, `scripts/hub.py`, `scripts/notify.py`, `scripts/ibkr_status.30s.py`, `scripts/install_dispatcher.sh`.
   - Retired Layer 1 test files (5): `tests/test_dispatch.py`, `tests/test_dispatch_status.py`, `tests/test_dispatcher_install.py`, `tests/test_hub.py`, `tests/test_notify.py`.
 - **Updated guardrails & docs:**
   - `scripts/run_job.py` decoupled from `scripts/notify.py` via stdlib `_send_notification`.
   - `scripts/merge_gate.py` (`GUARDRAILS`) and `.archon/scripts/make_pr_body.py` (`FALLBACK_GUARDRAILS`) updated to drop `scripts/dispatch*`, `scripts/install_dispatcher.sh`, and `.agents/skills/*`.
-  - `AGENTS.md` and `README.md` rewritten lean around the 4 layers (Execution, Verification, Improvement, Product).
+  - `AGENTS.md` and `README.md` rewritten lean around the 4 layers (Execution, Verification, Improvement, Product) with runnable manual-queue commands.
 
 ---
 
@@ -48,7 +53,7 @@ Demonstrating the three owner experiences across the migrated 4-layer architectu
 
 ### 3. Weekly retro showing whether the workflow reduced repeated review work
 - **Adoption Retro #1 (`docs/agents/153-adoption-retro-1.md`, published on `#153`):**
-  - Compared Option B (pre-push local `codex review --base origin/main`) against Option A (GitHub `@codex review` only):
-    - **Before Option B / pre-cutover:** PR `#155` hit Codex cloud limits and required multiple retries (`~1h46m`); PR `#156` took **3 GitHub Codex passes** on P2 commit churn.
-    - **With Option B (`#145` / PR `#157` & `#146` / PR `#158`):** local Codex ran in **54.7s** and **59.0s**, caught **8 P1s + 3 P2s (11 findings)** before push, and reduced GitHub `@codex review` to **1 pass with 0 findings** on both PRs.
+  - **Cloud-only baseline (before Option B):** PR `#155` (no local pre-push Codex review) hit Codex cloud usage limits twice and required multiple `@codex review` retries plus a follow-up commit (`~1h46m`).
+  - **Pre-push Option B + post-PR P2 churn (Stage 2):** PR `#156` ran local pre-push Codex (`d64e28c`), yet still took **3 GitHub Codex passes** because fixing small P2s pushed new commits that invalidated prior review SHAs.
+  - **With Option B in Stage 3 (`#145` / PR `#157` & `#146` / PR `#158`):** local Codex ran in **54.7s** and **59.0s**, caught **8 P1s + 3 P2s (11 findings)** before push, and reduced GitHub `@codex review` to **1 pass with 0 findings** on both PRs.
   - Produced 2 concrete improvements: normalized `[...]` parametrized test IDs in `.archon/scripts/make_pr_body.py` (landed in PR `#159`) and tracked P2 churn metrics for Retro #2.
