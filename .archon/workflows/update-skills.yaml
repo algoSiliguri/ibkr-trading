@@ -115,33 +115,47 @@ nodes:
         echo "Expected skills-lock.json diff against origin/main before opening PR." >&2
         exit 1
       fi
-      existing_pr=$(gh pr list -R "$INPUTS_REPO" --state open --label verification-change --json url,headRefName,title,body,headRefOid,comments,commits | uv run python -c '
+      existing_pr=$(gh pr list -R "$INPUTS_REPO" --state open --label verification-change --json url,headRefName,title,body,headRefOid,comments | uv run python -c '
       import json, re, sys
+      state_re = re.compile(r"<!-- codex-review-state:v1 (\{.*?\}) -->")
       prs = json.loads(sys.stdin.read() or "[]")
       for p in prs:
           if (
-              re.fullmatch(r"\d+-skill-update(?:-\d{8}-\d{6})?", p.get("headRefName", ""))
+              re.fullmatch(r"(?:\d+-skill-update|skill-update-weekly)(?:-\d{8}-\d{6})?", p.get("headRefName", ""))
               and p.get("title") == "chore: update upstream skills lockfile"
               and "Upstream agent skills have new revisions ready to adopt" in p.get("body", "")
           ):
               head_oid = p.get("headRefOid", "")
-              commits = p.get("commits") or []
-              latest_ts = commits[-1].get("committedDate", "") if commits else ""
               comments = p.get("comments") or []
-              reviewed = bool(head_oid and any(head_oid in c.get("body", "") for c in comments)) or any(
-                  "@codex review" in c.get("body", "") and (not latest_ts or c.get("createdAt", "") >= latest_ts)
-                  for c in comments
-              )
-              print("\t".join([p["url"], p["headRefName"], "1" if reviewed else "0"]))
+              reviewed = False
+              if head_oid:
+                  marker = f"<!-- skill-update-review-head:{head_oid} -->"
+                  for c in comments:
+                      body = c.get("body", "")
+                      login = (c.get("author") or {}).get("login", "")
+                      if "@codex review" in body and marker in body:
+                          reviewed = True
+                          break
+                      if login in ("chatgpt-codex-connector", "chatgpt-codex-connector[bot]"):
+                          m = state_re.search(body)
+                          if m:
+                              try:
+                                  if json.loads(m.group(1)).get("code_review", {}).get("commit_sha") == head_oid:
+                                      reviewed = True
+                                      break
+                              except json.JSONDecodeError:
+                                  pass
+              print("\t".join([p["url"], p["headRefName"], head_oid, "1" if reviewed else "0"]))
               break
       ')
       if [ -n "$existing_pr" ]; then
         pr_url=$(printf '%s' "$existing_pr" | cut -f1)
         push_branch=$(printf '%s' "$existing_pr" | cut -f2)
-        reviewed=$(printf '%s' "$existing_pr" | cut -f3)
+        head_oid=$(printf '%s' "$existing_pr" | cut -f3)
+        reviewed=$(printf '%s' "$existing_pr" | cut -f4)
         echo "Existing open skill-update PR ${pr_url} (${push_branch}) already exists; leaving its branch untouched to preserve review state." >&2
         if [ "$reviewed" != "1" ]; then
-          gh pr comment "$pr_url" -R "$INPUTS_REPO" --body "@codex review"
+          gh pr comment "$pr_url" -R "$INPUTS_REPO" --body "$(printf '@codex review\n\n<!-- skill-update-review-head:%s -->' "$head_oid")"
         fi
         echo "$pr_url" > "$ARTIFACTS_DIR/pr-url.txt"
         exit 0
@@ -182,7 +196,7 @@ nodes:
       title="chore: update upstream skills lockfile"
       pr_url=$(gh pr create -R "$INPUTS_REPO" --base main --head "$push_branch" --title "$title" --label "verification-change" --body-file "$ARTIFACTS_DIR/pr-body.md")
       echo "$pr_url" > "$ARTIFACTS_DIR/pr-url.txt"
-      gh pr comment "$pr_url" -R "$INPUTS_REPO" --body "@codex review"
+      gh pr comment "$pr_url" -R "$INPUTS_REPO" --body "$(printf '@codex review\n\n<!-- skill-update-review-head:%s -->' "$head_sha")"
 
   - id: record-noop
     depends_on: [validate]

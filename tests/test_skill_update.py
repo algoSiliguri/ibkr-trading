@@ -319,7 +319,7 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
         "elif args[:2] == ['pr', 'create']:\n"
         "    n = st['next_pr']; st['next_pr'] += 1\n"
         "    url = f'https://github.com/o/r/pull/{n}'\n"
-        "    st['prs'].append({'number': n, 'url': url, 'headRefName': opt('--head'), 'title': opt('--title'), 'state': 'open', 'labels': opts('--label'), 'body': pathlib.Path(opt('--body-file')).read_text(), 'headRefOid': '', 'comments': [], 'commits': [{'committedDate': '2026-12-09T12:00:00Z'}]})\n"
+        "    st['prs'].append({'number': n, 'url': url, 'headRefName': opt('--head'), 'title': opt('--title'), 'state': 'open', 'labels': opts('--label'), 'body': pathlib.Path(opt('--body-file')).read_text(), 'headRefOid': opt('--head') + '-oid', 'comments': []})\n"
         "    state_p.write_text(json.dumps(st))\n"
         "    print(url)\n"
         "elif args[:2] == ['pr', 'comment']:\n"
@@ -327,7 +327,7 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
         "    st['comments'].append((target, body))\n"
         "    for p in st['prs']:\n"
         "        if p['url'] == target:\n"
-        "            p.setdefault('comments', []).append({'body': body, 'createdAt': '2026-12-09T12:00:01Z'})\n"
+        "            p.setdefault('comments', []).append({'author': {'login': 'algoSiliguri'}, 'body': body, 'createdAt': '2026-12-09T12:00:01Z'})\n"
         "    state_p.write_text(json.dumps(st))\n"
         "PY\n"
     )
@@ -362,8 +362,9 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
     assert st["prs"][1]["headRefName"] == "160-skill-update"
     assert (tmp_path / "art1" / "pr-url.txt").read_text().strip() == "https://github.com/o/r/pull/10"
 
-    # 2) Close PR #10, open replacement PR #11 (without @codex review yet) containing a remote review fix AND pinned lockfile.
-    #    Retry from fresh wt2 with c3 -> reuses PR #11 untouched, posts missing @codex review once; second retry doesn't duplicate it.
+    # 2) Close PR #10, open replacement PR #11 on rev2 whose only comment is a stale request for rev1 (even with a newer timestamp).
+    #    Retry from wt2 with c3 -> reuses PR #11 untouched, posts one @codex review tagged for rev2, doesn't duplicate on retry,
+    #    and also recognizes chatgpt-codex-connector's codex-review-state:v1 for rev3.
     st["prs"][1]["state"] = "closed"
     st["prs"].append({
         "number": 11,
@@ -373,9 +374,8 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
         "state": "open",
         "labels": ["verification-change"],
         "body": "Closes #160\nUpstream agent skills have new revisions ready to adopt\nSkills lock sha256: `c2`.",
-        "headRefOid": "rev1",
-        "comments": [],
-        "commits": [{"committedDate": "2026-12-09T12:00:00Z"}],
+        "headRefOid": "rev2",
+        "comments": [{"author": {"login": "algoSiliguri"}, "body": "@codex review\n\n<!-- skill-update-review-head:rev1 -->", "createdAt": "2099-01-01T00:00:00Z"}],
     })
     gh_state.write_text(json.dumps(st))
     subprocess.run(["git", "-C", str(wt1), "push", "-q", str(bare), "HEAD:refs/heads/160-skill-update-20261209-120000"], check=True)
@@ -403,7 +403,18 @@ def test_open_pr_executes_issue_branch_push_preserves_worktree_and_reuses_open_p
     assert len(st2["issues"]) == 1  # no duplicate tracking issue created for c3!
     assert len(st2["prs"]) == 3     # PR #99 + closed #10 + open #11; no new PR created!
     assert (tmp_path / "art2" / "pr-url.txt").read_text().strip() == "https://github.com/o/r/pull/11"
-    assert [c for c in st2["comments"] if c[0] == "https://github.com/o/r/pull/11"] == [["https://github.com/o/r/pull/11", "@codex review"]]
+    assert [c for c in st2["comments"] if c[0] == "https://github.com/o/r/pull/11"] == [
+        ["https://github.com/o/r/pull/11", "@codex review\n\n<!-- skill-update-review-head:rev2 -->"]
+    ]
+    st2["prs"][2]["headRefOid"] = "rev3"
+    st2["prs"][2]["comments"].append({
+        "author": {"login": "chatgpt-codex-connector"},
+        "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"rev3","status":"completed"}} -->',
+    })
+    gh_state.write_text(json.dumps(st2))
+    run_open_pr(wt2, tmp_path / "art2c", "c3")
+    st2 = json.loads(gh_state.read_text())
+    assert len([c for c in st2["comments"] if c[0] == "https://github.com/o/r/pull/11"]) == 1
     assert "c2-pinned" in subprocess.check_output(["git", "--git-dir", str(bare), "show", "160-skill-update-20261209-120000:skills-lock.json"], text=True)
     assert subprocess.check_output(["git", "--git-dir", str(bare), "show", "160-skill-update-20261209-120000:review_fix.txt"], text=True) == "remote review fix\n"
 
