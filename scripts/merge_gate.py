@@ -98,10 +98,10 @@ GUARDRAILS = [".github/*", ".archon/*", "skills-lock.json",
               "scripts/door_check.py", "scripts/run_allowlist.json", "scripts/run_executor.py",
               "scripts/run_job.py",
               "barstore/guards.py", "barstore/gateway_probe.py", "barstore/ib_source.py", "discovery/probe_ibkr.py",
-              "tests/test_safety.py", "AGENTS.md", "PRODUCT.md",
+              "tests/test_safety.py", "AGENTS.md", "PRODUCT.md", "docs/strategies/*", "docs/adr/*",
               # Verification harness (ADR 0003): invariants and step 1 integrity rules hold across every variant.
               "tests/invariants/*", "tests/conftest.py", "tests/test_no_silent_skips.py", "tests/test_variants.py",
-              "tests/test_pool_verdict.py", "docs/adr/0003-verification-harness.md"]
+              "tests/test_pool_verdict.py"]
 RESULTS = ["research/*", "barstore/*", "membership/*", "earnings/*", "pool/*"]  # fnmatch's * crosses "/"
 RESULTS_EXCLUDE = ("barstore/gateway_probe.py", "barstore/guards.py")
 REPORTS = ["docs/reports/*"]

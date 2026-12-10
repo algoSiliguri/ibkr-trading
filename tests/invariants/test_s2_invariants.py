@@ -24,7 +24,7 @@ from tests.invariants.bar_builder import rebuild
 
 COVERS = {"I1", "I3", "I4", "I5"}
 pytestmark = pytest.mark.parametrize("variant", variants_for(2), ids=lambda v: f"variant{v.id}")
-RULES = (Path(__file__).parents[2] / "PRODUCT.md").read_text()
+RULES = (Path(__file__).parents[2] / "docs" / "strategies" / "02-pullback.md").read_text()
 TS = (T_MON, T_FRI, T_WED, T_THU, T_GOOD_FRIDAY_WEEK)
 SUNDAY = date(2025, 6, 8)
 FEW = settings(max_examples=40)  # each example scans 260 sessions of daily bars: keep the gate fast

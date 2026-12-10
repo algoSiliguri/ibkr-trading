@@ -25,7 +25,7 @@ from tests.invariants.bars import CENT, NEW_YORK, bar, variants_for
 
 COVERS = {"I1", "I3", "I4", "I5"}
 pytestmark = pytest.mark.parametrize("variant", variants_for(3), ids=lambda v: f"variant{v.id}")
-RULES = (Path(__file__).parents[2] / "PRODUCT.md").read_text()
+RULES = (Path(__file__).parents[2] / "docs" / "strategies" / "03-trend-breakout.md").read_text()
 FEW = settings(max_examples=40)  # each example scans 200+ sessions of daily bars: keep the gate fast
 SESSIONS = tuple(d.date() for d in xc.get_calendar("XNYS").sessions_in_range("2024-07-01", "2025-06-30"))
 T = date(2025, 6, 12)
