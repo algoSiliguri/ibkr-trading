@@ -23,7 +23,7 @@ from tests.invariants.bar_builder import defective_bar
 
 pytestmark = pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"variant{v.id}")
 STRATEGIES = {1, 2, 3}  # strategies this invariant covers; #2: test_s2_invariants.py, #3: test_s3_invariants.py
-RULES = (Path(__file__).parents[2] / "PRODUCT.md").read_text()
+RULES = (Path(__file__).parents[2] / "docs" / "strategies" / "01-orb-retest.md").read_text()
 
 
 def _rule(pattern: str) -> str:
