@@ -2,7 +2,7 @@
 
 Read `PRODUCT.md` first. It holds settled product decisions. Don't reopen them without new evidence.
 
-Read the strategy file your ticket names. See `README.md` for the 4-layer architecture overview.
+Read the strategy file your ticket names; keep strategy terms there (and shared terms in `PRODUCT.md`), not in a separate root glossary. See `README.md` for the 4-layer architecture overview.
 
 Restore pinned upstream skills from `skills-lock.json` via `npx --yes skills install --frozen-lockfile -a claude-code` (populates `.agents/skills/` and `.claude/skills/`); never commit vendored skills.
 

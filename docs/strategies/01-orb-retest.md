@@ -49,10 +49,10 @@ Settled with the owner on 2026-12-05, before any backtest result existed. Each d
 - **Failed breakout**: A close back inside the **Opening range** after a **Breakout** and before a **Retest**; it ends that direction for the day. _Avoid_: invalidation, fakeout
 - **Entry cut-off**: 11:30, the close of the last bar that can be a **Retest**. _Avoid_: expiry, deadline
 - **Signal**: The first **Retest** of the day in one direction; at most one long and one short per session, recorded whatever the owner decides. _Avoid_: setup, alert, trade idea
-- **Entry**: The open of the bar after the **Retest**; a **Signal** whose entry bar is missing, opens at or beyond the **Stop**, or sizes to under one share becomes a skipped signal. _Avoid_: fill, entry price at retest
+- **Entry**: The raw open of the bar after the **Retest** (used for **Risk** and **Target**; simulated entry fills add slippage). A **Signal** whose entry bar is missing, opens at or beyond the **Stop**, or sizes to under one share becomes a skipped signal. _Avoid_: fill, entry price at retest
 - **Stop**: The midpoint of the **Opening range**. _Avoid_: stop-loss level, invalidation
-- **Risk**: The distance per share between **Entry** and **Stop**; one R. _Avoid_: 1R distance, stop distance
-- **Target**: **Entry** plus two **Risk** in the trade's direction. _Avoid_: take-profit, objective
+- **Risk**: The distance per share between raw **Entry** open and **Stop** (`abs(entry open - stop)`); one R. _Avoid_: 1R distance, stop distance
+- **Target**: Raw **Entry** open plus two **Risk** in the trade's direction (before slippage). _Avoid_: take-profit, objective
 - **Time exit**: The close of the session's last regular bar, for a **Trade** that reached neither **Stop** nor **Target**. _Avoid_: end-of-day exit, flat
 - **Ambiguous bar**: A bar whose range reaches both **Stop** and **Target**; resolved as a **Stop** and counted. _Avoid_: whipsaw bar
 - **Trade**: The simulated outcome of a **Signal**, sized at $100 **Risk** and measured in net R. _Avoid_: position, fill
