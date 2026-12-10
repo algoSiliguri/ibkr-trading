@@ -2,12 +2,9 @@
 
 Read `PRODUCT.md` first. It holds settled product decisions. Don't reopen them without new evidence.
 
-## 4-Layer Architecture
+Read the strategy file your ticket names; keep strategy terms there (and shared terms in `PRODUCT.md`), not in a separate root glossary. See `README.md` for the 4-layer architecture overview.
 
-1. **Execution (`Archon` + manual queue):** `.archon/workflows/build-ticket.yaml` runs agent tickets in isolated worktrees with bounded test loops (`max_iterations: 4`), owner attention waits, pre-push local Codex review, and deterministic PR creation (`.archon/scripts/make_pr_body.py`). Long IBKR data fetches run via `scripts/run_job.py` against `scripts/run_allowlist.json` (`archon workflow attention --json` and `python3 scripts/run_job.py status --json` provide live status). The owner launches runs explicitly (manual queue).
-2. **Verification (Independent Gate + Invariants + Pinned Skills):** `scripts/merge_gate.py` runs from `main`, verifies CI JUnit artifacts (`scripts/evidence_gate.py`), enforces Codex head-commit currency (`scripts/review_currency.py`), and checks `Result change & proof`. Locked invariants live in `tests/invariants/` (`ADR 0003`), broker AST safety in `tests/test_safety.py`, no-skips in `tests/test_no_silent_skips.py`, and pinned upstream skills in `skills-lock.json` (`npx --yes skills install --frozen-lockfile -a claude-code` restores `.agents/skills/` and `.claude/skills/` cleanly when needed; never commit vendored skills).
-3. **Improvement (Weekly Retro + Automated Skill Checks):** `.archon/workflows/update-skills.yaml` checks upstream skill revisions weekly on a dedicated branch, validates `uv run pytest` and `archon validate workflows`, runs read-only provider probes (`claude` and `codex`), reviews locally, and opens a `verification-change` PR only when revisions change. Weekly `retro` passes produce 0–2 concrete improvements.
-4. **Product (`ibkr-trading`):** Strategy rules and readiness verdicts (`PRODUCT.md`), free data store (`barstore/`, `membership/`, `earnings/`, `pool/`), research engine (`research/`), and reports (`docs/reports/`).
+Restore pinned upstream skills from `skills-lock.json` via `npx --yes skills install --frozen-lockfile -a claude-code` (populates `.agents/skills/` and `.claude/skills/`); never commit vendored skills.
 
 ## Where project state lives
 

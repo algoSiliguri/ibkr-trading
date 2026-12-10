@@ -9,7 +9,7 @@ Closes #
 <details><summary>Details for agents, Codex and audits</summary>
 
 ### What changed
-<!-- In detail, with GLOSSARY.md words. -->
+<!-- In detail, using PRODUCT.md and the named strategy file's terms. -->
 
 ### Result change & proof
 <!-- Required when the PR changes results (`research/*`, `barstore/*` minus probes, `membership/*`, `earnings/*`, `pool/*`):
