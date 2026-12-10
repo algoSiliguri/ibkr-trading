@@ -17,7 +17,7 @@ flowchart LR
 - **Execution:** `archon workflow run build-ticket --branch <issue>-<slug> --input issue=<number>` runs agent tickets in isolated worktrees with bounded test loops, owner attention waits, pre-push local review, and deterministic PR generation. Long IBKR data fetches run via `python3 scripts/run_job.py start --issue <number> --target daily-bars` (`archon workflow attention --json` and `python3 scripts/run_job.py status --json` report status). The owner launches runs explicitly (manual queue).
 - **Verification:** `scripts/merge_gate.py` runs from `main`, checking CI JUnit artifacts, Codex head-commit currency, and `Result change & proof`. Locked invariants (`tests/invariants/`), AST safety (`tests/test_safety.py`), no-skips (`tests/test_no_silent_skips.py`), and `skills-lock.json` enforce honesty.
 - **Improvement:** `.archon/workflows/update-skills.yaml` runs weekly to validate and probe upstream skill updates; weekly `retro` passes turn recurring issues into executable checks.
-- **Product:** Strategy rules and verdicts (`PRODUCT.md`), free data store, research engine, and self-contained HTML/JSON/Markdown reports (`docs/reports/`).
+- **Product:** Strategy rules and verdicts (`PRODUCT.md`, `docs/strategies/`), free data store, research engine, and self-contained HTML/JSON/Markdown reports (`docs/reports/`).
 
 Every PR opens with `## What do you need from me?`, answered one of three ways:
 
