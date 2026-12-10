@@ -12,7 +12,8 @@ DOC_EXTENSIONS = (".md", ".py", ".json", ".toml", ".yaml", ".yml")
 SKIP_CHARS = (" ", "*", "<", ">")
 TIMEZONES = available_timezones()
 FENCE_RE = re.compile(r"^```.*?^```", re.M | re.S)
-MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
+MD_INLINE_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
+MD_REF_DEF_RE = re.compile(r"^[ \t]*\[[^\]]+\]:[ \t]*<?([^>\s]+)>?", re.M)
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 
 
@@ -37,19 +38,30 @@ def _should_check_backtick(token: str) -> bool:
     return "/" in token or token.endswith(DOC_EXTENSIONS)
 
 
+def _markdown_target_exists(root: Path, doc_path: Path, target: str, patterns: list[str]) -> bool:
+    if target.startswith(("http://", "https://", "mailto:", "#")):
+        return True
+    clean = target.split("#", 1)[0].rstrip("/")
+    if not clean or any(c in clean for c in SKIP_CHARS):
+        return True
+    candidate = (root / clean.lstrip("/")) if target.startswith("/") else (doc_path.parent / clean)
+    try:
+        rel_str = candidate.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        rel_str = ""
+    if rel_str and _is_gitignored(rel_str, patterns):
+        return True
+    return candidate.exists()
+
+
 def missing_references_in_doc(root: Path, doc_path: Path, text: str | None = None) -> list[str]:
     """Return missing path/link references found in markdown links and path-like backticked tokens."""
     content = FENCE_RE.sub("", doc_path.read_text() if text is None else text)
     patterns = _gitignore_patterns(root)
     missing: list[str] = []
 
-    for target in MD_LINK_RE.findall(content):
-        if target.startswith(("http://", "https://", "mailto:", "#")):
-            continue
-        clean = target.split("#", 1)[0].rstrip("/")
-        if not clean or any(c in clean for c in SKIP_CHARS) or _is_gitignored(clean, patterns):
-            continue
-        if not ((doc_path.parent / clean).exists() or (root / clean.lstrip("/")).exists()):
+    for target in (*MD_INLINE_LINK_RE.findall(content), *MD_REF_DEF_RE.findall(content)):
+        if not _markdown_target_exists(root, doc_path, target, patterns):
             missing.append(target)
 
     for token in BACKTICK_RE.findall(content):
@@ -78,3 +90,19 @@ def test_missing_glossary_reference_fails(tmp_path):
     doc = tmp_path / "PRODUCT.md"
     doc.write_text("Terms are defined in `GLOSSARY.md`.\n")
     assert missing_references_in_doc(tmp_path, doc) == ["GLOSSARY.md"]
+
+
+def test_nested_relative_markdown_link_resolves_from_source_doc(tmp_path):
+    """Relative markdown links in nested docs resolve from doc_path.parent, not repo root."""
+    (tmp_path / "PRODUCT.md").write_text("# Product\n")
+    nested = tmp_path / "docs" / "strategies" / "03-trend-breakout.md"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("See [Product](PRODUCT.md) and [Valid](../../PRODUCT.md).\n")
+    assert missing_references_in_doc(tmp_path, nested) == ["PRODUCT.md"]
+
+
+def test_reference_style_markdown_links_are_checked(tmp_path):
+    """Reference-style markdown link definitions pointing to missing files fail the check."""
+    doc = tmp_path / "PRODUCT.md"
+    doc.write_text("See [Terms][glossary] and [Repo][repo].\n\n[glossary]: missing.md\n[repo]: https://example.com\n")
+    assert missing_references_in_doc(tmp_path, doc) == ["missing.md"]

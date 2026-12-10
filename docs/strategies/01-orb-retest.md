@@ -1,5 +1,9 @@
 # Strategy #1: Opening range breakout and retest
 
+- **Strategy #1:** a 15-minute opening range, with breakout and retest confirmed on 5-minute bars. Long and short are researched separately.
+- **Universe:** strategy #1 started with one liquid US stock and gave its verdict on a 10-stock pool (see Decision rules).
+- **Data:** 5-minute bars for strategy #1 (1-minute bars optional, only to improve fill simulation).
+
 ## Strategy #1 rules (opening range breakout and retest, variant #1)
 
 Settled with the owner on 2026-12-05. Terms are defined in `GLOSSARY.md`. Times are America/New_York; longs shown, shorts mirror.
