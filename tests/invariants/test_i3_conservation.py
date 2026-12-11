@@ -21,7 +21,7 @@ from tests.invariants.bars import BAR, CENT, DAYS, VARIANTS, bar, costs, session
 from tests.invariants.bar_builder import defective_bar, rebuild
 
 pytestmark = pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"variant{v.id}")
-STRATEGIES = {1, 2, 3}  # strategies this invariant covers; #2: test_s2_invariants.py, #3: test_s3_invariants.py
+STRATEGIES = {1, 2, 3, 4}  # strategies this invariant covers; #2-#4: test_s2_invariants.py, test_s3_invariants.py, test_s4_invariants.py
 
 
 def _bad(b) -> bool:
