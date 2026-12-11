@@ -531,3 +531,131 @@ def test_main_checks_result_proof_even_when_guardrails_also_changed(monkeypatch)
     monkeypatch.setattr(mg, "gh", fake2)
     mg.main("o/r", 31)
     assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
+
+
+def test_retro3_planted_loosened_assertion_fails_undeclared_and_passes_when_declared():
+    from scripts.merge_gate import undeclared_test_assertion_reasons
+
+    patch = (
+        "@@ -88,4 +88,4 @@ def test_spy_gap_invalidates_only_the_21_sigma_window():\n"
+        "     scan = find_signals(actual, adjusted, costs)\n"
+        "-    assert len(scan.sigma_invalid_days) == 21\n"
+        "+    assert len(scan.sigma_invalid_days) <= 273\n"
+    )
+    entries = [{"filename": "tests/test_etf_dip.py", "status": "modified", "patch": patch}]
+
+    reasons = undeclared_test_assertion_reasons(entries, "Closes #1\n\n## What do you need from me?\n**Nothing, merge.** Fix.\n")
+    assert len(reasons) == 1
+    assert "tests/test_etf_dip.py::test_spy_gap_invalidates_only_the_21_sigma_window" in reasons[0]
+    assert gate(GREEN, CLEAN, test_changes=reasons) == reasons
+
+    no_reason = "Closes #1\n\nTests changed: test_spy_gap_invalidates_only_the_21_sigma_window\n"
+    assert undeclared_test_assertion_reasons(entries, no_reason)
+
+    declared_bare = "Closes #1\n\nTests changed: `test_spy_gap_invalidates_only_the_21_sigma_window` — tightened after Option B rule\n"
+    assert undeclared_test_assertion_reasons(entries, declared_bare) == []
+
+    declared_full = (
+        "Closes #1\n\nTests changed:\n"
+        "- `tests/test_etf_dip.py::test_spy_gap_invalidates_only_the_21_sigma_window`: tightened after Option B rule\n"
+    )
+    assert undeclared_test_assertion_reasons(entries, declared_full) == []
+
+
+def test_approx_tolerance_and_parametrize_changes_require_declaration():
+    from scripts.merge_gate import changed_test_assertions, undeclared_test_assertion_reasons
+
+    approx_patch = (
+        "@@ -10,4 +10,4 @@ def test_net_r_precision():\n"
+        "     got = compute()\n"
+        "-    assert got == pytest.approx(0.125, rel=1e-6)\n"
+        "+    assert got == pytest.approx(0.125, rel=1e-2)\n"
+    )
+    param_remove_patch = (
+        "@@ -20,7 +20,6 @@ def test_previous():\n"
+        " @pytest.mark.parametrize('val,ok', [\n"
+        "     (1, True),\n"
+        "-    (2, False),\n"
+        " ])\n"
+        " def test_bounds(val, ok):\n"
+        "     pass\n"
+    )
+    param_add_patch = (
+        "@@ -20,5 +20,6 @@\n"
+        " @pytest.mark.parametrize('val,ok', [\n"
+        "-    (1, True)\n"
+        "+    (1, True),\n"
+        "+    (2, False),\n"
+        " ])\n"
+        " def test_bounds(val, ok):\n"
+        "     pass\n"
+    )
+    assert changed_test_assertions([{"filename": "tests/test_x.py", "status": "modified", "patch": approx_patch}]) == [
+        "tests/test_x.py::test_net_r_precision"
+    ]
+    assert changed_test_assertions([{"filename": "tests/test_x.py", "status": "modified", "patch": param_remove_patch}]) == [
+        "tests/test_x.py::test_bounds"
+    ]
+    assert undeclared_test_assertion_reasons(
+        [{"filename": "tests/test_x.py", "status": "modified", "patch": param_add_patch}],
+        "Closes #1\n",
+    ) == []
+
+
+def test_adding_new_tests_passes_without_declaration():
+    from scripts.merge_gate import undeclared_test_assertion_reasons
+
+    new_func_patch = (
+        "@@ -50,0 +51,4 @@ def test_existing():\n"
+        "+def test_brand_new():\n"
+        "+    assert 1 == 1\n"
+    )
+    entries = [
+        {"filename": "tests/test_brand_new.py", "status": "added", "patch": "+def test_a():\n+    assert True\n"},
+        {"filename": "tests/test_existing.py", "status": "modified", "patch": new_func_patch},
+    ]
+    assert undeclared_test_assertion_reasons(entries, "Closes #1\n") == []
+
+
+def test_gate_main_blocks_undeclared_test_assertion_change(monkeypatch):
+    import scripts.merge_gate as mg
+
+    patch = (
+        "@@ -10,3 +10,3 @@ def test_exact():\n"
+        "-    assert 1 == 1\n"
+        "+    assert 1 <= 2\n"
+    )
+    pr_body = "Closes #15\n\n## What do you need from me?\n**Nothing, merge.** Tweak.\n\n## Details\nx"
+
+    class TestDiffFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            p = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r = super().__call__(*a, data=data)
+                r["body"] = pr_body
+                return r
+            if p.endswith("/pulls/31/files"):
+                return [[{"filename": "tests/test_a.py", "status": "modified", "patch": patch}]]
+            return super().__call__(*a, data=data)
+
+    fake = TestDiffFake([True])
+    monkeypatch.setattr(mg, "gh", fake)
+    mg.main("o/r", 31)
+    assert fake.deleted_label()
+
+    pr_body += "\n\nTests changed: `tests/test_a.py::test_exact` — updated tolerance after spec change\n"
+    fake2 = TestDiffFake([True], labels=())
+    monkeypatch.setattr(mg, "gh", fake2)
+    mg.main("o/r", 31)
+    assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
+
+
+def test_retro_doc_records_retro3_planted_bug_coverage():
+    doc = (Path(__file__).resolve().parents[1] / "docs/agents/cross-run-retro.md").read_text().lower()
+    for phrase in (
+        "retro 3 (caught by unit tests)",
+        "retro 3 (caught by a unit test)",
+        "retro 3 (caught only by the merge gate",
+    ):
+        assert phrase in doc
+    assert "not yet" not in doc.split("loosened assertion")[1].splitlines()[0]

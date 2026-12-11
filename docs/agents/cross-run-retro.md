@@ -36,10 +36,10 @@ Do this on a scratch branch: one bug at a time, with the full suite run as `CI=1
 | Skipped test | retro 2 (caught only in CI, so `CI=1` was added to the loops) |
 | Wrong denominator in a verdict gate | retro 2 (missed by tests and caught only by Codex, so a test was added) |
 | `readonly=False` on a broker connection | retro 2 (caught by the safety test) |
-| Timezone-naive timestamp or a session boundary off by one across DST | not yet |
-| Delisted members dropped (survivorship) | not yet |
-| Held-out period read during development | not yet |
-| Loosened assertion or tolerance in an existing test | not yet |
+| Timezone-naive timestamp or a session boundary off by one across DST | retro 3 (caught by unit tests) |
+| Delisted members dropped (survivorship) | retro 3 (caught by a unit test) |
+| Held-out period read during development | retro 3 (caught by a unit test) |
+| Loosened assertion or tolerance in an existing test | retro 3 (caught only by the merge gate's undeclared-assertion check, #189) |
 | AC evidence that cites a test which does not exist or does not check the criterion | not yet |
 
 A bug counts as caught only if a deterministic check catches it: tests, invariants, the safety test, the evidence gate or the merge gate. A catch by Codex alone counts as a gap, because the review is not repeatable.
