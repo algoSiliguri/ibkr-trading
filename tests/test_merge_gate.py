@@ -659,3 +659,131 @@ def test_retro_doc_records_retro3_planted_bug_coverage():
     ):
         assert phrase in doc
     assert "not yet" not in doc.split("loosened assertion")[1].splitlines()[0]
+
+
+def test_ast_catches_multiline_assertions_parametrize_without_hunk_def_and_ignores_string_fixtures():
+    from scripts.merge_gate import changed_test_assertions
+
+    old_earnings = (
+        "def at(s):\n"
+        "    return s\n\n"
+        "@pytest.mark.parametrize('accepted, session', [\n"
+        "    ('2026-10-30 07:05', '2026-10-30'),\n"
+        "    ('2026-10-29 16:30', '2026-10-30'),\n"
+        "])\n"
+        "def test_reaction_session(accepted, session):\n"
+        "    assert (\n"
+        "        accepted == session\n"
+        "        and len(accepted) > 0\n"
+        "    )\n"
+    )
+    # Remove first case, middle case, or edit multiline assert body: all attribute to test_reaction_session, never `at`.
+    no_first = old_earnings.replace("    ('2026-10-30 07:05', '2026-10-30'),\n", "")
+    no_mid = old_earnings.replace("    ('2026-10-29 16:30', '2026-10-30'),\n", "")
+    weak_assert = old_earnings.replace("        and len(accepted) > 0\n", "        or len(accepted) >= 0\n")
+    for mod in (no_first, no_mid, weak_assert):
+        assert changed_test_assertions([{"filename": "tests/test_earnings.py", "status": "modified",
+                                         "old_source": old_earnings, "new_source": mod}]) == [
+            "tests/test_earnings.py::test_reaction_session"
+        ]
+
+    # Appending to an inline parametrize list passes without declaration.
+    old_inline = "@pytest.mark.parametrize('x,y', [(1, 2), (3, 4)])\ndef test_inline(x, y):\n    assert x < y\n"
+    add_inline = "@pytest.mark.parametrize('x,y', [(1, 2), (3, 4), (5, 6)])\ndef test_inline(x, y):\n    assert x < y\n"
+    assert changed_test_assertions([{"filename": "tests/test_barstore_guards.py", "status": "modified",
+                                     "old_source": old_inline, "new_source": add_inline}]) == []
+
+    # Editing assertion/approx text inside a string literal fixture passes without declaration.
+    old_str = "def test_fixture():\n    s = 'assert x == pytest.approx(0.125, rel=1e-6)'\n    assert s\n"
+    new_str = "def test_fixture():\n    s = 'assert x == pytest.approx(0.125, rel=1e-3)'\n    assert s\n"
+    assert changed_test_assertions([{"filename": "tests/test_merge_gate.py", "status": "modified",
+                                     "old_source": old_str, "new_source": new_str}]) == []
+
+
+def test_missing_patch_with_deletions_is_flagged_and_reason_refs_and_ambiguous_bare_names_do_not_clear():
+    from scripts.merge_gate import undeclared_test_assertion_reasons
+
+    # Unavailable patch on a modified test file with deletions must not pass silently.
+    no_patch = [{"filename": "tests/test_earnings.py", "status": "modified", "deletions": 1, "additions": 1, "changes": 2}]
+    assert undeclared_test_assertion_reasons(no_patch, "Closes #1\n")
+
+    # Test names mentioned inside the reason do not declare themselves.
+    two_entries = [
+        {"filename": "tests/test_a.py", "status": "modified",
+         "old_source": "def test_a():\n    assert 1 == 1\n",
+         "new_source": "def test_a():\n    assert 1 <= 2\n"},
+        {"filename": "tests/test_b.py", "status": "modified",
+         "old_source": "def test_b():\n    assert 2 == 2\n",
+         "new_source": "def test_b():\n    assert 2 <= 3\n"},
+    ]
+    sneaky_reason = "Closes #1\n\nTests changed: `test_a` — to keep it aligned with `test_b`\n"
+    r = undeclared_test_assertion_reasons(two_entries, sneaky_reason)
+    assert len(r) == 1 and "tests/test_b.py::test_b" in r[0] and "tests/test_a.py::test_a" not in r[0]
+
+    # Ambiguous bare test names across two files require file-qualified paths.
+    same_name_entries = [
+        {"filename": "tests/test_s2_verdict.py", "status": "modified",
+         "old_source": "def test_edge():\n    assert 1 == 1\n",
+         "new_source": "def test_edge():\n    assert 1 <= 2\n"},
+        {"filename": "tests/test_s3_verdict.py", "status": "modified",
+         "old_source": "def test_edge():\n    assert 2 == 2\n",
+         "new_source": "def test_edge():\n    assert 2 <= 3\n"},
+    ]
+    ambiguous = "Closes #1\n\nTests changed: `test_edge` — updated edge threshold\n"
+    assert undeclared_test_assertion_reasons(same_name_entries, ambiguous)
+    qualified = (
+        "Closes #1\n\nTests changed:\n"
+        "- `tests/test_s2_verdict.py::test_edge` — updated s2 edge threshold\n"
+        "- `tests/test_s3_verdict.py::test_edge` — updated s3 edge threshold\n"
+    )
+    assert undeclared_test_assertion_reasons(same_name_entries, qualified) == []
+
+
+def test_gate_main_fetches_full_test_sources_and_fails_on_fetch_error(monkeypatch):
+    import base64
+    import subprocess
+    import scripts.merge_gate as mg
+
+    old_src = "def at(s):\n    return s\n\n@pytest.mark.parametrize('a', [1, 2])\ndef test_r(a):\n    assert a > 0\n"
+    new_src = "def at(s):\n    return s\n\n@pytest.mark.parametrize('a', [1])\ndef test_r(a):\n    assert a > 0\n"
+    pr_body = "Closes #15\n\n## What do you need from me?\n**Nothing, merge.** Tweak.\n\n## Details\nx"
+    fail_fetch = False
+
+    class ContentsFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            p = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r = super().__call__(*a, data=data)
+                r["base"] = {"sha": "main_tip"}
+                r["body"] = pr_body
+                return r
+            if p.endswith("/pulls/31/files"):
+                return [[{"filename": "tests/test_earnings.py", "status": "modified", "deletions": 1}]]
+            if p.endswith("/compare/main_tip...abc"):
+                return {"merge_base_commit": {"sha": "mergebase123"}}
+            if "contents/tests/test_earnings.py?ref=" in p:
+                if fail_fetch:
+                    raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 500")
+                if p.endswith("ref=main_tip"):
+                    # Simulate a new test added on main after the PR branched; must NOT be fetched as old_src.
+                    return {"content": base64.b64encode((old_src + "\ndef test_added_on_main():\n    assert True\n").encode()).decode()}
+                src = old_src if p.endswith("ref=mergebase123") else new_src
+                return {"content": base64.b64encode(src.encode()).decode()}
+            return super().__call__(*a, data=data)
+
+    fake = ContentsFake([True])
+    monkeypatch.setattr(mg, "gh", fake)
+    mg.main("o/r", 31)
+    assert fake.deleted_label()
+
+    pr_body += "\n\nTests changed: `tests/test_earnings.py::test_r` — dropped redundant case\n"
+    fake2 = ContentsFake([True], labels=())
+    monkeypatch.setattr(mg, "gh", fake2)
+    mg.main("o/r", 31)
+    assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
+
+    fail_fetch = True
+    fake3 = ContentsFake([True])
+    monkeypatch.setattr(mg, "gh", fake3)
+    mg.main("o/r", 31)
+    assert fake3.deleted_label()

@@ -6,6 +6,9 @@ Runs from the default branch (so a PR can't change its judge) when CI finishes o
 The ping is the PR's own top answer plus the spec it is part of; the gate adds no card of its own.
 """
 
+import ast
+import base64
+from collections import Counter
 import fnmatch
 import io
 import json
@@ -274,6 +277,113 @@ def result_proof(repo, p, head, files, checks=None):
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@ ?(.*)$")
 _DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+(\w+)\s*\(")
 _TEST_REF_RE = re.compile(r"(tests/[A-Za-z0-9_./-]+\.py(?:::[A-Za-z0-9_]+)?|\btest_\w+\b)")
+_REASON_SEP_RE = re.compile(r"\s+[—–-]{1,2}\s+|(?<!:):(?!:)\s*|\s+\(")
+
+
+def _is_test_py(path):
+    return bool(path) and path.startswith("tests/") and path.endswith(".py")
+
+
+def _is_approx_call(node):
+    return isinstance(node, ast.Call) and (
+        (isinstance(node.func, ast.Name) and node.func.id == "approx")
+        or (isinstance(node.func, ast.Attribute) and node.func.attr == "approx")
+    )
+
+
+def _parametrize_spec(dec):
+    if not isinstance(dec, ast.Call):
+        return None
+    is_param = (
+        (isinstance(dec.func, ast.Name) and dec.func.id == "parametrize")
+        or (isinstance(dec.func, ast.Attribute) and dec.func.attr == "parametrize")
+    )
+    if not is_param:
+        return None
+    argnames = dec.args[0] if dec.args else next((kw.value for kw in dec.keywords if kw.arg == "argnames"), None)
+    argvalues = dec.args[1] if len(dec.args) > 1 else next((kw.value for kw in dec.keywords if kw.arg == "argvalues"), None)
+    ids_kw = next((kw.value for kw in dec.keywords if kw.arg == "ids"), None)
+    names_key = ast.dump(argnames, include_attributes=False) if argnames is not None else ""
+    if isinstance(argvalues, (ast.List, ast.Tuple)):
+        cases = [ast.dump(e, include_attributes=False) for e in argvalues.elts]
+        if isinstance(ids_kw, (ast.List, ast.Tuple)) and len(ids_kw.elts) == len(cases):
+            items = Counter(zip(cases, (ast.dump(i, include_attributes=False) for i in ids_kw.elts)))
+            return (names_key, "seq", items, None)
+        ids_dump = ast.dump(ids_kw, include_attributes=False) if ids_kw is not None else None
+        return (names_key, "seq", Counter(cases), ids_dump)
+    val_dump = ast.dump(argvalues, include_attributes=False) if argvalues is not None else ""
+    ids_dump = ast.dump(ids_kw, include_attributes=False) if ids_kw is not None else None
+    return (names_key, "expr", val_dump, ids_dump)
+
+
+def _collect_test_units(source):
+    """Map (scope, func_name) -> (asserts Counter, approx Counter, parametrize specs)."""
+    tree = ast.parse(source)
+    units = {}
+
+    def collect_body(node):
+        asserts, approxes = Counter(), Counter()
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Assert):
+                asserts[ast.dump(sub, include_attributes=False)] += 1
+            elif _is_approx_call(sub):
+                approxes[ast.dump(sub, include_attributes=False)] += 1
+        params = [spec for dec in getattr(node, "decorator_list", ()) if (spec := _parametrize_spec(dec)) is not None]
+        return asserts, approxes, params
+
+    mod_asserts, mod_approx = Counter(), Counter()
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            units[("", stmt.name)] = collect_body(stmt)
+        elif isinstance(stmt, ast.ClassDef):
+            for item in stmt.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    units[(stmt.name, item.name)] = collect_body(item)
+        else:
+            for sub in ast.walk(stmt):
+                if isinstance(sub, ast.Assert):
+                    mod_asserts[ast.dump(sub, include_attributes=False)] += 1
+                elif _is_approx_call(sub):
+                    mod_approx[ast.dump(sub, include_attributes=False)] += 1
+    units[("", "")] = (mod_asserts, mod_approx, [])
+    return units
+
+
+def _parametrize_changed(old_params, new_params):
+    if not old_params:
+        return False
+    used = set()
+    for names_key, kind, old_val, old_ids in old_params:
+        matched = False
+        for idx, (n_names, n_kind, new_val, new_ids) in enumerate(new_params):
+            if idx in used or n_names != names_key or n_kind != kind or new_ids != old_ids:
+                continue
+            if kind == "seq":
+                if not (old_val - new_val):
+                    used.add(idx)
+                    matched = True
+                    break
+            elif old_val == new_val:
+                used.add(idx)
+                matched = True
+                break
+        if not matched:
+            return True
+    return False
+
+
+def _ast_changed_assertions(filename, old_source, new_source):
+    try:
+        old_units = _collect_test_units(old_source)
+        new_units = _collect_test_units(new_source)
+    except SyntaxError:
+        return [filename]
+    flagged = []
+    for (scope, func_name), (old_asserts, old_approx, old_params) in old_units.items():
+        new_asserts, new_approx, new_params = new_units.get((scope, func_name), (Counter(), Counter(), []))
+        if (old_asserts - new_asserts) or (old_approx - new_approx) or _parametrize_changed(old_params, new_params):
+            flagged.append(f"{filename}::{func_name}" if func_name else filename)
+    return flagged
 
 
 def _scan_brackets(line):
@@ -297,10 +407,6 @@ def _scan_brackets(line):
         elif ch in ")]}":
             depth -= 1
     return depth, line.rstrip().endswith("\\") and not quote
-
-
-def _is_test_py(path):
-    return bool(path) and path.startswith("tests/") and path.endswith(".py")
 
 
 def _next_test_def(hunk_lines, start_idx):
@@ -332,6 +438,71 @@ def _block_added_lines(hunk_lines):
     return added_by_idx
 
 
+def _patch_changed_assertions(filename, patch):
+    flagged = set()
+    lines = patch.splitlines()
+    hunk_starts = [i for i, ln in enumerate(lines) if _HUNK_RE.match(ln)]
+    for pos, start in enumerate(hunk_starts):
+        end = hunk_starts[pos + 1] if pos + 1 < len(hunk_starts) else len(lines)
+        header = _HUNK_RE.match(lines[start]).group(1)
+        hm = _DEF_RE.search(header)
+        current_func = hm.group(1) if hm else None
+        hunk_lines = lines[start + 1:end]
+        added_map = _block_added_lines(hunk_lines)
+        in_assert, assert_depth, assert_cont = False, 0, False
+        in_param, param_depth = False, 0
+        in_approx, approx_depth = False, 0
+        for idx, raw in enumerate(hunk_lines):
+            if not raw or raw[0] not in (" ", "-"):
+                continue
+            stripped = raw[1:].strip()
+            if raw[0] == "-" and stripped and not stripped.startswith("#"):
+                is_assert = bool(re.match(r"^assert\b", stripped)) or in_assert
+                is_approx = bool(re.search(r"\bapprox\s*\(", stripped)) or in_approx
+                is_param = bool(re.search(r"\bparametrize\b", stripped)) or in_param
+                if (is_param and not is_assert and not is_approx
+                        and not re.search(r"\bparametrize\b", stripped)
+                        and not stripped.endswith(",")
+                        and (stripped + ",") in added_map.get(idx, ())):
+                    is_param = False
+                if is_assert or is_approx or is_param:
+                    target = _next_test_def(hunk_lines, idx) if (is_param and not is_assert) else None
+                    target = target or current_func
+                    flagged.add(f"{filename}::{target}" if target else filename)
+            if dm := _DEF_RE.match(raw[1:]):
+                current_func = dm.group(1)
+                in_assert = in_param = in_approx = False
+                assert_depth = param_depth = approx_depth = 0
+                assert_cont = False
+                continue
+            if not stripped or stripped.startswith("#"):
+                continue
+            d, cont = _scan_brackets(stripped)
+            if not in_assert and re.match(r"^assert\b", stripped):
+                if d > 0 or cont:
+                    in_assert, assert_depth, assert_cont = True, max(d, 0), cont
+            elif in_assert:
+                assert_depth += d
+                assert_cont = cont
+                if assert_depth <= 0 and not assert_cont:
+                    in_assert, assert_depth = False, 0
+            if not in_param and re.search(r"\bparametrize\s*\(", stripped):
+                if d > 0:
+                    in_param, param_depth = True, d
+            elif in_param:
+                param_depth += d
+                if param_depth <= 0:
+                    in_param, param_depth = False, 0
+            if not in_approx and re.search(r"\bapprox\s*\(", stripped):
+                if d > 0:
+                    in_approx, approx_depth = True, d
+            elif in_approx:
+                approx_depth += d
+                if approx_depth <= 0:
+                    in_approx, approx_depth = False, 0
+    return sorted(flagged)
+
+
 def changed_test_assertions(file_entries):
     """Tests in `tests/*.py` whose diff removes or edits an existing assert, approx tolerance, or parametrize case."""
     flagged = set()
@@ -339,73 +510,24 @@ def changed_test_assertions(file_entries):
         filename = entry.get("filename") or ""
         prev = entry.get("previous_filename") or ""
         if _is_test_py(prev) and not _is_test_py(filename):
-            flagged.add(prev)
+            if "old_source" in entry:
+                flagged.update(_ast_changed_assertions(prev, entry["old_source"], ""))
+            else:
+                flagged.add(prev)
         if not _is_test_py(filename) or entry.get("status") == "added":
             continue
-        patch = entry.get("patch") or ""
-        if entry.get("status") == "removed" and not patch:
+        if entry.get("_source_error"):
             flagged.add(filename)
             continue
-        lines = patch.splitlines()
-        hunk_starts = [i for i, ln in enumerate(lines) if _HUNK_RE.match(ln)]
-        for pos, start in enumerate(hunk_starts):
-            end = hunk_starts[pos + 1] if pos + 1 < len(hunk_starts) else len(lines)
-            header = _HUNK_RE.match(lines[start]).group(1)
-            hm = _DEF_RE.search(header)
-            current_func = hm.group(1) if hm else None
-            hunk_lines = lines[start + 1:end]
-            added_map = _block_added_lines(hunk_lines)
-            in_assert, assert_depth, assert_cont = False, 0, False
-            in_param, param_depth = False, 0
-            in_approx, approx_depth = False, 0
-            for idx, raw in enumerate(hunk_lines):
-                if not raw or raw[0] not in (" ", "-"):
-                    continue
-                stripped = raw[1:].strip()
-                if raw[0] == "-" and stripped and not stripped.startswith("#"):
-                    is_assert = bool(re.match(r"^assert\b", stripped)) or in_assert
-                    is_approx = bool(re.search(r"\bapprox\s*\(", stripped)) or in_approx
-                    is_param = bool(re.search(r"\bparametrize\b", stripped)) or in_param
-                    if (is_param and not is_assert and not is_approx
-                            and not re.search(r"\bparametrize\b", stripped)
-                            and not stripped.endswith(",")
-                            and (stripped + ",") in added_map.get(idx, ())):
-                        is_param = False
-                    if is_assert or is_approx or is_param:
-                        target = _next_test_def(hunk_lines, idx) if (is_param and not is_assert) else None
-                        target = target or current_func
-                        flagged.add(f"{filename}::{target}" if target else filename)
-                if dm := _DEF_RE.match(raw[1:]):
-                    current_func = dm.group(1)
-                    in_assert = in_param = in_approx = False
-                    assert_depth = param_depth = approx_depth = 0
-                    assert_cont = False
-                    continue
-                if not stripped or stripped.startswith("#"):
-                    continue
-                d, cont = _scan_brackets(stripped)
-                if not in_assert and re.match(r"^assert\b", stripped):
-                    if d > 0 or cont:
-                        in_assert, assert_depth, assert_cont = True, max(d, 0), cont
-                elif in_assert:
-                    assert_depth += d
-                    assert_cont = cont
-                    if assert_depth <= 0 and not assert_cont:
-                        in_assert, assert_depth = False, 0
-                if not in_param and re.search(r"\bparametrize\s*\(", stripped):
-                    if d > 0:
-                        in_param, param_depth = True, d
-                elif in_param:
-                    param_depth += d
-                    if param_depth <= 0:
-                        in_param, param_depth = False, 0
-                if not in_approx and re.search(r"\bapprox\s*\(", stripped):
-                    if d > 0:
-                        in_approx, approx_depth = True, d
-                elif in_approx:
-                    approx_depth += d
-                    if approx_depth <= 0:
-                        in_approx, approx_depth = False, 0
+        if "old_source" in entry and "new_source" in entry:
+            flagged.update(_ast_changed_assertions(filename, entry["old_source"], entry["new_source"]))
+            continue
+        patch = entry.get("patch")
+        if not patch:
+            if entry.get("status") == "removed" or entry.get("deletions", 1) > 0:
+                flagged.add(filename)
+            continue
+        flagged.update(_patch_changed_assertions(filename, patch))
     return sorted(flagged)
 
 
@@ -427,18 +549,23 @@ def declared_test_changes(pr_body):
             bm = re.match(r"^\s*[-*]\s+(.+)$", line)
             if bm:
                 items.append(bm.group(1).strip())
-            elif not line.strip() or line.lstrip().startswith("#"):
-                in_list = False
             else:
                 in_list = False
     declared = set()
     for item in items:
-        refs = _TEST_REF_RE.findall(item)
+        sep = _REASON_SEP_RE.search(item)
+        if not sep:
+            continue
+        targets_part, reason_part = item[:sep.start()], item[sep.end():]
+        refs = _TEST_REF_RE.findall(targets_part)
         if not refs:
             continue
-        leftover = _TEST_REF_RE.sub("", item)
-        leftover = re.sub(r"[`*_:\-—–,;().\s]+", "", leftover)
-        if re.search(r"[A-Za-z0-9]{2,}", leftover):
+        target_leftover = _TEST_REF_RE.sub("", targets_part)
+        target_leftover = re.sub(r"\band\b", "", target_leftover, flags=re.I)
+        if re.search(r"[A-Za-z0-9_]", re.sub(r"[`*_,\s]+", "", target_leftover)):
+            continue
+        reason_words = re.sub(r"[`*_:\-—–,;().\s]+", "", reason_part)
+        if re.search(r"[A-Za-z0-9]{2,}", reason_words):
             declared.update(refs)
     return declared
 
@@ -449,8 +576,16 @@ def undeclared_test_assertion_reasons(file_entries, pr_body):
     if not changed:
         return []
     declared = declared_test_changes(pr_body)
-    undeclared = [item for item in changed
-                  if item not in declared and not ("::" in item and item.split("::", 1)[1] in declared)]
+    bare_counts = Counter(item.split("::", 1)[1] for item in changed if "::" in item)
+    undeclared = []
+    for item in changed:
+        if item in declared:
+            continue
+        if "::" in item:
+            bare = item.split("::", 1)[1]
+            if bare in declared and bare_counts[bare] == 1:
+                continue
+        undeclared.append(item)
     if not undeclared:
         return []
     return ["existing test assertions changed or removed without a `Tests changed:` reason: " + ", ".join(undeclared)]
@@ -479,6 +614,65 @@ def sync_status_comment(repo, pr, head, comments, state, reasons):
         gh("api", f"repos/{repo}/issues/{pr}/comments", "--input", "-", data=json.dumps({"body": body}))
 
 
+def _fetch_file_at_ref(repo, path, ref):
+    """Decode text file at `ref`, or None when unmocked in unit tests."""
+    doc = gh("api", f"repos/{repo}/contents/{path}?ref={ref}")
+    if not isinstance(doc, dict) or "content" not in doc:
+        return None
+    return base64.b64decode(doc["content"]).decode("utf-8")
+
+
+def _merge_base_sha(repo, base_sha, head_sha):
+    """Merge-base commit between `base_sha` and `head_sha`, falling back to `base_sha` when unmocked."""
+    comp = gh("api", f"repos/{repo}/compare/{base_sha}...{head_sha}")
+    if isinstance(comp, dict):
+        mb = (comp.get("merge_base_commit") or {}).get("sha")
+        if mb:
+            return mb
+    return base_sha
+
+
+def _enrich_test_sources(repo, p, file_entries):
+    """Attach full old/new source for modified/removed `tests/*.py` files so AST inspection sees full context."""
+    base_sha = (p.get("base") or {}).get("sha")
+    head_sha = (p.get("head") or {}).get("sha")
+    if not base_sha or not head_sha:
+        return file_entries
+    test_entries = [e for e in file_entries
+                    if (_is_test_py(e.get("filename") or "") or _is_test_py(e.get("previous_filename") or ""))
+                    and e.get("status") != "added"]
+    if not test_entries:
+        return file_entries
+    try:
+        old_ref = _merge_base_sha(repo, base_sha, head_sha)
+    except subprocess.CalledProcessError:
+        old_ref = None
+    out = []
+    for entry in file_entries:
+        filename = entry.get("filename") or ""
+        prev = entry.get("previous_filename") or ""
+        if (not _is_test_py(filename) and not _is_test_py(prev)) or entry.get("status") == "added":
+            out.append(entry)
+            continue
+        enriched = dict(entry)
+        if old_ref is None:
+            enriched["_source_error"] = True
+            out.append(enriched)
+            continue
+        try:
+            old_src = _fetch_file_at_ref(repo, prev or filename, old_ref)
+            new_src = "" if (entry.get("status") == "removed" or not _is_test_py(filename)) else _fetch_file_at_ref(repo, filename, head_sha)
+        except (subprocess.CalledProcessError, UnicodeDecodeError, ValueError):
+            enriched["_source_error"] = True
+            out.append(enriched)
+            continue
+        if old_src is not None and new_src is not None:
+            enriched["old_source"] = old_src
+            enriched["new_source"] = new_src
+        out.append(enriched)
+    return out
+
+
 def main(repo, pr):
     p = gh("api", f"repos/{repo}/pulls/{pr}")
     for _ in range(6):  # GitHub computes mergeability lazily after main or the PR moves
@@ -494,7 +688,9 @@ def main(repo, pr):
               for r in page["check_runs"] if r["name"] not in OWN_JOBS]
     comments = [c for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments") for c in page]
     codex = verdict(head, latest_state(comments))
-    file_entries = [f for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page]
+    file_entries = _enrich_test_sources(
+        repo, p, [f for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page]
+    )
     files = [x for f in file_entries for x in (f["filename"], f.get("previous_filename")) if x]
     flags = risk_flags(files)
     proof_reasons = result_proof(repo, p, head, files, checks) if "changes results" in flags else []
