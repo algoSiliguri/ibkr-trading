@@ -5,12 +5,14 @@ Pure functions over bars. `find_signals` (signal at day T's close, from data up 
 exit, one open trade per fund) and `as_traded` (2 new entries a day, 6 open, 2 open per group).
 Bars are read, never filled or changed: a day with a missing or unusable bar in a window a rule needs is reported, not
 repaired; a trade that meets one while open is excluded and listed as a gap.
+A bar is unusable when a price is missing, non-positive or inconsistent; volume is required only on actual bars.
 
 Adjusted bars drive stress, RSI, the target and the entry skip check; actual bars drive the dollar-volume filter, ATR,
 stop, sizing, fills and costs.
 Assumptions (rule text silent): a signal is a repeat when its fund's trade is still open at T's close (a gap trade:
 until its session 5); `as_traded` takes the every-signal run's trades, so a repeat signal is not re-offered to a fund
-whose earlier trade the limits refused; a bar present on a day with no NYSE session is reported and ignored.
+whose earlier trade the limits refused (`simulate_as_traded` judges repeats against the capped run's own positions);
+a bar present on a day with no NYSE session is reported and ignored.
 """
 
 import math
@@ -19,11 +21,14 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import ROUND_FLOOR, Decimal
 from fractions import Fraction
+from datetime import timedelta
 from typing import Mapping, Sequence
 
+import exchange_calendars as xc
+
 from barstore.bars import Bar
-from barstore.report import ET
-from research.pullback import Calendar, ExcludedDay, _by_day, _fmt, _slot, calendar_for
+from barstore.report import ET, _bad_ohlc
+from research.pullback import Calendar, ExcludedDay, _by_day, _fmt
 from research.trades import Costs
 
 GROUPS: dict[str, tuple[str, ...]] = {
@@ -132,11 +137,40 @@ class TradeRun:
 @dataclass(frozen=True)
 class AsTraded:
     trades: tuple[Trade, ...]
-    skipped: tuple[tuple[Trade, str], ...]
+    skipped: tuple[tuple[Trade | TradeGap, str], ...]  # refused by a limit, with the limit
+    gaps: tuple[TradeGap, ...] = ()  # taken, then met a data hole while open (`simulate_as_traded` only)
+    skipped_signals: tuple[SkippedSignal, ...] = ()  # `simulate_as_traded` only
+    repeat_signals: tuple[Signal, ...] = ()  # signals while the capped run held the fund (`simulate_as_traded` only)
 
 
 # --- bars ----------------------------------------------------------------------------------------------------
 
+
+def _calendar(*bar_sets: Mapping[str, Sequence[Bar]], extra: Sequence[date] = ()) -> Calendar:
+    """NYSE sessions from the earliest bar (or `extra` less 14 days) to 60 days past the latest, with explicit bounds:
+    the library's default schedule only reaches back about 20 years."""
+    days = [b.date.astimezone(ET).date() for bars in bar_sets for series in bars.values() for b in series]
+    days += [min(extra) - timedelta(days=14), max(extra)] if extra else []
+    if not days:
+        return Calendar((), {})
+    start, end = min(days), max(days) + timedelta(days=60)
+    sched = xc.get_calendar("XNYS", start=str(start), end=str(end)).schedule.loc[str(start):str(end)]
+    hours = {ts.date(): (r.open.to_pydatetime().astimezone(ET), r.close.to_pydatetime().astimezone(ET))
+             for ts, r in sched.iterrows()}
+    return Calendar(tuple(sorted(hours)), hours)
+
+
+def _slot(by_day: Mapping[date, list[Bar]], d: date, volume: bool = False) -> tuple[Bar | None, str | None]:
+    """The one usable bar of a day, or why there is none. Volume is required only where it is used."""
+    got = by_day.get(d, [])
+    if not got:
+        return None, "no bar"
+    if len(got) > 1:
+        return None, "duplicate bars"
+    b = got[0]
+    if _bad_ohlc(b) or min(b.open, b.high, b.low, b.close) <= 0 or (volume and b.volume is None):
+        return None, "bad or missing price" + (" or volume" if volume else "")
+    return b, None
 
 class _Series:
     """One symbol's actual and adjusted bars on the calendar, with prefix sums for the rolling tests."""
@@ -148,7 +182,7 @@ class _Series:
         self.j: list[Bar | None] = []
         self.ok: list[bool] = []
         for d in cal.days:
-            ab, jb = _slot(a, d)[0], _slot(j, d)[0]
+            ab, jb = _slot(a, d, volume=True)[0], _slot(j, d)[0]
             self.a.append(ab if ab and jb else None)
             self.j.append(jb)  # stress needs the adjusted bar alone
             self.ok.append(bool(ab and jb))
@@ -162,7 +196,7 @@ class _Series:
         self.ignored = [(d, "no NYSE session") for d in sorted(set(a) | set(j)) if cal.index(d) is None]
         for name, by in (("actual", a), ("adjusted", j)):
             for d in sorted(by):
-                if cal.index(d) is not None and (why := _slot(by, d)[1]):
+                if cal.index(d) is not None and (why := _slot(by, d, volume=name == "actual")[1]):
                     self.ignored.append((d, f"{name} bar rejected: {why}"))
 
     def window_problem(self, i: int, n: int, adjusted_only: bool = False) -> str | None:
@@ -221,7 +255,7 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
                  span: tuple[date, date] | None = None) -> Scan:
     """Every signal at the close of each session in `span` (default: all) for each fund, using only bars up to
     that close. SPY's adjusted bars give the stress test. `costs` supplies the dollar risk per trade for sizing."""
-    cal = calendar_for(actual, adjusted, extra=span or ())
+    cal = _calendar(actual, adjusted, extra=span or ())
     last = span[1] if span else max((b.date.astimezone(ET).date() for bars in (*actual.values(), *adjusted.values())
                                      for b in bars), default=date.min)  # nothing is evaluated past the latest bar
     spy = _Series(cal, actual.get(STRESS_SYMBOL, ()), adjusted.get(STRESS_SYMBOL, ()))
@@ -230,6 +264,10 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
     stress_days = tuple(cal.days[i] for i in in_span if stress[i][0])
     signals, excluded, ignored, fund_days = [], [], [], 0
     for sym in sorted(set(actual) | set(adjusted)):
+        if sym not in GROUP_OF:  # the universe is fixed: other symbols are never scanned
+            ignored += [(sym, b.date.astimezone(ET).date(), "not in the fixed ETF universe")
+                        for b in sorted((*actual.get(sym, ()), *adjusted.get(sym, ())), key=lambda b: b.date)[:1]]
+            continue
         s = spy if sym == STRESS_SYMBOL else _Series(cal, actual.get(sym, ()), adjusted.get(sym, ()))
         ignored += [(sym, d, why) for d, why in s.ignored]
         for i in in_span:
@@ -266,7 +304,7 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
 
 def simulate_trades(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Sequence[Bar]],
                     signals: Sequence[Signal], costs: Costs) -> TradeRun:
-    cal = calendar_for(actual, adjusted, extra=[x.session for x in signals])
+    cal = _calendar(actual, adjusted, extra=[x.session for x in signals])
     a = {sym: _by_day(bars) for sym, bars in actual.items()}
     j = {sym: _by_day(bars) for sym, bars in adjusted.items()}
     data_end = max((d for by in a.values() for d in by), default=date.min)
@@ -356,34 +394,77 @@ def _holds(x: Trade | TradeGap, day: date) -> bool:
     return x.exit_session > day or (x.exit_session == day and x.exit_time.astimezone(ET).time() > time(9, 30))
 
 
+def _admit(day: date, cands: Sequence[Trade | TradeGap], taken: Sequence[tuple[date, Trade | TradeGap]], max_new: int,
+           max_open: int, max_group: int) -> tuple[list[Trade | TradeGap], list[tuple[Trade | TradeGap, str]]]:
+    """One entry day: candidates in rank order (lowest RSI(2), then alphabetical) taken or refused by the limits."""
+    today: list[Trade | TradeGap] = []
+    refused: list[tuple[Trade | TradeGap, str]] = []
+    for c in sorted(cands, key=lambda c: (c.signal.rsi, c.signal.symbol)):
+        held = [x for e, x in taken if e < day and _holds(x, day)] + today
+        group = GROUP_OF[c.signal.symbol]
+        if len(today) >= max_new:
+            refused.append((c, f"as-traded: {max_new} new entries already taken that day"))
+        elif len(held) >= max_open:
+            refused.append((c, f"as-traded: {max_open} positions already open"))
+        elif sum(GROUP_OF[x.signal.symbol] == group for x in held) >= max_group:
+            refused.append((c, f"as-traded: {max_group} positions already open in group {group}"))
+        else:
+            today.append(c)
+    return today, refused
+
+
 def as_traded(trades: Sequence[Trade], gaps: Sequence[TradeGap] = (), max_new: int = MAX_NEW_PER_DAY,
               max_open: int = MAX_OPEN, max_group: int = MAX_PER_GROUP) -> AsTraded:
     """Beside the every-signal run: at most `max_new` new entries a day, `max_open` open and `max_group` open per
     group; lowest RSI(2) first, then alphabetical. Slots go by what was known at entry, so a gap trade (listed in
     `gaps`, open and open-at-end alike) still holds its slots through its session 5 and never frees one for a
-    lower-ranked trade. Trades refused are returned with the limit that refused them."""
-    cands = [(t.signal.rsi, t.signal.symbol, t.entry_session, t) for t in trades]
-    cands += [(g.signal.rsi, g.signal.symbol, g.entry_session, g) for g in gaps]
+    lower-ranked trade. Candidates refused, trades and gap trades alike, are returned with the limit that refused them.
+    The trades are taken as given: use `simulate_as_traded` to judge repeat signals against this run's own positions."""
+    cands = [*trades, *gaps]
     taken: list[tuple[date, Trade | TradeGap]] = []
     out: list[Trade] = []
-    skipped: list[tuple[Trade, str]] = []
-    for day in sorted({c[2] for c in cands}):
-        today: list[Trade | TradeGap] = []
-        for *_, c in sorted((c for c in cands if c[2] == day), key=lambda c: c[:2]):
-            held = [x for e, x in taken if e < day and _holds(x, day)] + today
-            group = GROUP_OF[c.signal.symbol]
-            if len(today) >= max_new:
-                reason = f"as-traded: {max_new} new entries already taken that day"
-            elif len(held) >= max_open:
-                reason = f"as-traded: {max_open} positions already open"
-            elif sum(GROUP_OF[x.signal.symbol] == group for x in held) >= max_group:
-                reason = f"as-traded: {max_group} positions already open in group {group}"
-            else:
-                taken.append((day, c))
-                today.append(c)
-                if isinstance(c, Trade):
-                    out.append(c)
-                continue
-            if isinstance(c, Trade):
-                skipped.append((c, reason))
+    skipped: list[tuple[Trade | TradeGap, str]] = []
+    for day in sorted({c.entry_session for c in cands}):
+        accepted, refused = _admit(day, [c for c in cands if c.entry_session == day], taken, max_new, max_open, max_group)
+        taken += [(day, c) for c in accepted]
+        out += [c for c in accepted if isinstance(c, Trade)]
+        skipped += refused
     return AsTraded(tuple(out), tuple(skipped))
+
+
+def simulate_as_traded(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Sequence[Bar]],
+                       signals: Sequence[Signal], costs: Costs, max_new: int = MAX_NEW_PER_DAY, max_open: int = MAX_OPEN,
+                       max_group: int = MAX_PER_GROUP) -> AsTraded:
+    """The capped run from signals: a signal is a repeat only while this run holds the fund (a trade it took still
+    open at T's close, a gap trade until its session 5), so a fund the limits refused can signal again."""
+    cal = _calendar(actual, adjusted, extra=[x.session for x in signals])
+    a = {sym: _by_day(bars) for sym, bars in actual.items()}
+    j = {sym: _by_day(bars) for sym, bars in adjusted.items()}
+    data_end = max((d for by in a.values() for d in by), default=date.min)
+    taken: list[tuple[date, Trade | TradeGap]] = []
+    out: list[Trade] = []
+    gaps: list[TradeGap] = []
+    skipped: list[tuple[Trade | TradeGap, str]] = []
+    skipped_signals: list[SkippedSignal] = []
+    repeats: list[Signal] = []
+    for session in sorted({x.session for x in signals}):
+        ti = cal.index(session)
+        cands: list[Trade | TradeGap] = []
+        for s in sorted((x for x in signals if x.session == session), key=lambda x: x.symbol):
+            if any((x.exit_time > cal.close(ti)) if isinstance(x, Trade) else x.last_exit_session > session
+                   for _, x in taken if x.signal.symbol == s.symbol):
+                repeats.append(s)
+                continue
+            got = _trade(cal, a.get(s.symbol, {}), j.get(s.symbol, {}), s, costs, data_end)
+            if isinstance(got, SkippedSignal):
+                skipped_signals.append(got)
+            else:
+                cands.append(got)
+        for day in sorted({c.entry_session for c in cands}):
+            accepted, refused = _admit(day, [c for c in cands if c.entry_session == day], taken, max_new, max_open,
+                                       max_group)
+            taken += [(day, c) for c in accepted]
+            out += [c for c in accepted if isinstance(c, Trade)]
+            gaps += [c for c in accepted if isinstance(c, TradeGap)]
+            skipped += refused
+    return AsTraded(tuple(out), tuple(skipped), tuple(gaps), tuple(skipped_signals), tuple(repeats))

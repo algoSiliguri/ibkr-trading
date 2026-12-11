@@ -17,10 +17,12 @@ import pytest
 
 from barstore.report import ET
 from research.etf_dip import (GROUPS, UNIVERSE, AsTraded, Signal, Trade, TradeGap, _Series, as_traded, find_signals,
+                              simulate_as_traded,
                               simulate_trades)
 from research.pullback import calendar_for, make_calendar
 from research.trades import load_costs
 from research.variants import load_registry
+from tests.invariants.bar_builder import rebuild
 from tests.pullback_market import bar
 
 COSTS = load_costs(4)
@@ -352,3 +354,58 @@ def test_a_gap_trade_holds_its_group_and_total_slots_through_session_5():
     total = as_traded([mk("EWG", 1, D11)], gaps, max_open=2)
     assert names(total) == [] and total.skipped[0][1] == "as-traded: 2 positions already open"
     assert names(as_traded([mk("EWG", 1, D16)], gaps, max_open=2)) == ["EWG"]
+
+
+# --- review follow-ups (#176) --------------------------------------------------------------------------------
+
+
+def test_calendar_reaches_back_before_the_default_schedule():
+    from research.etf_dip import _calendar
+    d = date(2003, 6, 11)
+    assert _calendar({"X": [bar(d, 100, 101, 99, 100)]}).index(d) is not None
+
+
+def test_adjusted_bars_without_volume_still_signal():
+    w = World()
+    for sym in (FUND, "SPY"):
+        w.adjusted[sym] = [rebuild(b, volume=None) for b in w.adjusted[sym]]
+    assert [x.symbol for x in w.scan().signals] == [FUND]
+    assert w.scan().ignored == ()
+
+
+def test_all_zero_spy_bar_is_reported_not_a_crash():
+    w = World()
+    z = w.day(-5)
+    w.adjusted["SPY"] = [bar(z, 0, 0, 0, 0, 1) if b.date.astimezone(ET).date() == z else b for b in w.adjusted["SPY"]]
+    s = w.scan()
+    assert s.signals == () and any("SPY stress" in e.reason for e in s.excluded)
+    assert any(sym == "SPY" and d == z for sym, d, _ in s.ignored)
+
+
+def test_symbols_outside_the_fixed_universe_are_never_scanned():
+    w = World()
+    w.actual["XLRE"], w.adjusted["XLRE"] = w.actual[FUND], w.adjusted[FUND]
+    s = w.scan()
+    assert [x.symbol for x in s.signals] == [FUND]
+    assert any(sym == "XLRE" and "universe" in why for sym, _, why in s.ignored)
+
+
+def test_a_refused_gap_candidate_is_reported():
+    gaps = [gap("MDY", 1, D9, D13), gap("DIA", 2, D9, D13), gap("QQQ", 3, D9, D13)]
+    r = as_traded([], gaps)
+    assert [(g.signal.symbol, why) for g, why in r.skipped] == [
+        ("QQQ", "as-traded: 2 new entries already taken that day")]
+
+
+def test_capped_run_judges_repeat_signals_against_its_own_positions():
+    w = World()
+    first = w.signal()
+    w.actual["XLE"], w.adjusted["XLE"] = w.actual[FUND], w.adjusted[FUND]
+    sigs = [first, replace(first, symbol="XLE"), replace(first, session=w.day(1))]
+    every = simulate_trades(w.actual, w.adjusted, sigs, COSTS)
+    assert len(every.repeat_signals) == 1  # XLF's first trade is still open
+    capped = simulate_as_traded(w.actual, w.adjusted, sigs, COSTS, max_group=1)
+    # XLE (alphabetical first) takes the only sector slot; XLF is refused both days and was never held
+    assert [t.signal.symbol for t in capped.trades] == ["XLE"]
+    assert capped.repeat_signals == ()
+    assert [(c.signal.symbol, c.signal.session) for c, _ in capped.skipped] == [(FUND, T), (FUND, w.day(1))]
