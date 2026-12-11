@@ -298,7 +298,7 @@ def result_proof(repo, p, head, files, checks=None):
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@ ?(.*)$")
 _DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+(\w+)\s*\(")
-_TEST_REF_RE = re.compile(r"(tests/[A-Za-z0-9_./-]+\.py(?:::[A-Za-z0-9_]+){0,2}|\btest_\w+\b)")
+_TEST_REF_RE = re.compile(r"(tests/[A-Za-z0-9_./-]+\.py(?:::[A-Za-z0-9_]+)*|\btest_\w+\b)")
 _REASON_SEP_RE = re.compile(r"\s+[—–-]{1,2}\s+|(?<!:):(?!:)\s*|\s+\(")
 
 
@@ -391,8 +391,10 @@ def _collect_stmt_checks(stmts, ctx, asserts, approxes):
             _collect_approx_in_expr(stmt.subject, ctx, approxes)
             subj = ast.dump(stmt.subject, include_attributes=False)
             for case in stmt.cases:
+                _collect_approx_in_expr(case.guard, ctx, approxes)
                 pat = ast.dump(case.pattern, include_attributes=False)
-                _collect_stmt_checks(case.body, ctx + (("Match", subj, pat),), asserts, approxes)
+                guard = ast.dump(case.guard, include_attributes=False) if case.guard is not None else ""
+                _collect_stmt_checks(case.body, ctx + (("Match", subj, pat, guard),), asserts, approxes)
         elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             _collect_stmt_checks(stmt.body, ctx + (("NestedDef", stmt.name),), asserts, approxes)
         elif isinstance(stmt, ast.ClassDef):
@@ -412,21 +414,27 @@ def _collect_test_units(source):
         params = [spec for dec in getattr(node, "decorator_list", ()) if (spec := _parametrize_spec(dec)) is not None]
         return asserts, approxes, params
 
+    def collect_class(cls_node, prefix=""):
+        scope = f"{prefix}::{cls_node.name}" if prefix else cls_node.name
+        cparams = [spec for dec in getattr(cls_node, "decorator_list", ()) if (spec := _parametrize_spec(dec)) is not None]
+        for item in cls_node.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                units[(scope, item.name)] = collect_func(item)
+            elif isinstance(item, ast.ClassDef):
+                collect_class(item, scope)
+            elif isinstance(item, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in item.targets):
+                cparams.extend(_extract_pytestmarks(item.value))
+            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name) and item.target.id == "pytestmark" and item.value:
+                cparams.extend(_extract_pytestmarks(item.value))
+        if cparams:
+            cls_params[scope] = cparams
+
     mod_asserts, mod_approx = Counter(), Counter()
     for stmt in tree.body:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             units[("", stmt.name)] = collect_func(stmt)
         elif isinstance(stmt, ast.ClassDef):
-            cparams = [spec for dec in getattr(stmt, "decorator_list", ()) if (spec := _parametrize_spec(dec)) is not None]
-            for item in stmt.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    units[(stmt.name, item.name)] = collect_func(item)
-                elif isinstance(item, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in item.targets):
-                    cparams.extend(_extract_pytestmarks(item.value))
-                elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name) and item.target.id == "pytestmark" and item.value:
-                    cparams.extend(_extract_pytestmarks(item.value))
-            if cparams:
-                cls_params[stmt.name] = cparams
+            collect_class(stmt)
         else:
             if isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in stmt.targets):
                 mod_params.extend(_extract_pytestmarks(stmt.value))
@@ -479,10 +487,11 @@ def _ast_changed_assertions(filename, old_source, new_source):
         new_asserts, new_approx, new_params = new_units.get((scope, func_name), (Counter(), Counter(), []))
         if (old_asserts - new_asserts) or (old_approx - new_approx) or _parametrize_changed(old_params, new_params):
             flagged.add(_node_id(filename, scope, func_name))
-    for cls_name, old_cparams in old_cls_params.items():
-        if _parametrize_changed(old_cparams, new_cls_params.get(cls_name, [])):
-            method_ids = [_node_id(filename, cls_name, fn) for scope, fn in old_units if scope == cls_name and fn.startswith("test_")]
-            flagged.update(method_ids or [f"{filename}::{cls_name}"])
+    for cls_scope, old_cparams in old_cls_params.items():
+        if _parametrize_changed(old_cparams, new_cls_params.get(cls_scope, [])):
+            method_ids = [_node_id(filename, scope, fn) for scope, fn in old_units
+                          if (scope == cls_scope or scope.startswith(cls_scope + "::")) and fn.startswith("test_")]
+            flagged.update(method_ids or [f"{filename}::{cls_scope}"])
     if _parametrize_changed(old_mod_params, new_mod_params):
         test_ids = [_node_id(filename, scope, fn) for scope, fn in old_units if fn.startswith("test_")]
         flagged.update(test_ids or [filename])

@@ -873,6 +873,45 @@ def test_ast_catches_class_level_parametrize_and_pytestmark():
     ]
 
 
+def test_ast_catches_nested_classes_and_match_guards():
+    from scripts.merge_gate import changed_test_assertions, undeclared_test_assertion_reasons
+
+    # 1. Nested test classes: weakened assertion, removed method, and outer class parametrization narrowing.
+    old_nested = (
+        "@pytest.mark.parametrize('n', [1, 2])\n"
+        "class TestOuter:\n"
+        "    class TestInner:\n"
+        "        def test_limit(self, n):\n"
+        "            assert n == 1\n"
+    )
+    weak_nested = old_nested.replace("assert n == 1", "assert n <= 2")
+    narrow_outer = old_nested.replace("[1, 2]", "[1]")
+    for mod in (weak_nested, narrow_outer):
+        entries = [{"filename": "tests/test_nested.py", "status": "modified", "old_source": old_nested, "new_source": mod}]
+        assert changed_test_assertions(entries) == ["tests/test_nested.py::TestOuter::TestInner::test_limit"]
+        assert undeclared_test_assertion_reasons(
+            entries, "Tests changed: `tests/test_nested.py::TestOuter::TestInner::test_limit` — updated check\n"
+        ) == []
+
+    # 2. Match guards: narrowing guard or approx tolerance in guard is flagged.
+    old_match = (
+        "def test_match():\n"
+        "    val = 1\n"
+        "    match val:\n"
+        "        case x if x > 0:\n"
+        "            assert x == 1\n"
+        "        case y if y == pytest.approx(2.0, rel=1e-6):\n"
+        "            pass\n"
+    )
+    narrow_guard = old_match.replace("case x if x > 0:", "case x if x > 2:")
+    loose_guard_approx = old_match.replace("rel=1e-6", "rel=1e-2")
+    for mod in (narrow_guard, loose_guard_approx):
+        assert changed_test_assertions([{"filename": "tests/test_match.py", "status": "modified",
+                                         "old_source": old_match, "new_source": mod}]) == [
+            "tests/test_match.py::test_match"
+        ]
+
+
 def test_ci_checks_match_check_workflow_jobs():
     import yaml
 
