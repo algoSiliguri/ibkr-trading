@@ -73,3 +73,4 @@ Uses `Daily verdict rules v2` in `PRODUCT.md` (settled 2026-12-11, #171, before 
 
 - **Missing SPY bar only narrows stress, 2026-12-11 (#171, Option B).** Decided before any Strategy #4 result was computed: a gap invalidates only the σ values whose own 21-close window holds it, instead of switching stress off for 273 sessions.
 - **ETF panic dip-buying chosen as strategy #4, 2026-12-11 (#171).** Variant #1: buy a liquid ETF after a sharp short-term drop while SPY volatility is under stress, hold 1–5 sessions. Replaces parked Strategy #3.
+- **Parked 2026-12-11 (#171).** Development verdict: No edge. Average net R −0.096 [−0.213, +0.029], −0.113 at $0.02; as-traded 589 trades, drawdown 48.6R (limit 20R), losing streak 10 entry days; 1,926 trades on 337 entry days. Report: `docs/reports/178-strategy-4-variant1-development.md`. The held-out period was not run and the 3 remaining variants are left unspent.
