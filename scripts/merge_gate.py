@@ -23,19 +23,32 @@ from scripts.review_currency import latest_state, verdict
 OWNER = "algoSiliguri"
 PING = "<!-- merge-ready-ping {sha} -->"
 GATE_STATUS_MARKER = "<!-- merge-gate-status -->"
+CHECK_WORKFLOW = ".github/workflows/check.yml"
 CI_JOBS = {"test"}
 PENDING_RESULTS_REASON = "CI test results for this commit are still running"
 
 
-def ci_checks(checks):
-    """Only check runs from the `check` workflow (`test`), ignoring `merge-gate` (`gate`, `gate (N)`, `gate-targets`) and other workflows."""
-    return [c for c in checks if c.get("name") in CI_JOBS]
+def _is_check_workflow(run):
+    if "path" in run:
+        return run["path"] == CHECK_WORKFLOW
+    return run.get("name") == "check"
 
 
-def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(), result_proof=()):
+def ci_checks(checks, workflow_runs=None):
+    """Only `test` check runs belonging to `.github/workflows/check.yml`, ignoring `merge-gate` (`gate`, `gate (N)`, `gate-targets`) and other workflows."""
+    if workflow_runs is None:
+        return [c for c in checks if c.get("name") in CI_JOBS]
+    suites = {r["check_suite_id"] for r in workflow_runs
+              if _is_check_workflow(r) and r.get("check_suite_id") is not None}
+    if not suites and any(_is_check_workflow(r) and "check_suite_id" not in r for r in workflow_runs):
+        return [c for c in checks if c.get("name") in CI_JOBS]
+    return [c for c in checks if c.get("name") in CI_JOBS and (c.get("check_suite") or {}).get("id") in suites]
+
+
+def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(), result_proof=(), workflow_runs=None):
     """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable, the PR's risk flags,
     top answer kind, AC evidence reasons, result proof reasons) -> reasons it is not ready."""
-    checks = ci_checks(checks)
+    checks = ci_checks(checks, workflow_runs)
     flags = {risk_class} if isinstance(risk_class, str) else set(risk_class or ())
     reasons = [] if checks else ["CI has not run on this commit"]
     if mergeable is False:
@@ -215,7 +228,7 @@ def published_results(repo, head):
     for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs?head_sha={head}"):
         for run in page["workflow_runs"]:
             # push runs check out the exact head; pull_request runs test a merge with main, whose extra tests prove nothing here
-            if run["name"] != "check" or run["status"] != "completed" or run["event"] != "push":
+            if not _is_check_workflow(run) or run["status"] != "completed" or run["event"] != "push":
                 continue
             for pg in gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs/{run['id']}/artifacts"):
                 for art in pg["artifacts"]:
@@ -234,7 +247,7 @@ def _results_pending(repo, head, checks=None):
     if pages:
         for page in pages:
             for run in page.get("workflow_runs", []):
-                if run.get("name") == "check" and run.get("event") == "push" and run.get("status") != "completed":
+                if _is_check_workflow(run) and run.get("event") == "push" and run.get("status") != "completed":
                     return True
     return False
 
@@ -300,6 +313,35 @@ def sync_status_comment(repo, pr, head, comments, state, reasons):
         gh("api", f"repos/{repo}/issues/{pr}/comments", "--input", "-", data=json.dumps({"body": body}))
 
 
+def _head_checks(repo, head):
+    """CI `test` runs from `.github/workflows/check.yml` for `head`."""
+    runs_pages = gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs?head_sha={head}")
+    if runs_pages is not None:
+        workflow_runs = [r for page in runs_pages for r in page.get("workflow_runs", [])]
+        check_runs = [r for r in workflow_runs if _is_check_workflow(r)]
+        if not check_runs:
+            return []
+        jobs, missing_jobs_api = [], False
+        for r in check_runs:
+            job_pages = gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs/{r['id']}/jobs")
+            if job_pages is None:
+                missing_jobs_api = True
+                break
+            run_jobs = [j for page in job_pages for j in page.get("jobs", []) if j.get("name") in CI_JOBS]
+            if run_jobs:
+                jobs.extend(run_jobs)
+            elif r.get("status") != "completed":
+                jobs.append({"name": "test", "status": r.get("status"), "conclusion": r.get("conclusion")})
+        if not missing_jobs_api:
+            return jobs
+        raw = [r for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs")
+               for r in page["check_runs"]]
+        return ci_checks(raw, workflow_runs)
+    raw = [r for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs")
+           for r in page["check_runs"]]
+    return ci_checks(raw)
+
+
 def main(repo, pr):
     p = gh("api", f"repos/{repo}/pulls/{pr}")
     for _ in range(6):  # GitHub computes mergeability lazily after main or the PR moves
@@ -311,8 +353,7 @@ def main(repo, pr):
         return
     head = p["head"]["sha"]
     # Both the push run and the pull_request run (which tests the merge commit) report on the head SHA.
-    checks = ci_checks([r for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs")
-                        for r in page["check_runs"]])
+    checks = _head_checks(repo, head)
     comments = [c for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments") for c in page]
     codex = verdict(head, latest_state(comments))
     files = [x for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page

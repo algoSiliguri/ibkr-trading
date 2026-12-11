@@ -607,7 +607,12 @@ def test_gate_ignores_own_in_progress_run_reproducing_186(monkeypatch):
             if path.endswith("/issues/15"):
                 return {"title": "t", "body": "## Acceptance criteria\n- [ ] AC1: a\n"}
             if "actions/runs?head_sha=abc" in path:
-                return [{"workflow_runs": [{"id": 7, "name": "check", "status": "completed", "event": "push"}]}]
+                return [{"workflow_runs": [
+                    {"id": 7, "name": "check", "path": ".github/workflows/check.yml", "status": "completed", "event": "push"},
+                    {"id": 8, "name": "merge-gate", "path": ".github/workflows/merge-gate.yml", "status": "in_progress", "event": "pull_request"},
+                ]}]
+            if path.endswith("/actions/runs/7/jobs"):
+                return [{"jobs": GREEN}]
             if path.endswith("/actions/runs/7/artifacts"):
                 return [{"artifacts": [{"id": 9, "name": "test-results", "expired": False}]}]
             if len(a) >= 2 and a[1] == "repos/o/r/statuses/abc":
@@ -631,3 +636,74 @@ def test_gate_waits_when_only_own_runs_exist_without_test():
         {"name": "gate-targets", "status": "completed", "conclusion": "success"},
     ]
     assert gate(only_gate, CLEAN) == ["CI has not run on this commit"]
+
+
+def test_gate_ignores_same_name_test_job_from_other_workflow(monkeypatch):
+    import io
+    import zipfile
+    import scripts.merge_gate as mg
+
+    runs_both = [
+        {"id": 7, "name": "check", "path": ".github/workflows/check.yml", "check_suite_id": 100, "status": "completed", "event": "push"},
+        {"id": 9, "name": "other", "path": ".github/workflows/other.yml", "check_suite_id": 999, "status": "completed", "event": "push"},
+    ]
+    checks_both = [
+        {"name": "test", "status": "completed", "conclusion": "success", "check_suite": {"id": 100}},
+        {"name": "test", "status": "completed", "conclusion": "failure", "check_suite": {"id": 999}},
+    ]
+    assert gate(checks_both, CLEAN, workflow_runs=runs_both) == []
+
+    # Before check.yml has run, another workflow's passing `test` job must not satisfy CI.
+    runs_other_only = [
+        {"id": 9, "name": "other", "path": ".github/workflows/other.yml", "check_suite_id": 999, "status": "completed", "event": "push"},
+    ]
+    checks_other_only = [
+        {"name": "test", "status": "completed", "conclusion": "success", "check_suite": {"id": 999}},
+    ]
+    assert gate(checks_other_only, CLEAN, workflow_runs=runs_other_only) == ["CI has not run on this commit"]
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("junit.xml", '<testsuites><testsuite><testcase classname="tests.test_a" name="test_ok"/></testsuite></testsuites>')
+
+    statuses = []
+    workflow_runs = list(runs_both)
+
+    class OtherWorkflowFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            path = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r = super().__call__(*a, data=data)
+                r["body"] = ("Closes #15\n\n## What do you need from me?\n**Look at this.** Gate update.\n\n"
+                             "| Criterion | Status | Evidence |\n|---|---|---|\n| AC1 | met | `test_ok` |\n")
+                return r
+            if path.endswith("/issues/15"):
+                return {"title": "t", "body": "## Acceptance criteria\n- [ ] AC1: a\n"}
+            if "actions/runs?head_sha=abc" in path:
+                return [{"workflow_runs": list(workflow_runs)}]
+            if path.endswith("/actions/runs/7/jobs"):
+                return [{"jobs": GREEN}]
+            if path.endswith("/actions/runs/9/jobs"):
+                return [{"jobs": [{"name": "test", "status": "completed", "conclusion": "failure"}]}]
+            if path.endswith("/actions/runs/7/artifacts"):
+                return [{"artifacts": [{"id": 9, "name": "test-results", "expired": False}]}]
+            if len(a) >= 2 and a[1] == "repos/o/r/statuses/abc":
+                statuses.append(a[2:])
+                return {}
+            return super().__call__(*a, data=data)
+
+    monkeypatch.undo()
+    fake = OtherWorkflowFake([True], labels=())
+    monkeypatch.setattr(mg, "gh", fake)
+    monkeypatch.setattr(mg, "download", lambda repo, artifact: buf.getvalue())
+    mg.main("o/r", 31)
+    assert any("context=merge-gate" in s and "state=success" in s for s in statuses)
+    assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake.calls
+
+    statuses.clear()
+    workflow_runs[:] = runs_other_only
+    fake2 = OtherWorkflowFake([True])
+    monkeypatch.setattr(mg, "gh", fake2)
+    mg.main("o/r", 31)
+    assert any("context=merge-gate" in s and "state=pending" in s for s in statuses)
+    assert fake2.deleted_label()
