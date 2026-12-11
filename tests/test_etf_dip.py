@@ -268,7 +268,7 @@ def test_one_open_trade_per_fund_and_repeat_signals_are_counted():
 def test_a_signal_at_the_close_where_the_trade_exits_is_not_a_repeat():
     w = World(after={**DOWN, 5: (77, 78, 77, 78), 6: (78, 78, 78, 78)})
     s = w.signal()
-    later = replace(s, session=w.day(5), shares=15, stop=s.stop, average=D(100))
+    later = replace(s, session=w.day(5))
     r = w.run([s, later])
     assert r.repeat_signals == () and [t.signal.session for t in r.trades] == [T, w.day(5)]
 
