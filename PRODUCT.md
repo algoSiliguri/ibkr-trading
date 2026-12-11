@@ -52,13 +52,26 @@ Settled for daily strategies (#2 and #3) before any results existed. **v1 is nev
 - **Pass:** run the held-out period once. Average net R above 0 there sends the strategy to step 2 (live shadow); otherwise **no edge**.
 - **No edge:** at most 3 more variants, ever, for that strategy, each declared with a hypothesis before it runs and judged by the same rules. If none pass, the strategy stops and its strategy file records it as closed.
 
+## Daily verdict rules v2
+
+Settled for Strategy #4 (#171) on 2026-12-11, before any Strategy #4 result existed. Same as `Daily verdict rules v1` (key terms included) except:
+
+- **Sample:** at least 100 closed trades **and** at least 100 distinct entry days in the every-signal run; otherwise insufficient sample and **no verdict**. The as-traded run reports its counts with no separate gate. The held-out run has no minimum.
+- **Losing streak:** counted by entry day in the as-traded run, at most 12. An entry day is a loss when its trades' total net R is below 0.
+- **Max drawdown:** at most 20R on the actual as-traded cumulative net R curve, trade by trade in exit order, never merged by day.
+- **Missing bars:** **no verdict** until explained if missing bars exceed 1% of all post-2002 fund-days pooled across the universe. Per-fund rates and the $10M-eligible rate are reported.
+- **Survivorship:** report only. Closed or unservable funds are counted and listed, with no fill-in.
+- **Periods:** development 2002-01-02 to the start of the held-out period; held-out the last 36 months of stored history.
+- **Unchanged from v1:** the edge test (average net R at least +0.10 with the 95% trading-day bootstrap CI lower bound above 0 at $0.01/share, and average above 0 at $0.02/share), the bootstrap method, the held-out pass rule (average above 0), and at most 3 more variants.
+
 ## Strategies
 
 | Strategy | Status | Spec | Latest verdict report |
 |---|---|---|---|
 | #1 Opening range breakout and retest | Parked | `docs/strategies/01-orb-retest.md` | `docs/reports/46-pool-variant1-development.md` |
 | #2 Pullback in an uptrend | Parked | `docs/strategies/02-pullback.md` | `docs/reports/95-strategy-2-variant1-development.md` |
-| #3 Multi-week trend breakout | In research (`No verdict` on dev) | `docs/strategies/03-trend-breakout.md` | `docs/reports/146-strategy-3-variant1-development.md` |
+| #3 Multi-week trend breakout | Parked | `docs/strategies/03-trend-breakout.md` | `docs/reports/146-strategy-3-variant1-development.md` |
+| #4 ETF panic dip-buying | In research | `docs/strategies/04-etf-dip.md` | — |
 
 ## Open questions for the owner
 

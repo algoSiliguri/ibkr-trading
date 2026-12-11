@@ -25,3 +25,4 @@ Uses `Daily verdict rules v1` in `PRODUCT.md` plus these differences (settled wi
 ## Strategy log
 
 - **Multi-week trend breakout chosen as strategy #3, 2026-12-08 (#142).** Classic 20/10 Donchian breakout in an uptrend (>200-day average), holding over weekends and through earnings, reusing the existing S&P 500 daily bar store. Variant #1 development report (`docs/reports/146-strategy-3-variant1-development.md`, PR #158) returned `No verdict` on survivorship fill-in; the held-out period was not run and the remaining 3 variants are left unspent.
+- **Strategy #3 parked, 2026-12-11 (#171).** No verdict on survivorship fill-in; the remaining variants are left unspent. Strategy #4 replaces it as the active strategy.
