@@ -333,14 +333,17 @@ def render_weekly_plist(
     path_env = f"/opt/homebrew/bin:{home / '.local' / 'bin'}:{home / '.bun' / 'bin'}:/usr/local/bin:/usr/bin:/bin"
     repo = shlex.quote(str(repo_root))
     # Fast-forward the dedicated clone's main first. Any failed step stops the chain, so Archon starts only from a
-    # clean checkout whose HEAD is exactly origin/main (not stale, dirty, or ahead with local commits).
+    # clean checkout whose HEAD is exactly origin/main (not stale, dirty, ahead, or diverged).
+    # After changing this, reinstall: render with `launchd-plist --out ~/Library/LaunchAgents/<label>.plist`, then
+    # `launchctl bootout gui/$(id -u)/<label>` and `launchctl bootstrap gui/$(id -u) <plist>`.
     cmd = " && ".join([
         f"git -C {repo} fetch -q origin main",
         f'test -z "$(git -C {repo} status --porcelain)"',
         f"git -C {repo} checkout -q main",
         f"git -C {repo} merge -q --ff-only origin/main",
         f'test "$(git -C {repo} rev-parse HEAD)" = "$(git -C {repo} rev-parse origin/main)"',
-        f"archon workflow run update-skills --cwd {repo} --branch skill-update-weekly --no-wait",
+        # A new dated branch each week gives a fresh worktree from that just-verified main; nothing is reused or reset.
+        f"archon workflow run update-skills --cwd {repo} --branch skill-update-weekly-$(date +%Y%m%d) --no-wait",
     ])
     payload = {
         "Label": DEFAULT_LABEL,

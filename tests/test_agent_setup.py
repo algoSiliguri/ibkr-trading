@@ -317,13 +317,14 @@ def _pytest_bash_blocks(node):
 def test_archon_pytest_runs_fail_on_skipped_tests(tmp_path):
     """Each pytest in Archon's loops receives CI=1, so a skip fails the loop as in GitHub CI (ADR 0003)."""
     import os
+    import shlex
     import subprocess
     import yaml
 
     stubs = tmp_path / "bin"
     stubs.mkdir()
     seen = tmp_path / "seen"
-    (stubs / "uv").write_text(f'#!/bin/sh\necho "CI=${{CI-unset}}" >> {seen}\n')
+    (stubs / "uv").write_text(f'#!/bin/sh\necho "CI=${{CI-unset}}" >> {shlex.quote(str(seen))}\n')
     (stubs / "archon").write_text("#!/bin/sh\nexit 0\n")
     for f in stubs.iterdir():
         f.chmod(0o755)

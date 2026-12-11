@@ -23,12 +23,6 @@ nodes:
           ;;
       esac
       git fetch -q origin main > "$ARTIFACTS_DIR/skill-update.log" 2>&1
-      if [ -n "$(git status --porcelain)" ]; then
-        echo "Refusing to run: worktree on '$cur' has uncommitted changes." >&2
-        exit 1
-      fi
-      # Archon may reuse this worktree across weeks; start every run from the fetched main, not last week's branch.
-      git checkout -q -B "$cur" origin/main >> "$ARTIFACTS_DIR/skill-update.log" 2>&1
       git show origin/main:skills-lock.json > "$ARTIFACTS_DIR/skills-lock.before.json"
       git checkout origin/main -- skills-lock.json >> "$ARTIFACTS_DIR/skill-update.log" 2>&1
       staging="$ARTIFACTS_DIR/skill-staging"

@@ -183,58 +183,58 @@ def test_render_weekly_plist_produces_valid_launchd_xml(tmp_path):
     assert plist["StartCalendarInterval"] == {"Weekday": 1, "Hour": 9, "Minute": 0}
     cmd = " ".join(plist["ProgramArguments"])
     assert "archon workflow run update-skills" in cmd
-    assert "--branch skill-update-weekly" in cmd
+    assert "--branch skill-update-weekly-$(date +%Y%m%d)" in cmd
 
 
-def _weekly_clone(tmp_path, name):
-    bare = tmp_path / f"{name}.git"
-    subprocess.run(["git", "init", "--bare", "--initial-branch=main", "-q", str(bare)], check=True)
-    seed = tmp_path / f"{name}-seed"
-    subprocess.run(["git", "clone", "-q", str(bare), str(seed)], check=True)
+def _git(*args, cwd=None):
     cfg = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
-    (seed / "a.txt").write_text("1\n")
-    subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
-    subprocess.run(["git", *cfg, "-C", str(seed), "commit", "-qm", "one"], check=True)
-    subprocess.run(["git", "-C", str(seed), "push", "-q", "origin", "main"], check=True)
-    clone = tmp_path / name
-    subprocess.run(["git", "clone", "-q", str(bare), str(clone)], check=True)
-    (seed / "a.txt").write_text("2\n")
-    subprocess.run(["git", *cfg, "-C", str(seed), "commit", "-qam", "two"], check=True)
-    subprocess.run(["git", "-C", str(seed), "push", "-q", "origin", "main"], check=True)
-    return clone, cfg
+    return subprocess.run(["git", *cfg, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _commit(repo, name, text, msg):
+    (repo / name).write_text(text)
+    _git("add", ".", cwd=repo)
+    _git("commit", "-qm", msg, cwd=repo)
 
 
 @pytest.mark.allow_exec("bash")
-@pytest.mark.parametrize("state", ["behind", "dirty", "ahead"])
+@pytest.mark.parametrize("state", ["behind", "dirty", "ahead", "diverged"])
 def test_weekly_plist_runs_archon_only_from_a_clean_current_main(tmp_path, state):
     sys.path.insert(0, str(ROOT / ".archon" / "scripts"))
     import os
+    import shlex
     import skill_update as su
 
-    clone, cfg = _weekly_clone(tmp_path, "clone")
+    bare, seed, clone = tmp_path / "origin.git", tmp_path / "seed", tmp_path / "clone"
+    _git("init", "--bare", "--initial-branch=main", "-q", str(bare))
+    _git("clone", "-q", str(bare), str(seed))
+    _commit(seed, "a.txt", "1\n", "one")
+    _git("push", "-q", "origin", "main", cwd=seed)
+    _git("clone", "-q", str(bare), str(clone))
+    _commit(seed, "a.txt", "2\n", "two")
+    _git("push", "-q", "origin", "main", cwd=seed)
+    remote_tip = _git("rev-parse", "HEAD", cwd=seed)  # known independently of the clone's fetch
     if state == "dirty":
         (clone / "a.txt").write_text("local edit\n")
     if state == "ahead":
-        subprocess.run(["git", "-C", str(clone), "pull", "-q", "--ff-only"], check=True)
-        (clone / "b.txt").write_text("x\n")
-        subprocess.run(["git", "-C", str(clone), "add", "."], check=True)
-        subprocess.run(["git", *cfg, "-C", str(clone), "commit", "-qm", "local"], check=True)
+        _git("pull", "-q", "--ff-only", cwd=clone)
+        _commit(clone, "b.txt", "x\n", "local")
+    if state == "diverged":
+        _commit(clone, "b.txt", "x\n", "local")
 
     stubs = tmp_path / "bin"
     stubs.mkdir()
-    ran = tmp_path / "archon-ran"
-    (stubs / "archon").write_text(f"#!/bin/sh\ntouch {ran}\n")
+    started_at = tmp_path / "archon-started-at"
+    (stubs / "archon").write_text(f"#!/bin/sh\ngit -C {shlex.quote(str(clone))} rev-parse HEAD > {shlex.quote(str(started_at))}\n")
     (stubs / "archon").chmod(0o755)
     plist = plistlib.loads(su.render_weekly_plist(clone, tmp_path / "logs").encode("utf-8"))
     env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"}
     r = subprocess.run(["bash", "-c", plist["ProgramArguments"][-1]], env=env, capture_output=True, text=True)
 
-    head = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
-    origin = subprocess.run(["git", "-C", str(clone), "rev-parse", "origin/main"], capture_output=True, text=True).stdout
     if state == "behind":
-        assert r.returncode == 0 and ran.exists() and head == origin
+        assert r.returncode == 0 and started_at.read_text().strip() == remote_tip
     else:
-        assert r.returncode != 0 and not ran.exists()
+        assert r.returncode != 0 and not started_at.exists()
 
 
 def test_update_skills_workflow_contract():
@@ -247,9 +247,6 @@ def test_update_skills_workflow_contract():
     assert "main|master|HEAD" in prep
     assert "git show origin/main:skills-lock.json" in prep
     assert "git checkout origin/main -- skills-lock.json" in prep
-    # A reused weekly worktree is reset to the fetched main, refusing if it has uncommitted changes.
-    assert prep.index("git status --porcelain") < prep.index('git checkout -q -B "$cur" origin/main')
-    assert prep.index("git fetch -q origin main") < prep.index('git checkout -q -B "$cur" origin/main')
     assert "npx --yes skills install --frozen-lockfile -a claude-code" in prep
     assert "npx --yes skills update -p -y" in prep
     assert "skill_update.py diff" in prep
