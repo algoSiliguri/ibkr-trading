@@ -783,7 +783,58 @@ def test_gate_main_fetches_full_test_sources_and_fails_on_fetch_error(monkeypatc
     assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
 
     fail_fetch = True
+    pr_body += "\n- `tests/test_earnings.py` — file-level note cannot clear an inspection error\n"
     fake3 = ContentsFake([True])
     monkeypatch.setattr(mg, "gh", fake3)
     mg.main("o/r", 31)
     assert fake3.deleted_label()
+
+
+def test_ast_catches_module_pytestmark_conditional_assert_class_ids_and_bold_header():
+    from scripts.merge_gate import changed_test_assertions, undeclared_test_assertion_reasons
+
+    # 1. Module-level pytestmark narrowing flags all test_* functions in the file.
+    old_mod = (
+        "pytestmark = pytest.mark.parametrize('variant', variants_for(4), ids=lambda v: f'v{v.id}')\n"
+        "def helper():\n    return 1\n"
+        "def test_i1():\n    assert helper() == 1\n"
+        "def test_i3():\n    assert True\n"
+    )
+    new_mod = old_mod.replace("variants_for(4)", "variants_for(4)[:1]")
+    assert changed_test_assertions([{"filename": "tests/invariants/test_s4_invariants.py", "status": "modified",
+                                     "old_source": old_mod, "new_source": new_mod}]) == [
+        "tests/invariants/test_s4_invariants.py::test_i1",
+        "tests/invariants/test_s4_invariants.py::test_i3",
+    ]
+
+    # 2. Moving an assertion under an `if` branch changes its execution guarantee and is flagged.
+    old_uncond = "def test_stress():\n    s = scan()\n    assert len(s.sigma_invalid_days) == 21\n"
+    new_cond = "def test_stress():\n    s = scan()\n    if s.sigma_invalid_days:\n        assert len(s.sigma_invalid_days) == 21\n"
+    assert changed_test_assertions([{"filename": "tests/test_etf_dip.py", "status": "modified",
+                                     "old_source": old_uncond, "new_source": new_cond}]) == [
+        "tests/test_etf_dip.py::test_stress"
+    ]
+
+    # 3. Class-qualified IDs prevent one class's test_defaults from clearing another class's.
+    old_cls = (
+        "class TestA:\n    def test_defaults(self):\n        assert 1 == 1\n"
+        "class TestB:\n    def test_defaults(self):\n        assert 2 == 2\n"
+    )
+    new_cls = (
+        "class TestA:\n    def test_defaults(self):\n        assert 1 <= 2\n"
+        "class TestB:\n    def test_defaults(self):\n        assert 2 <= 3\n"
+    )
+    cls_entries = [{"filename": "tests/test_cls.py", "status": "modified", "old_source": old_cls, "new_source": new_cls}]
+    assert changed_test_assertions(cls_entries) == [
+        "tests/test_cls.py::TestA::test_defaults",
+        "tests/test_cls.py::TestB::test_defaults",
+    ]
+    assert undeclared_test_assertion_reasons(cls_entries, "**Tests changed:** `test_defaults` — reason\n")
+
+    # 4. Bold `**Tests changed:**` header on its own line reads bullets below it.
+    bold_decl = (
+        "**Tests changed:**\n"
+        "- `tests/test_cls.py::TestA::test_defaults` — updated A defaults\n"
+        "- `tests/test_cls.py::TestB::test_defaults` — updated B defaults\n"
+    )
+    assert undeclared_test_assertion_reasons(cls_entries, bold_decl) == []
