@@ -565,7 +565,9 @@ def test_top_answer_rejects_each_forbidden_token_category():
 
     cases = [
         ("Look at this. Check `foo` before merging.", "`foo`"),
+        ("Look at this. Check `wrapped\nsummary` before merging.", "`wrapped\nsummary`"),
         ("Look at this. Open scripts/merge_gate to verify.", "scripts/merge_gate"),
+        ("Look at this. Open ~/Library/LaunchAgents to verify.", "~/Library/LaunchAgents"),
         ("Look at this. Open merge_gate.py to verify.", "merge_gate.py"),
         ("Look at this. Open PRODUCT.md to verify.", "PRODUCT.md"),
         ("Look at this. Open report.json to verify.", "report.json"),
@@ -576,6 +578,8 @@ def test_top_answer_rejects_each_forbidden_token_category():
         ("Look at this. See test_edge_fails for details.", "test_edge_fails"),
         ("Look at this. Pass --out-dir when running.", "--out-dir"),
         ("Look at this. Pass --x when running.", "--x"),
+        ("Look at this. Run it with -q before merging.", "-q"),
+        ("Look at this.\n#191 lists the checks in verdict.md.", "verdict.md"),
     ]
     for ans, token in cases:
         body = f"## What do you need from me?\n{ans}\n\n<details>\n`ok` scripts/x.py test_ok --flag\n</details>\n"
@@ -598,7 +602,7 @@ def test_top_answer_allows_plain_english_rates_ratios_and_dates():
     body = (
         "## What do you need from me?\n"
         "**Look at this.** Strategy #4 loses -0.096R at $0.01/share ($0.02/share sensitivity) on a 20/10 rule "
-        "from 2002-01-02 (12/11/2026).\n\n"
+        "in the long/short mirror and accept/reject check from 2002-01-02 (12/11/2026).\n\n"
         "<details>\n`scripts/x.py`\n</details>\n"
     )
     assert top_answer_reasons(body) == []

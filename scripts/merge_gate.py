@@ -76,7 +76,7 @@ def _answer_lines(body):
         return []
     lines = []
     for line in re.sub(r"<!--.*?-->", "", body[m.end():], flags=re.S).splitlines():
-        if line.lstrip().startswith(("#", "<details", "|")):
+        if re.match(r"^\s*(?:#{1,6}(?:\s|$)|<details|\|)", line):
             break
         if line.strip():
             lines.append(line.strip())
@@ -88,17 +88,30 @@ def top_answer(body):
     return "\n".join(_answer_lines(body)[:3])
 
 
-_BACKTICK_RE = re.compile(r"`[^`\n]+`")
+_BACKTICK_RE = re.compile(r"`[^`]+`")
 _NUMERIC_RATIO_RE = re.compile(r"^\d+(?:\.\d+)?/\d+(?:\.\d+)?(?:/\d+)?$")
 _RATE_RE = re.compile(r"^\$?\d+(?:\.\d+)?/[A-Za-z]+$")
-_PATH_TOKEN_RE = re.compile(r"^(?:[A-Za-z0-9._-]+/[A-Za-z0-9._/-]*|/[A-Za-z0-9._/-]+)$")
+_PATH_TOKEN_RE = re.compile(r"^(?:(?:~|\.\.?|[A-Za-z0-9._-]+)/[A-Za-z0-9._/-]*|/[A-Za-z0-9._/-]+)$")
+_PATH_PREFIXES = ("scripts", "tests", "docs", "research", "barstore", "membership", "earnings", "pool",
+                  "discovery", "src", "tmp", "var", "etc", "usr", "bin", "opt", "home", "users", "library")
 _FILENAME_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z0-9_.-]+\.(?:py|md|json|html|csv|toml|ya?ml)\b", re.I)
 _TEST_ID_RE = re.compile(r"\btest_[A-Za-z0-9_]+\b")
-_CLI_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_-])--[A-Za-z][A-Za-z0-9_-]*\b")
+_CLI_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_-])--?[A-Za-z][A-Za-z0-9_-]*\b")
+
+
+def _is_path_token(tok):
+    if "/" not in tok or _NUMERIC_RATIO_RE.match(tok) or _RATE_RE.match(tok) or not _PATH_TOKEN_RE.match(tok):
+        return False
+    if tok.startswith(("/", "~/", "./", "../", ".")) or tok.endswith("/") or tok.count("/") >= 2:
+        return True
+    parts = tok.split("/")
+    if parts[0].lower() in _PATH_PREFIXES:
+        return True
+    return any(re.search(r"[._0-9]", p) for p in parts)
 
 
 def top_answer_forbidden_tokens(body):
-    """Backticks, slash paths, code/data filenames, test_ identifiers, and --flags in the top answer."""
+    """Backticks, slash paths, code/data filenames, test_ identifiers, and CLI flags in the top answer."""
     text = "\n".join(_answer_lines(body))
     if not text:
         return []
@@ -116,7 +129,7 @@ def top_answer_forbidden_tokens(body):
     for m in re.finditer(r"[^\s()\[\]<>]+", masked):
         raw = m.group(0)
         tok = raw.strip(".,;:\"'*")
-        if "/" in tok and not _NUMERIC_RATIO_RE.match(tok) and not _RATE_RE.match(tok) and _PATH_TOKEN_RE.match(tok):
+        if _is_path_token(tok):
             hits.append((m.start(), tok))
             mask(m.start(), m.end())
 
