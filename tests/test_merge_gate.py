@@ -539,7 +539,7 @@ def test_ci_checks_match_check_workflow_jobs():
     from scripts.merge_gate import CI_JOBS
 
     wf = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github/workflows/check.yml").read_text())
-    assert CI_JOBS == set(wf["jobs"])
+    assert CI_JOBS == {job.get("name", k) for k, job in wf["jobs"].items()}
 
 
 def test_gate_ignores_own_cancelled_run_reproducing_181(monkeypatch):
@@ -707,3 +707,59 @@ def test_gate_ignores_same_name_test_job_from_other_workflow(monkeypatch):
     mg.main("o/r", 31)
     assert any("context=merge-gate" in s and "state=pending" in s for s in statuses)
     assert fake2.deleted_label()
+
+
+def test_gate_main_handles_actions_api_error_and_custom_job_display_name(monkeypatch):
+    import subprocess
+    import scripts.merge_gate as mg
+
+    statuses = []
+    mode = "jobs_error"
+
+    class ApiFailureFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            path = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if "actions/runs?head_sha=abc" in path:
+                if mode == "runs_error":
+                    raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 502")
+                return [{"workflow_runs": [
+                    {"id": 7, "name": "check", "path": ".github/workflows/check.yml", "check_suite_id": 100, "status": "completed", "event": "push"},
+                ]}]
+            if path.endswith("/actions/runs/7/jobs"):
+                if mode == "jobs_error":
+                    raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 502")
+                return [{"jobs": [{"name": "Pytest suite", "status": "completed", "conclusion": "success"}]}]
+            if "check-runs" in path:
+                return [{"check_runs": [
+                    {"name": "test", "status": "completed", "conclusion": "success", "check_suite": {"id": 100}},
+                    {"name": "test", "status": "completed", "conclusion": "failure", "check_suite": {"id": 999}},
+                ]}]
+            if len(a) >= 2 and a[1] == "repos/o/r/statuses/abc":
+                statuses.append(a[2:])
+                return {}
+            return super().__call__(*a, data=data)
+
+    # 1. /jobs error falls back to suite-matched check-runs and ignores unrelated suite 999.
+    fake = ApiFailureFake([True])
+    monkeypatch.setattr(mg, "gh", fake)
+    mg.main("o/r", 31)
+    assert not fake.deleted_label()
+    assert any("context=merge-gate" in s and "state=success" in s for s in statuses)
+
+    # 2. Custom job display name inside check.yml is accepted.
+    statuses.clear()
+    mode = "display_name"
+    fake_display = ApiFailureFake([True])
+    monkeypatch.setattr(mg, "gh", fake_display)
+    mg.main("o/r", 31)
+    assert not fake_display.deleted_label()
+    assert any("context=merge-gate" in s and "state=success" in s for s in statuses)
+
+    # 3. /actions/runs error removes stale merge-ready and marks merge-gate pending.
+    statuses.clear()
+    mode = "runs_error"
+    fake_err = ApiFailureFake([True])
+    monkeypatch.setattr(mg, "gh", fake_err)
+    mg.main("o/r", 31)
+    assert fake_err.deleted_label()
+    assert any("context=merge-gate" in s and "state=pending" in s for s in statuses)

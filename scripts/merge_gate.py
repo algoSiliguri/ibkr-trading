@@ -35,22 +35,24 @@ def _is_check_workflow(run):
 
 
 def ci_checks(checks, workflow_runs=None):
-    """Only `test` check runs belonging to `.github/workflows/check.yml`, ignoring `merge-gate` (`gate`, `gate (N)`, `gate-targets`) and other workflows."""
+    """Only check runs belonging to `.github/workflows/check.yml`, ignoring `merge-gate` (`gate`, `gate (N)`, `gate-targets`) and other workflows."""
     if workflow_runs is None:
         return [c for c in checks if c.get("name") in CI_JOBS]
     suites = {r["check_suite_id"] for r in workflow_runs
               if _is_check_workflow(r) and r.get("check_suite_id") is not None}
     if not suites and any(_is_check_workflow(r) and "check_suite_id" not in r for r in workflow_runs):
         return [c for c in checks if c.get("name") in CI_JOBS]
-    return [c for c in checks if c.get("name") in CI_JOBS and (c.get("check_suite") or {}).get("id") in suites]
+    return [c for c in checks if (c.get("check_suite") or {}).get("id") in suites]
 
 
-def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(), result_proof=(), workflow_runs=None):
+def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(), result_proof=(),
+         workflow_runs=None, ci_errors=(), checks_verified=False):
     """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable, the PR's risk flags,
     top answer kind, AC evidence reasons, result proof reasons) -> reasons it is not ready."""
-    checks = ci_checks(checks, workflow_runs)
+    if not checks_verified:
+        checks = ci_checks(checks, workflow_runs)
     flags = {risk_class} if isinstance(risk_class, str) else set(risk_class or ())
-    reasons = [] if checks else ["CI has not run on this commit"]
+    reasons = list(ci_errors) if ci_errors else ([] if checks else ["CI has not run on this commit"])
     if mergeable is False:
         reasons.append("conflicts with main")
     elif mergeable is None:
@@ -71,6 +73,7 @@ def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(
 
 def _is_pending_reason(reason, codex):
     return (reason == "CI has not run on this commit"
+            or reason == "GitHub Actions CI status could not be read"
             or reason == "GitHub has not finished checking for conflicts"
             or reason.endswith("still running")
             or (codex[0] == "pending" and reason == codex[1]))
@@ -314,32 +317,45 @@ def sync_status_comment(repo, pr, head, comments, state, reasons):
 
 
 def _head_checks(repo, head):
-    """CI `test` runs from `.github/workflows/check.yml` for `head`."""
-    runs_pages = gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs?head_sha={head}")
+    """-> (CI runs from `.github/workflows/check.yml` for `head`, API error reasons)."""
+    try:
+        runs_pages = gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs?head_sha={head}")
+    except subprocess.CalledProcessError:
+        return [], ["GitHub Actions CI status could not be read"]
     if runs_pages is not None:
         workflow_runs = [r for page in runs_pages for r in page.get("workflow_runs", [])]
         check_runs = [r for r in workflow_runs if _is_check_workflow(r)]
         if not check_runs:
-            return []
-        jobs, missing_jobs_api = [], False
+            return [], []
+        jobs, fallback_to_suites = [], False
         for r in check_runs:
-            job_pages = gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs/{r['id']}/jobs")
-            if job_pages is None:
-                missing_jobs_api = True
+            try:
+                job_pages = gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs/{r['id']}/jobs")
+            except subprocess.CalledProcessError:
+                fallback_to_suites = True
                 break
-            run_jobs = [j for page in job_pages for j in page.get("jobs", []) if j.get("name") in CI_JOBS]
+            if job_pages is None:
+                fallback_to_suites = True
+                break
+            run_jobs = [j for page in job_pages for j in page.get("jobs", [])]
             if run_jobs:
                 jobs.extend(run_jobs)
             elif r.get("status") != "completed":
                 jobs.append({"name": "test", "status": r.get("status"), "conclusion": r.get("conclusion")})
-        if not missing_jobs_api:
-            return jobs
+        if not fallback_to_suites:
+            return jobs, []
+        try:
+            raw = [r for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs")
+                   for r in page["check_runs"]]
+        except subprocess.CalledProcessError:
+            return [], ["GitHub Actions CI status could not be read"]
+        return ci_checks(raw, workflow_runs), []
+    try:
         raw = [r for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs")
                for r in page["check_runs"]]
-        return ci_checks(raw, workflow_runs)
-    raw = [r for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs")
-           for r in page["check_runs"]]
-    return ci_checks(raw)
+    except subprocess.CalledProcessError:
+        return [], ["GitHub Actions CI status could not be read"]
+    return ci_checks(raw), []
 
 
 def main(repo, pr):
@@ -353,7 +369,7 @@ def main(repo, pr):
         return
     head = p["head"]["sha"]
     # Both the push run and the pull_request run (which tests the merge commit) report on the head SHA.
-    checks = _head_checks(repo, head)
+    checks, ci_errors = _head_checks(repo, head)
     comments = [c for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments") for c in page]
     codex = verdict(head, latest_state(comments))
     files = [x for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page
@@ -361,7 +377,7 @@ def main(repo, pr):
     flags = risk_flags(files)
     proof_reasons = result_proof(repo, p, head, files, checks) if "changes results" in flags else []
     reasons = gate(checks, codex, p["mergeable"], flags, answer_kind(p["body"]),
-                   evidence(repo, p, head, files, checks), proof_reasons)
+                   evidence(repo, p, head, files, checks), proof_reasons, ci_errors=ci_errors, checks_verified=True)
     state, desc = gate_status(checks, codex, p["mergeable"], reasons)
     gh("api", f"repos/{repo}/statuses/{head}", "-f", f"state={codex[0]}",
        "-f", "context=codex-review", "-f", f"description={codex[1][:140]}")
