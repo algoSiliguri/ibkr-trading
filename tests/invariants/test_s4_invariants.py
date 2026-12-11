@@ -21,7 +21,7 @@ from hypothesis import event, given, settings
 from hypothesis import strategies as st
 
 import research.etf_dip as E
-from research.etf_dip import (GROUP_OF, UNIVERSE, Signal, Trade, as_traded, find_signals, simulate_as_traded,
+from research.etf_dip import (GROUP_OF, UNIVERSE, Signal, Trade, TradeGap, as_traded, find_signals, simulate_as_traded,
                               simulate_trades)
 from research.trades import load_costs
 from tests.invariants.bar_builder import make_bar, rebuild
@@ -53,9 +53,11 @@ def daily(session, o, h, low, c, volume=BASE):
                     *(D(str(x)) for x in (o, h, low, c)), volume=D(volume))
 
 
-def world(drop=24, huge=31, dv=0, after=None, adj_shift=0, funds=(FUNDS[0],)):
+def world(drop=24, huge=31, dv=0, after=None, adj_shift=0, funds=(FUNDS[0],), adj_after=None, tie=False):
     """(actual, adjusted) as {symbol: [bars]}. `after` maps symbol -> {r: (o, h, low, c)} for r >= 1 (default: flat at
-    T's close). `dv` shares over the exact $10M-a-session average ($200M over 20 sessions)."""
+    T's close). `dv` shares over the exact $10M-a-session average ($200M over 20 sessions). `adj_after` overrides
+    `after` for the adjusted bars only. `tie` swaps today's +-2% swings for exact ones and repeats the identical 20
+    swings once in the history, so one earlier volatility equals today's to the last bit."""
     close_t = 101 - drop
     extra = (200_000_000 - BASE * (1800 + 100 - drop + close_t)) // 100 + dv
     actual, adjusted = {}, {}
@@ -65,17 +67,23 @@ def world(drop=24, huge=31, dv=0, after=None, adj_shift=0, funds=(FUNDS[0],)):
             rows[r] = ((100, 101, 99, 100) if r <= -2 else (100, 100, 100 - drop, 100 - drop) if r == -1 else
                        (100 - drop, close_t, 100 - drop, close_t) if r == 0 else (close_t,) * 4)
         rows.update((after or {}).get(sym, {}))
+        rows_j = {**rows, **(adj_after or {}).get(sym, {})}
         a, j = [], []
         for r, (o, h, low, c) in rows.items():
             v = BASE + (extra if r == -10 else 0)
             a.append(daily(day(r), o, h, low, c, v))
+            o, h, low, c = rows_j[r]
             s = adj_shift if r <= 0 else 0
             j.append(daily(day(r), o + s, h + s, low + s, c + s, v))
         actual[sym], adjusted[sym] = a, j
-    spy, price = [], 100.0
+    spy, price, base = [], 100.0, None
     for r in range(-300, AFTER + 1):
         if -252 <= r < -252 + huge:
             price *= math.exp(0.5 if (r + 252) % 2 == 0 else -0.5)
+        elif tie and (-19 <= r <= 0 or -150 <= r <= -131):
+            base = base or price  # the flat level after the huge swings
+            start = -19 if r >= -19 else -150
+            price = round(base * 1.02, 8) if (r - start) % 2 == 0 else base
         elif -19 <= r <= 0:
             price *= math.exp(0.02 if (r + 19) % 2 == 0 else -0.02)
         price = round(price, 8)
@@ -164,6 +172,22 @@ def test_i1_a_trade_is_decided_only_by_bars_up_to_its_exit_session(variant, mk):
     event(f"trades: {min(len(r.trades), 2)}")
 
 
+@FEW
+@given(high=st.integers(76, 95), low=st.integers(71, 76), close=st.integers(71, 95))
+def test_i1_a_target_fill_ignores_the_exit_sessions_later_prices(variant, high, low, close):
+    """The target exits at session 3's open (76): its high, low and close are not known then."""
+    costs = load_costs(variant.id)
+    base = {r: (73,) * 4 for r in range(1, AFTER + 1)}
+    base[2] = (77, 83, 77, 83)  # beats the 82.5 average: exit at day 3's open
+    a, j = world(after={"XLF": {**base, 3: (76, 76, 76, 76)}})
+    (s,) = find_signals(a, j, costs, span=(T, T)).signals
+    (t,) = simulate_trades(a, j, [s], costs).trades
+    assert (t.exit_reason, t.exit_session) == ("target", day(3))
+    a2, j2 = world(after={"XLF": {**base, 3: (76, max(high, close), min(low, close), close)}})
+    (u,) = simulate_trades(a2, j2, [s], costs).trades
+    assert u == t
+
+
 # --- I3 conservation --------------------------------------------------------------------------------------------
 
 
@@ -182,6 +206,17 @@ def test_i3_every_signal_has_exactly_one_outcome_and_every_fund_day_and_bar_is_a
     assert all(x.reason for x in (*r.skipped_signals, *r.gaps, *r.open_at_end, *sc.excluded))
     days = [(s.symbol, s.session) for s in sc.signals] + [(e.symbol, e.session) for e in sc.excluded]
     assert len(set(days)) == len(days)  # a fund-day is a signal or excluded, never both
+    unusable = {}  # per fund: sessions with no single bar with an open, in either series
+    for sym in FUNDS:
+        bad = set()
+        for series in (actual, adjusted):
+            seen = [_day(b) for b in series[sym]]
+            bad |= {d for d in SESSIONS if seen.count(d) != 1}
+            bad |= {_day(b) for b in series[sym] if b.open is None}
+        unusable[sym] = bad
+    expected = {(sym, d) for sym in FUNDS for d in in_span
+                if unusable[sym] & set(SESSIONS[SESSIONS.index(d) - 20:SESSIONS.index(d) + 1])}
+    assert {(e.symbol, e.session) for e in sc.excluded} == expected  # every broken 21-session lookback is reported
     for name, series in (("actual", actual), ("adjusted", adjusted)):
         for sym in FUNDS:
             seen = [_day(b) for b in series[sym]]
@@ -275,6 +310,19 @@ def test_i4_higher_commission_keeps_the_same_trades_and_lowers_every_net_r(varia
     assert all(q.net_r < p.net_r for p, q in zip(x.trades, y.trades))
 
 
+@FEW
+@given(mk=markets(defects=False), extra=st.integers(1, 5))
+def test_i4_a_higher_per_share_commission_alone_lowers_every_net_r(variant, mk, extra):
+    """The minimum stays put and the rate rises until it sets the fee, so a flat-minimum engine would not move."""
+    base_costs = load_costs(variant.id)
+    worse = replace(base_costs, commission_per_share=base_costs.commission_per_share + extra)
+    sc, x = run(mk, variant, base_costs)
+    sc_worse, y = run(mk, variant, worse)
+    assert sc_worse.signals == sc.signals
+    assert [_shape(t) for t in x.trades] == [_shape(t) for t in y.trades]
+    assert all(q.commission > p.commission and q.net_r < p.net_r for p, q in zip(x.trades, y.trades))
+
+
 # --- I5 boundaries -------------------------------------------------------------------------------------------------
 
 
@@ -287,6 +335,9 @@ def test_i5_code_constants_are_the_rules_in_the_strategy_file(variant):
         assert found, f"the strategy file no longer states {pattern!r}: the invariants need the rule restated"
         return int(found.group(1))
     assert len(UNIVERSE) == num(r"\((\d+) funds, fixed\)")
+    listed = {name: tuple(x.strip() for x in funds.split(","))
+              for name, funds in re.findall(r"^- \*\*([^*:]+):\*\* ([A-Z, ]+)\.$", text, re.M)}
+    assert listed == E.GROUPS and "XLRE" not in UNIVERSE  # the same funds in the same groups, not just as many
     assert E.VOL_DAYS == num(r"r_\{T−(\d+)\}\.\.r_T") + 1
     assert E.VOL_HISTORY == num(r"σ_\{T−(\d+)\}")
     assert E.VOL_MIN_AT_OR_BELOW == num(r"at least (\d+) of")
@@ -308,6 +359,16 @@ def test_i5_rsi_must_be_strictly_below_10(variant, drop):
     """RSI(2) = 200 / (2 + drop): 10 at drop 18 exactly."""
     a, j = world(drop=drop)
     assert bool(find_signals(a, j, load_costs(variant.id), span=(T, T)).signals) == (drop > 18)
+
+
+@FEW
+@given(huge=st.integers(29, 33))
+def test_i5_a_tied_volatility_counts_towards_the_202(variant, huge):
+    """One earlier window repeats today's 20 returns exactly, so at 31 huge swings the 202nd window qualifies only by
+    equality: `<` instead of `<=` would switch stress off."""
+    a, j = world(huge=huge, tie=True)
+    sc = find_signals(a, j, load_costs(variant.id), span=(T, T))
+    assert bool(sc.signals) == (233 - huge >= 202) == bool(sc.stress_days)
 
 
 @FEW
@@ -365,11 +426,38 @@ def test_i5_the_target_needs_a_close_strictly_above_the_adjusted_5_session_avera
 
 
 @FEW
+@given(delta=st.integers(-3, 3))
+def test_i5_the_target_reads_adjusted_closes_not_actual_ones(variant, delta):
+    """On session 2 the adjusted close sits on one side of the 82.5 average and the actual close on the other."""
+    costs = load_costs(variant.id)
+    adj_close = D("82.5") + delta * CENT
+    actual_row = (77, 77, 74, 75) if delta > 0 else (77, 90, 77, 90)
+    a, j = world(after={"XLF": {**{r: (73,) * 4 for r in range(1, AFTER + 1)}, **SLIDE, 2: actual_row}},
+                 adj_after={"XLF": {2: (77, 90, 77, adj_close)}})
+    (s,) = find_signals(a, j, costs, span=(T, T)).signals
+    (t,) = simulate_trades(a, j, [s], costs).trades
+    assert (t.exit_reason, t.exit_session) == (("target", day(3)) if delta > 0 else ("time", day(5)))
+
+
+@FEW
 @given(close5=st.integers(71, 95))
 def test_i5_session_5_closes_the_trade_whatever_the_target_says_and_none_reaches_session_6(variant, close5):
     r = _worked(variant, {5: (74, max(95, close5), min(73, close5), close5)})
     (t,) = r.trades
     assert (t.exit_session, t.exit_reason) == (day(5), "time") and not r.open_at_end and not r.gaps
+    five = day(5)
+    assert t.exit_time == datetime(five.year, five.month, five.day, 16, tzinfo=NEW_YORK)  # the close, not the open
+    assert t.exit_price == D(close5) - load_costs(variant.id).slippage_per_share
+
+
+@FEW
+@given(over=st.integers(-3, 3))
+def test_i5_on_session_5_the_stop_is_checked_before_the_time_exit(variant, over):
+    r = _worked(variant, {5: (74, 95, D(70) + over * CENT, 90)})
+    (t,) = r.trades
+    slip = load_costs(variant.id).slippage_per_share
+    assert (t.exit_session, t.exit_reason) == (day(5), "stop" if over <= 0 else "time")
+    assert t.exit_price == (D(70) if over <= 0 else D(90)) - slip
 
 
 @FEW
@@ -408,3 +496,30 @@ def test_i5_as_traded_takes_at_most_2_new_a_day_6_open_and_2_per_group_lowest_rs
         for c, why in at.skipped:
             if c.entry_session == d and "new entries" in why:
                 assert len(todays) == 2 and all(rank(t) < rank(c) for t in todays)
+
+
+def _as_traded_taking(taken, candidates):
+    at = as_traded([*taken, *candidates])
+    return {t.signal.symbol for t in at.trades}, {t.signal.symbol: why for t, why in at.skipped}
+
+
+def test_i5_the_sixth_open_slot_and_the_second_group_slot_are_still_filled(variant):
+    """Five open (one per group, sizes 1-1-1-1-1) leave exactly one total slot: the lowest RSI, alphabetical on a tie,
+    takes it and the next is refused for the total. XLY and DIA tie, and are offered in reverse alphabetical order."""
+    five = [_held(0, 1, "SPY"), _held(1, 1, "XLB"), _held(0, 2, "EWO"), _held(1, 2, "EWA"), _held(0, 3, "EWC")]
+    took, refused = _as_traded_taking(five, [_held(3, 4, "XLY"), _held(3, 4, "DIA")])
+    assert took == {"SPY", "XLB", "EWO", "EWA", "EWC", "DIA"}  # DIA is the sixth: the 6-open limit is inclusive
+    assert "6 positions already open" in refused["XLY"]
+    at = as_traded([_held(0, 1, "SPY"), _held(0, 2, "MDY"), _held(0, 3, "DIA")])
+    assert {t.signal.symbol for t in at.trades} == {"SPY", "MDY"}  # the second slot in a group is open, the third not
+    assert "in group US broad" in dict((t.signal.symbol, why) for t, why in at.skipped)["DIA"]
+
+
+@FEW
+@given(d=st.integers(3, 6))
+def test_i5_a_gap_trade_holds_its_slots_through_session_5(variant, d):
+    gap_signal = Signal("SPY", day(0), D(80), D(1), D(2), D(76), 25, D(90))
+    gap = TradeGap(gap_signal, day(3), "no bar", day(1), day(5))
+    at = as_traded([_held(0, 2, "MDY"), _held(2, d, "IWM")], gaps=[gap])  # US broad holds SPY (gap) and MDY
+    taken = {t.signal.symbol for t in at.trades}
+    assert ("IWM" in taken) == (d == 6)  # refused through session 5, admitted when the gap's slot frees on day 6
