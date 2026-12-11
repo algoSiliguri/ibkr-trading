@@ -860,3 +860,41 @@ def test_send_notification_uses_terminal_notifier_or_osascript_and_raises_on_err
     with pytest.raises(RuntimeError, match="exited 1"):
         run_job._send_notification("Title", "Msg")
 
+
+
+def test_committed_allowlist_resolves_etf_daily_bars_with_pinned_end_date(tmp_path):
+    from scripts import run_job
+
+    state, started = run_job.start_job(
+        issue=174,
+        target="etf-daily-bars",
+        cwd=tmp_path,
+        state_dir=tmp_path / "state",
+        end_date="2026-12-04",
+        now=NOW,
+        spawn_supervisor=False,
+    )
+    assert started is True
+    assert state["argv"] == [
+        "uv", "run", "python", "-m", "barstore.etf_daily_run",
+        "--port", "4002", "--end", "2026-12-04",
+    ]
+
+
+def test_committed_allowlist_keeps_daily_bars_unchanged_beside_etf_daily_bars():
+    """#174 AC1: adding etf-daily-bars leaves the existing daily-bars target exactly as it was."""
+    import json
+    from pathlib import Path
+
+    allow = json.loads((Path(__file__).resolve().parent.parent / "scripts" / "run_allowlist.json").read_text())
+    assert set(allow) == {"daily-bars", "etf-daily-bars"}
+    assert allow["daily-bars"] == {
+        "command": ["uv", "run", "python", "-m", "barstore.daily_run"],
+        "args": ["--port", "4002"],
+        "end_date_flag": "--end",
+    }
+    assert allow["etf-daily-bars"] == {
+        "command": ["uv", "run", "python", "-m", "barstore.etf_daily_run"],
+        "args": ["--port", "4002"],
+        "end_date_flag": "--end",
+    }
