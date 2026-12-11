@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -311,9 +313,22 @@ def _pytest_bash_blocks(node):
         yield from _pytest_bash_blocks(child)
 
 
-def test_archon_pytest_runs_fail_on_skipped_tests():
-    """A skipped or xfailed test must fail Archon's test loops as it does in GitHub CI (ADR 0003)."""
+@pytest.mark.allow_exec("bash")
+def test_archon_pytest_runs_fail_on_skipped_tests(tmp_path):
+    """Each pytest in Archon's loops receives CI=1, so a skip fails the loop as in GitHub CI (ADR 0003)."""
+    import os
+    import subprocess
     import yaml
+
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    seen = tmp_path / "seen"
+    (stubs / "uv").write_text(f'#!/bin/sh\necho "CI=${{CI-unset}}" >> {seen}\n')
+    (stubs / "archon").write_text("#!/bin/sh\nexit 0\n")
+    for f in stubs.iterdir():
+        f.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in ("CI", "PYTEST_ADDOPTS")}
+    env["PATH"] = f"{stubs}:{env['PATH']}"
 
     found = []
     for name in ("build-ticket.yaml", "update-skills.yaml"):
@@ -321,8 +336,12 @@ def test_archon_pytest_runs_fail_on_skipped_tests():
         for node in wf["nodes"]:
             for node_id, bash in _pytest_bash_blocks(node):
                 found.append(node_id)
-                assert "export CI=1" in bash, f"{name}:{node_id} runs pytest without CI=1"
-                assert bash.index("export CI=1") < bash.index("uv run pytest"), f"{name}:{node_id} sets CI=1 after pytest"
+                artifacts = tmp_path / f"{name}-{node_id}"
+                artifacts.mkdir()
+                seen.write_text("")
+                subprocess.run(["bash", "-c", bash], env={**env, "ARTIFACTS_DIR": str(artifacts)},
+                               cwd=tmp_path, check=True, capture_output=True)
+                assert seen.read_text().splitlines()[:1] == ["CI=1"], f"{name}:{node_id} ran pytest without CI=1"
     assert sorted(found) == ["retest-after-review", "test", "test-after-decision", "validate"]
 
 

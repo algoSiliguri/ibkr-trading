@@ -332,11 +332,14 @@ def render_weekly_plist(
     home = Path.home()
     path_env = f"/opt/homebrew/bin:{home / '.local' / 'bin'}:{home / '.bun' / 'bin'}:/usr/local/bin:/usr/bin:/bin"
     repo = shlex.quote(str(repo_root))
-    # Fast-forward the dedicated clone's main first; any failed step stops the chain so a stale or dirty clone never runs.
+    # Fast-forward the dedicated clone's main first. Any failed step stops the chain, so Archon starts only from a
+    # clean checkout whose HEAD is exactly origin/main (not stale, dirty, or ahead with local commits).
     cmd = " && ".join([
         f"git -C {repo} fetch -q origin main",
+        f'test -z "$(git -C {repo} status --porcelain)"',
         f"git -C {repo} checkout -q main",
         f"git -C {repo} merge -q --ff-only origin/main",
+        f'test "$(git -C {repo} rev-parse HEAD)" = "$(git -C {repo} rev-parse origin/main)"',
         f"archon workflow run update-skills --cwd {repo} --branch skill-update-weekly --no-wait",
     ])
     payload = {

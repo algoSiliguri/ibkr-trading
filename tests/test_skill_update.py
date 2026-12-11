@@ -186,21 +186,55 @@ def test_render_weekly_plist_produces_valid_launchd_xml(tmp_path):
     assert "--branch skill-update-weekly" in cmd
 
 
-def test_weekly_plist_fast_forwards_clone_main_before_running(tmp_path):
+def _weekly_clone(tmp_path, name):
+    bare = tmp_path / f"{name}.git"
+    subprocess.run(["git", "init", "--bare", "--initial-branch=main", "-q", str(bare)], check=True)
+    seed = tmp_path / f"{name}-seed"
+    subprocess.run(["git", "clone", "-q", str(bare), str(seed)], check=True)
+    cfg = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
+    (seed / "a.txt").write_text("1\n")
+    subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
+    subprocess.run(["git", *cfg, "-C", str(seed), "commit", "-qm", "one"], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-q", "origin", "main"], check=True)
+    clone = tmp_path / name
+    subprocess.run(["git", "clone", "-q", str(bare), str(clone)], check=True)
+    (seed / "a.txt").write_text("2\n")
+    subprocess.run(["git", *cfg, "-C", str(seed), "commit", "-qam", "two"], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-q", "origin", "main"], check=True)
+    return clone, cfg
+
+
+@pytest.mark.allow_exec("bash")
+@pytest.mark.parametrize("state", ["behind", "dirty", "ahead"])
+def test_weekly_plist_runs_archon_only_from_a_clean_current_main(tmp_path, state):
     sys.path.insert(0, str(ROOT / ".archon" / "scripts"))
+    import os
     import skill_update as su
 
-    repo = tmp_path / "repo"
-    plist = plistlib.loads(su.render_weekly_plist(repo, tmp_path / "logs").encode("utf-8"))
-    cmd = plist["ProgramArguments"][-1]
-    steps = [s.strip() for s in cmd.split("&&")]
-    assert steps[:3] == [
-        f"git -C {repo} fetch -q origin main",
-        f"git -C {repo} checkout -q main",
-        f"git -C {repo} merge -q --ff-only origin/main",
-    ]
-    assert steps[3].startswith("archon workflow run update-skills")
-    assert len(steps) == 4  # any failed git step stops the chain before Archon starts
+    clone, cfg = _weekly_clone(tmp_path, "clone")
+    if state == "dirty":
+        (clone / "a.txt").write_text("local edit\n")
+    if state == "ahead":
+        subprocess.run(["git", "-C", str(clone), "pull", "-q", "--ff-only"], check=True)
+        (clone / "b.txt").write_text("x\n")
+        subprocess.run(["git", "-C", str(clone), "add", "."], check=True)
+        subprocess.run(["git", *cfg, "-C", str(clone), "commit", "-qm", "local"], check=True)
+
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    ran = tmp_path / "archon-ran"
+    (stubs / "archon").write_text(f"#!/bin/sh\ntouch {ran}\n")
+    (stubs / "archon").chmod(0o755)
+    plist = plistlib.loads(su.render_weekly_plist(clone, tmp_path / "logs").encode("utf-8"))
+    env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"}
+    r = subprocess.run(["bash", "-c", plist["ProgramArguments"][-1]], env=env, capture_output=True, text=True)
+
+    head = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+    origin = subprocess.run(["git", "-C", str(clone), "rev-parse", "origin/main"], capture_output=True, text=True).stdout
+    if state == "behind":
+        assert r.returncode == 0 and ran.exists() and head == origin
+    else:
+        assert r.returncode != 0 and not ran.exists()
 
 
 def test_update_skills_workflow_contract():
@@ -213,6 +247,9 @@ def test_update_skills_workflow_contract():
     assert "main|master|HEAD" in prep
     assert "git show origin/main:skills-lock.json" in prep
     assert "git checkout origin/main -- skills-lock.json" in prep
+    # A reused weekly worktree is reset to the fetched main, refusing if it has uncommitted changes.
+    assert prep.index("git status --porcelain") < prep.index('git checkout -q -B "$cur" origin/main')
+    assert prep.index("git fetch -q origin main") < prep.index('git checkout -q -B "$cur" origin/main')
     assert "npx --yes skills install --frozen-lockfile -a claude-code" in prep
     assert "npx --yes skills update -p -y" in prep
     assert "skill_update.py diff" in prep
