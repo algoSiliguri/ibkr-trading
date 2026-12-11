@@ -17,7 +17,12 @@ Settled with the owner on 2026-12-11 (#171), before any Strategy #4 result exist
 - Daily log return `r_t = ln(C_t / C_{t−1})`.
 - Today's volatility `σ_T` is the sample standard deviation (n − 1) of `r_{T−19}..r_T`.
 - Stress is on at T when at least 202 of `σ_{T−252}..σ_{T−1}` are at or below `σ_T`.
-- It needs SPY closes from T−272. A missing SPY bar in that window means no stress that day, and the day is reported.
+- It uses SPY closes from T−272 when all are present. A missing SPY bar never gets filled and no return is bridged across it; it can only make stress harder to trigger:
+  - `σ_k` is valid only when all 21 SPY closes `k−20..k` are present and usable.
+  - Stress at T needs `σ_T` valid; otherwise the day is excluded and reported.
+  - Let V be the count of valid values among `σ_{T−252}..σ_{T−1}`. If V < 202 the day is excluded and reported as having fewer than 202 valid prior σ values.
+  - Otherwise stress is on when at least 202 of the valid prior values are at or below `σ_T`; invalid values never count.
+  - A session with 202 ≤ V < 252 is counted and reported as a partial-lookback session.
 
 **Signal** at T's close, all of:
 - Stress is on.
@@ -66,4 +71,5 @@ Uses `Daily verdict rules v2` in `PRODUCT.md` (settled 2026-12-11, #171, before 
 
 ## Strategy log
 
+- **Missing SPY bar only narrows stress, 2026-12-11 (#171, Option B).** Decided before any Strategy #4 result was computed: a gap invalidates only the σ values whose own 21-close window holds it, instead of switching stress off for 273 sessions.
 - **ETF panic dip-buying chosen as strategy #4, 2026-12-11 (#171).** Variant #1: buy a liquid ETF after a sharp short-term drop while SPY volatility is under stress, hold 1–5 sessions. Replaces parked Strategy #3.

@@ -44,7 +44,7 @@ STRESS_SYMBOL = "SPY"
 VOL_DAYS = 20  # log returns in one volatility value
 VOL_HISTORY = 252  # prior volatility values compared with today's
 VOL_MIN_AT_OR_BELOW = 202
-STRESS_SESSIONS = VOL_DAYS + VOL_HISTORY  # closes T-272..T are needed: 273 sessions
+STRESS_SESSIONS = VOL_DAYS + VOL_HISTORY  # closes T-272..T are all present only when no stress value is lost
 RSI_DAYS = 2
 RSI_WINDOW = 21  # closes T-20..T
 RSI_BELOW = 10
@@ -79,6 +79,9 @@ class Scan:
     ignored: tuple[tuple[str, date, str], ...]  # bars not used: (symbol, day, reason)
     fund_days: int
     stress_days: tuple[date, ...]  # sessions at which SPY stress is on
+    sigma_invalid_days: tuple[date, ...] = ()  # sessions excluded: today's σ has a missing SPY close in its window
+    few_prior_days: tuple[date, ...] = ()  # sessions excluded: fewer than 202 valid prior σ values
+    partial_lookback_days: tuple[date, ...] = ()  # sessions evaluated with 202 <= valid priors < 252
 
 
 @dataclass(frozen=True)
@@ -223,28 +226,29 @@ class _Series:
         return Fraction(50) if gain + loss == 0 else 100 * gain / (gain + loss)
 
 
-def _stress(spy: _Series) -> dict[int, tuple[bool | None, str | None]]:
-    """Per calendar index: (stress on, None), or (None, why it cannot be evaluated)."""
+def _stress(spy: _Series) -> dict[int, tuple[bool | None, str | None, bool]]:
+    """Per calendar index: (stress on, None, partial lookback), or (None, why it cannot be evaluated, False).
+    σ_k is valid only when all 21 closes k-20..k are usable; invalid prior values never count towards the 202."""
     n = len(spy.cal.days)
-    ret: list[float | None] = [None] * n
-    for k in range(1, n):
-        if spy.j[k] and spy.j[k - 1]:
-            ret[k] = math.log(float(spy.j[k].close) / float(spy.j[k - 1].close))
-    sigma: dict[int, float] = {}
-
-    def sig(i: int) -> float:
-        if i not in sigma:
-            sigma[i] = statistics.stdev(ret[i - VOL_DAYS + 1:i + 1])
-        return sigma[i]
-
-    out: dict[int, tuple[bool | None, str | None]] = {}
+    sigma: list[float | None] = [None] * n
+    for k in range(VOL_DAYS, n):
+        lo = k - VOL_DAYS
+        if lo >= spy.first and spy.jbad[k + 1] == spy.jbad[lo]:
+            rets = [math.log(float(spy.j[m].close) / float(spy.j[m - 1].close)) for m in range(lo + 1, k + 1)]
+            sigma[k] = statistics.stdev(rets)
+    out: dict[int, tuple[bool | None, str | None, bool]] = {}
     for i in range(n):
-        problem = spy.window_problem(i, STRESS_SESSIONS + 1, adjusted_only=True)
-        if problem:
-            out[i] = (None, f"SPY stress: {problem}")
-        else:
-            today = sig(i)
-            out[i] = (sum(1 for m in range(i - VOL_HISTORY, i) if sig(m) <= today) >= VOL_MIN_AT_OR_BELOW, None)
+        today = sigma[i]
+        if today is None:
+            out[i] = (None, f"SPY stress: today's volatility is invalid: a SPY close is missing or unusable among the "
+                            f"{VOL_DAYS + 1} sessions to {spy.cal.days[i]}", False)
+            continue
+        prior = [sigma[m] for m in range(max(i - VOL_HISTORY, 0), i) if sigma[m] is not None]
+        if len(prior) < VOL_MIN_AT_OR_BELOW:
+            out[i] = (None, f"SPY stress: fewer than {VOL_MIN_AT_OR_BELOW} valid prior σ values ({len(prior)})", False)
+            continue
+        on = sum(1 for v in prior if v <= today) >= VOL_MIN_AT_OR_BELOW
+        out[i] = (on, None, len(prior) < VOL_HISTORY)
     return out
 
 
@@ -262,6 +266,9 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
     stress = _stress(spy)
     in_span = [i for i, T in enumerate(cal.days) if T <= last and (not span or span[0] <= T <= span[1])]
     stress_days = tuple(cal.days[i] for i in in_span if stress[i][0])
+    sigma_invalid = tuple(cal.days[i] for i in in_span if stress[i][1] and "invalid" in stress[i][1])
+    few_prior = tuple(cal.days[i] for i in in_span if stress[i][1] and "fewer" in stress[i][1])
+    partial = tuple(cal.days[i] for i in in_span if stress[i][2])
     signals, excluded, ignored, fund_days = [], [], [], 0
     for sym in sorted(set(actual) | set(adjusted)):
         if sym not in GROUP_OF:  # the universe is fixed: other symbols are never scanned
@@ -296,7 +303,8 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
             average = sum((s.j[k].close for k in range(i - AVERAGE_DAYS + 1, i + 1)), Decimal(0)) / AVERAGE_DAYS
             signals.append(Signal(sym, T, s.a[i].close, Decimal(rsi.numerator) / Decimal(rsi.denominator), atr,
                                   s.a[i].close - STOP_ATRS * atr, shares, average))
-    return Scan(tuple(signals), tuple(excluded), tuple(ignored), fund_days, stress_days)
+    return Scan(tuple(signals), tuple(excluded), tuple(ignored), fund_days, stress_days,
+                sigma_invalid, few_prior, partial)
 
 
 # --- trades --------------------------------------------------------------------------------------------------

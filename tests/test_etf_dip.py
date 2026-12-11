@@ -169,10 +169,52 @@ def test_missing_bar_in_the_funds_lookback_excludes_the_day_and_reports_it():
     assert len(World(fund_gap={-21}).scan().signals) == 1  # one session outside the lookback
 
 
-def test_missing_spy_bar_in_its_272_session_window_excludes_the_day_and_reports_it():
-    s = World(spy_gap={-272}).scan()
-    assert s.signals == () and any(x.symbol == FUND and x.session == T and "SPY" in x.reason for x in s.excluded)
-    assert len(World(spy_gap={-273}).scan().signals) == 1
+def test_a_missing_spy_bar_excludes_only_the_sessions_whose_own_21_close_window_holds_it():
+    w = World(spy_gap={-25})
+    s = find_signals(w.actual, w.adjusted, COSTS, span=(w.day(-30), T))
+    assert s.sigma_invalid_days == tuple(w.day(r) for r in range(-25, -4))  # 21 sessions, not 273
+    assert s.few_prior_days == ()
+    assert {e.session for e in s.excluded if e.symbol == FUND} == set(s.sigma_invalid_days)
+    assert all("SPY" in e.reason for e in s.excluded)
+    assert w.scan().partial_lookback_days == (T,) and w.scan().sigma_invalid_days == ()  # T is evaluated, not excluded
+
+
+def test_an_invalid_prior_volatility_is_never_counted_as_at_or_below_today_so_a_gap_cannot_switch_stress_on():
+    # 32 huge returns: 201 at or below. A gap inside the block invalidates only above-today values.
+    assert World(huge=32, spy_gap={-252}).scan().signals == ()
+    # 31 huge returns: 202 at or below. A gap at -100 invalidates 21 of them (σ_{-100..-80}): 181 left, not 202.
+    assert World(huge=31, spy_gap={-100}).scan().signals == ()
+    assert T not in World(huge=31, spy_gap={-100}).scan().stress_days
+
+
+def test_exactly_202_valid_priors_at_or_below_gives_stress_and_201_does_not_even_with_a_gap():
+    on, off = World(huge=31, spy_gap={-252}).scan(), World(huge=32, spy_gap={-252}).scan()
+    assert len(on.signals) == 1 and T in on.stress_days  # 231 valid priors, 202 at or below
+    assert off.signals == () and T not in off.stress_days  # 201
+    assert on.partial_lookback_days == (T,) and off.partial_lookback_days == (T,)
+
+
+def test_201_valid_priors_is_excluded_and_reported_and_202_is_evaluated_as_partial_lookback():
+    ok = World(spy_gap=set(range(-80, -50))).scan()  # σ_{-80..-31} invalid: 50, so V = 202
+    assert ok.partial_lookback_days == (T,) and ok.few_prior_days == () and ok.sigma_invalid_days == ()
+    assert not any(e.symbol == FUND for e in ok.excluded)
+    bad = World(spy_gap=set(range(-80, -49))).scan()  # 51 invalid: V = 201
+    assert bad.few_prior_days == (T,) and bad.partial_lookback_days == () and bad.signals == ()
+    assert any(e.symbol == FUND and e.session == T and "fewer than 202 valid prior" in e.reason for e in bad.excluded)
+
+
+def test_a_gap_in_todays_own_window_excludes_the_day_and_reports_it():
+    s = World(spy_gap={-20}).scan()
+    assert s.signals == () and s.sigma_invalid_days == (T,)
+    assert any(e.symbol == FUND and e.session == T and "SPY" in e.reason for e in s.excluded)
+    assert World(spy_gap={-21}).scan().sigma_invalid_days == ()  # one session outside today's 21 closes
+
+
+def test_with_no_gaps_the_result_is_the_old_rule_and_nothing_is_reported():
+    for huge, expect in ((31, 1), (32, 0)):
+        s = World(huge=huge).scan()
+        assert len(s.signals) == expect and (T in s.stress_days) == bool(expect)
+        assert s.sigma_invalid_days == s.few_prior_days == s.partial_lookback_days == () and s.excluded == ()
 
 
 # --- entry ---------------------------------------------------------------------------------------------------
