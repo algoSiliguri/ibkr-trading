@@ -56,12 +56,21 @@ def test_pooled_missing_bars_over_one_percent_is_no_verdict():
     assert v.decide(GOOD, GOOD_AT, {"missing_bar_share": 0.01})["verdict"] == "Edge"
 
 
-@pytest.mark.parametrize("change", [{"average_r": 0.09}, {"ci_low": 0.0}, {"average_r_at_0_02": 0.0}])
-@pytest.mark.parametrize("at", [GOOD_AT, {"max_drawdown_r": 20.5, "longest_losing_streak": 13}])
-def test_edge_failures_match_v1(change, at):
+BAD_AT = {"max_drawdown_r": 20.5, "longest_losing_streak": 13}
+AT_FAILURES = ["as-traded max drawdown 20.500R is above 20R", "as-traded longest losing streak 13 is above 12"]
+
+
+@pytest.mark.parametrize("change, failure", [
+    ({"average_r": 0.09}, "average net R 0.090 is below +0.10"),
+    ({"ci_low": 0.0}, "95% CI lower bound 0.000 is not above 0"),
+    ({"average_r_at_0_02": 0.0}, "average net R at $0.02/share 0.000 is not above 0"),
+])
+@pytest.mark.parametrize("at, at_failures", [(GOOD_AT, []), (BAD_AT, AT_FAILURES)])
+def test_edge_failures_match_v1(change, failure, at, at_failures):
+    """Expected failures are written out by hand from the v1 edge rule, not computed by the shared function."""
     d = v.decide({**GOOD, **change}, at, OK_DATA)
-    assert d["verdict"] == "No edge" and d["edge_rule_failures"] == s2.edge_failures({**GOOD, **change}, at)
-    assert d["edge_rule_failures"][0] == d["rule"]
+    assert d["verdict"] == "No edge" and d["edge_rule_failures"] == [failure, *at_failures]
+    assert d["rule"] == failure
 
 
 def test_drawdown_limit_is_inclusive_at_20r_and_streak_at_12():
