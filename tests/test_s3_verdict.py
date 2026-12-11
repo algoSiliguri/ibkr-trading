@@ -139,6 +139,22 @@ def test_unservable_member_days_are_listed_and_fill_in_adds_minus_one_r():
     assert s["today_list"]["symbols"] == 2
 
 
+def test_missing_bar_share_is_over_servable_member_days_not_all_member_days():
+    # 99 development sessions: XYZ (servable) is missing 1 of its 99 member-days; GONE (unservable) adds 99 more.
+    # 1 / 99 = 1.010% of servable member-days blocks the verdict; dividing by all 198 member-days (0.505%) would not.
+    actual, adjusted = market()
+    last = SESSIONS[SESSIONS.index(HELDOUT) - 1]
+    span = (SESSIONS[SESSIONS.index(last) - 98], last)
+    gap = SESSIONS[SESSIONS.index(T) - 50]
+    for bars in (actual["XYZ"], adjusted["XYZ"]):
+        bars[:] = [b for b in bars if b.date.astimezone(ET).date() != gap]
+    rep = run(actual, adjusted, SPELLS + [("GONE", None, None)], {"GONE": "no security definition"}, span=span)
+    d = rep["data"]
+    assert (d["member_days"], d["servable_member_days"], d["missing_bar_member_days"]) == (198, 99, 1)
+    assert d["missing_bar_share"] == pytest.approx(1 / 99)
+    assert rep["verdict"]["verdict"] == "No verdict" and rep["verdict"]["rule"].startswith("data: missing daily bars")
+
+
 def test_held_out_bars_are_refused():
     actual, adjusted = market()
     actual["XYZ"].append(daily(HELDOUT, 100, 101, 99, 100))
