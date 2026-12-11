@@ -1,0 +1,436 @@
+{
+  "kind": "pool",
+  "strategy": 4,
+  "variant": 4,
+  "variants_tried": 1,
+  "period": "development",
+  "span": [
+    "2002-01-02",
+    "2023-12-08"
+  ],
+  "heldout_start": "2023-12-10",
+  "heldout_run": false,
+  "bootstrap": {
+    "resamples": 10000,
+    "seed": 20251205,
+    "confidence": 0.95
+  },
+  "pool": {
+    "long": {
+      "verdict": "No edge",
+      "decision": "No edge",
+      "average_r": -0.09615818101247484,
+      "ci_low": -0.21345536392748024,
+      "trades": 1926
+    },
+    "short": {
+      "verdict": "Not traded",
+      "decision": "Not traded",
+      "average_r": null,
+      "ci_low": null,
+      "trades": 0
+    }
+  },
+  "verdict": {
+    "verdict": "No edge",
+    "rule": "average net R -0.096 is below +0.10",
+    "all_rules": [
+      "average net R -0.096 is below +0.10",
+      "95% CI lower bound -0.213 is not above 0",
+      "average net R at $0.02/share -0.113 is not above 0",
+      "as-traded max drawdown 48.550R is above 20R"
+    ],
+    "edge_rule_failures": [
+      "average net R -0.096 is below +0.10",
+      "95% CI lower bound -0.213 is not above 0",
+      "average net R at $0.02/share -0.113 is not above 0",
+      "as-traded max drawdown 48.550R is above 20R"
+    ]
+  },
+  "every_signal": {
+    "trades": 1926,
+    "entry_days": 337,
+    "average_r": -0.09615818101247484,
+    "ci_low": -0.21345536392748024,
+    "ci_high": 0.029126142052203013,
+    "average_r_at_0_02": -0.11250324661011958,
+    "win_rate": 0.5207684319833853,
+    "average_win_r": 0.5676408673203216,
+    "average_loss_r": -0.8219438415602496,
+    "reward_to_risk": 0.6906078476636567,
+    "holding_days": 3.4776739356178608
+  },
+  "as_traded": {
+    "trades": 589,
+    "entry_days": 361,
+    "max_drawdown_r": 48.54981973962717,
+    "longest_losing_streak": 10,
+    "average_r": -0.050892773799805696,
+    "ci_low": -0.13584288039169365,
+    "ci_high": 0.03962761819739249,
+    "average_r_at_0_02": -0.06965640783131766,
+    "win_rate": 0.5585738539898133,
+    "average_win_r": 0.528993262211354,
+    "average_loss_r": -0.7938312336016382,
+    "reward_to_risk": 0.6663800060011424,
+    "holding_days": 3.4159592529711373
+  },
+  "skips": {
+    "signals": 3280,
+    "repeat_signals": 1260,
+    "skipped_signals_by_reason": {
+      "entry skipped: adjusted open at or above the 5-session average (target already reached)": 46,
+      "entry skipped: open at or below the stop (gap over 2 ATR)": 40,
+      "sizing gives under 1 share": 6
+    },
+    "skipped_signals_total": 92,
+    "trade_gaps_by_reason": {
+      "no bar": 1,
+      "target exit at the next open: no single bar with an open": 1
+    },
+    "trade_gaps_total": 2,
+    "trade_gaps": [
+      {
+        "symbol": "XLB",
+        "signal": "2007-06-26",
+        "missing": "2007-07-02",
+        "reason": "target exit at the next open: no single bar with an open"
+      },
+      {
+        "symbol": "EWA",
+        "signal": "2007-06-27",
+        "missing": "2007-07-02",
+        "reason": "no bar"
+      }
+    ],
+    "open_at_window_end": [],
+    "as_traded_skipped_signals_by_reason": {
+      "entry skipped: adjusted open at or above the 5-session average (target already reached)": 79,
+      "entry skipped: open at or below the stop (gap over 2 ATR)": 49,
+      "sizing gives under 1 share": 6
+    },
+    "as_traded_skipped_signals_total": 134,
+    "as_traded_trade_gaps_by_reason": {
+      "no bar": 1
+    },
+    "as_traded_trade_gaps_total": 1,
+    "as_traded_trade_gaps": [
+      {
+        "symbol": "EWA",
+        "signal": "2007-06-27",
+        "missing": "2007-07-02",
+        "reason": "no bar"
+      }
+    ],
+    "as_traded_open_at_window_end": [],
+    "as_traded_not_taken_by_reason": {
+      "as-traded: 2 new entries already taken that day": 1844,
+      "as-traded: 6 positions already open": 178,
+      "as-traded: 2 positions already open in group US sectors": 65,
+      "as-traded: 2 positions already open in group US broad": 35,
+      "as-traded: 2 positions already open in group Europe": 20,
+      "as-traded: 2 positions already open in group Asia-Pacific": 7,
+      "as-traded: 2 positions already open in group Americas and regional": 1
+    },
+    "as_traded_not_taken_total": 2150,
+    "as_traded_repeat_signals": 406,
+    "excluded_days_by_reason": {
+      "N missing or unusable bars among the 21 sessions to <date>": 2639,
+      "N missing or unusable bars among the 21 sessions to <date>; SPY stress: today's volatility is invalid: a SPY close is missing or unusable among the 21 sessions to <date>": 819,
+      "SPY stress: today's volatility is invalid: a SPY close is missing or unusable among the 21 sessions to <date>": 567,
+      "insufficient history: 21 sessions needed, first bar <date>": 341
+    },
+    "excluded_days_total": 4366
+  },
+  "stress": {
+    "stress_days": 1001,
+    "sigma_invalid_sessions": 42,
+    "few_prior_sessions": 0,
+    "partial_lookback_sessions": 504
+  },
+  "survivorship": {
+    "funds_expected": 33,
+    "funds_with_bars": 33,
+    "unservable": {},
+    "no_recent_bar": {},
+    "note": "report only: a fund with no recent stored bar may be closed or its fetch incomplete; nothing is filled in"
+  },
+  "data": {
+    "fund_days": 181938,
+    "missing_bar_fund_days": 314,
+    "missing_bar_share": 0.0017258626565093604,
+    "missing_bar_limit": 0.01,
+    "eligible_fund_days": 135967,
+    "eligible_missing": 0,
+    "eligible_missing_share": 0.0,
+    "per_fund": {
+      "DIA": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 5503,
+        "eligible_missing": 0
+      },
+      "EEM": {
+        "first_bar": "2003-04-11",
+        "days": 5202,
+        "missing_count": 1,
+        "rate": 0.00019223375624759708,
+        "eligible_days": 5095,
+        "eligible_missing": 0
+      },
+      "EFA": {
+        "first_bar": "2001-08-17",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 5502,
+        "eligible_missing": 0
+      },
+      "EWA": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 3,
+        "rate": 0.0005431830526887561,
+        "eligible_days": 4312,
+        "eligible_missing": 0
+      },
+      "EWC": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 4,
+        "rate": 0.0007242440702516748,
+        "eligible_days": 4333,
+        "eligible_missing": 0
+      },
+      "EWD": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 19,
+        "rate": 0.0034401593336954553,
+        "eligible_days": 1099,
+        "eligible_missing": 0
+      },
+      "EWG": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 2,
+        "rate": 0.0003621220351258374,
+        "eligible_days": 4445,
+        "eligible_missing": 0
+      },
+      "EWH": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 11,
+        "rate": 0.001991671193192106,
+        "eligible_days": 4478,
+        "eligible_missing": 0
+      },
+      "EWI": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 25,
+        "rate": 0.004526525439072967,
+        "eligible_days": 2773,
+        "eligible_missing": 0
+      },
+      "EWJ": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 11,
+        "rate": 0.001991671193192106,
+        "eligible_days": 5214,
+        "eligible_missing": 0
+      },
+      "EWK": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 78,
+        "rate": 0.014122759369907659,
+        "eligible_days": 19,
+        "eligible_missing": 0
+      },
+      "EWL": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 13,
+        "rate": 0.002353793228317943,
+        "eligible_days": 2694,
+        "eligible_missing": 0
+      },
+      "EWM": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 11,
+        "rate": 0.001991671193192106,
+        "eligible_days": 3383,
+        "eligible_missing": 0
+      },
+      "EWN": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 33,
+        "rate": 0.005975013579576317,
+        "eligible_days": 163,
+        "eligible_missing": 0
+      },
+      "EWO": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 20,
+        "rate": 0.003621220351258374,
+        "eligible_days": 74,
+        "eligible_missing": 0
+      },
+      "EWP": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 31,
+        "rate": 0.0056128915444504796,
+        "eligible_days": 3374,
+        "eligible_missing": 0
+      },
+      "EWQ": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 11,
+        "rate": 0.001991671193192106,
+        "eligible_days": 2964,
+        "eligible_missing": 0
+      },
+      "EWS": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 11,
+        "rate": 0.001991671193192106,
+        "eligible_days": 3781,
+        "eligible_missing": 0
+      },
+      "EWU": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 11,
+        "rate": 0.001991671193192106,
+        "eligible_days": 4056,
+        "eligible_missing": 0
+      },
+      "EWW": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 2,
+        "rate": 0.0003621220351258374,
+        "eligible_days": 4638,
+        "eligible_missing": 0
+      },
+      "IWM": {
+        "first_bar": "2000-05-26",
+        "days": 5523,
+        "missing_count": 2,
+        "rate": 0.0003621220351258374,
+        "eligible_days": 5483,
+        "eligible_missing": 0
+      },
+      "MDY": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 2,
+        "rate": 0.0003621220351258374,
+        "eligible_days": 5483,
+        "eligible_missing": 0
+      },
+      "QQQ": {
+        "first_bar": "1999-03-10",
+        "days": 5523,
+        "missing_count": 0,
+        "rate": 0.0,
+        "eligible_days": 5523,
+        "eligible_missing": 0
+      },
+      "SPY": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 2,
+        "rate": 0.0003621220351258374,
+        "eligible_days": 5483,
+        "eligible_missing": 0
+      },
+      "XLB": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 5169,
+        "eligible_missing": 0
+      },
+      "XLE": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 5173,
+        "eligible_missing": 0
+      },
+      "XLF": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 5503,
+        "eligible_missing": 0
+      },
+      "XLI": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 5080,
+        "eligible_missing": 0
+      },
+      "XLK": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 5302,
+        "eligible_missing": 0
+      },
+      "XLP": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 4884,
+        "eligible_missing": 0
+      },
+      "XLU": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 5195,
+        "eligible_missing": 0
+      },
+      "XLV": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 4910,
+        "eligible_missing": 0
+      },
+      "XLY": {
+        "first_bar": "1999-01-04",
+        "days": 5523,
+        "missing_count": 1,
+        "rate": 0.0001810610175629187,
+        "eligible_days": 4879,
+        "eligible_missing": 0
+      }
+    },
+    "bars_not_used": 1
+  },
+  "caveat": "IBKR documents its TRADES and ADJUSTED_LAST daily bars as split-adjusted as of the fetch date, so prices are not split-corrected here; report only, no repair.",
+  "sessions": 5523
+}

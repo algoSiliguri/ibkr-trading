@@ -71,7 +71,7 @@ Settled for Strategy #4 (#171) on 2026-12-11, before any Strategy #4 result exis
 | #1 Opening range breakout and retest | Parked | `docs/strategies/01-orb-retest.md` | `docs/reports/46-pool-variant1-development.md` |
 | #2 Pullback in an uptrend | Parked | `docs/strategies/02-pullback.md` | `docs/reports/95-strategy-2-variant1-development.md` |
 | #3 Multi-week trend breakout | Parked | `docs/strategies/03-trend-breakout.md` | `docs/reports/146-strategy-3-variant1-development.md` |
-| #4 ETF panic dip-buying | In research | `docs/strategies/04-etf-dip.md` | — |
+| #4 ETF panic dip-buying | In research | `docs/strategies/04-etf-dip.md` | `docs/reports/178-strategy-4-variant1-development.md` |
 
 ## Open questions for the owner
 
