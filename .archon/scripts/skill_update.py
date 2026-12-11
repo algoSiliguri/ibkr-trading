@@ -331,7 +331,14 @@ def render_weekly_plist(
     """Render a macOS LaunchAgent plist running the weekly Archon skill update check."""
     home = Path.home()
     path_env = f"/opt/homebrew/bin:{home / '.local' / 'bin'}:{home / '.bun' / 'bin'}:/usr/local/bin:/usr/bin:/bin"
-    cmd = f"archon workflow run update-skills --cwd {shlex.quote(str(repo_root))} --branch skill-update-weekly --no-wait"
+    repo = shlex.quote(str(repo_root))
+    # Fast-forward the dedicated clone's main first; any failed step stops the chain so a stale or dirty clone never runs.
+    cmd = " && ".join([
+        f"git -C {repo} fetch -q origin main",
+        f"git -C {repo} checkout -q main",
+        f"git -C {repo} merge -q --ff-only origin/main",
+        f"archon workflow run update-skills --cwd {repo} --branch skill-update-weekly --no-wait",
+    ])
     payload = {
         "Label": DEFAULT_LABEL,
         "ProgramArguments": ["/bin/sh", "-lc", cmd],

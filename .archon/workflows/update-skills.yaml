@@ -49,6 +49,7 @@ nodes:
       set -euo pipefail
       export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
       export PYTHONDONTWRITEBYTECODE=1
+      export CI=1  # skipped or xfailed tests fail the loop, as in GitHub CI (ADR 0003)
       uv run pytest --junitxml="$ARTIFACTS_DIR/junit.xml" > "$ARTIFACTS_DIR/pytest.log" 2>&1
       archon validate workflows build-ticket > "$ARTIFACTS_DIR/validate.log" 2>&1
       archon validate workflows update-skills >> "$ARTIFACTS_DIR/validate.log" 2>&1

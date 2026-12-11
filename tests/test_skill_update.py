@@ -186,6 +186,23 @@ def test_render_weekly_plist_produces_valid_launchd_xml(tmp_path):
     assert "--branch skill-update-weekly" in cmd
 
 
+def test_weekly_plist_fast_forwards_clone_main_before_running(tmp_path):
+    sys.path.insert(0, str(ROOT / ".archon" / "scripts"))
+    import skill_update as su
+
+    repo = tmp_path / "repo"
+    plist = plistlib.loads(su.render_weekly_plist(repo, tmp_path / "logs").encode("utf-8"))
+    cmd = plist["ProgramArguments"][-1]
+    steps = [s.strip() for s in cmd.split("&&")]
+    assert steps[:3] == [
+        f"git -C {repo} fetch -q origin main",
+        f"git -C {repo} checkout -q main",
+        f"git -C {repo} merge -q --ff-only origin/main",
+    ]
+    assert steps[3].startswith("archon workflow run update-skills")
+    assert len(steps) == 4  # any failed git step stops the chain before Archon starts
+
+
 def test_update_skills_workflow_contract():
     wf = yaml.safe_load(WORKFLOW.read_text())
     assert wf["name"] == "update-skills"

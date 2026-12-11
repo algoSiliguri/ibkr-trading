@@ -301,3 +301,31 @@ def test_make_pr_body_git_mv_from_research_to_scripts_requires_result_proof(tmp_
     changed_both = {"scripts/helper.py", "research/helper.py"}
     assert evidence_reasons(issue_body, body_ok, junit_parsed, changed_both) == []
     assert result_proof_reasons(body_ok, junit_parsed, changed_both) == []
+
+
+def _pytest_bash_blocks(node):
+    """Yield every bash script in a workflow node (including loop-group children) that runs pytest."""
+    if "uv run pytest" in (node.get("bash") or ""):
+        yield node["id"], node["bash"]
+    for child in (node.get("loop_group") or {}).get("nodes", []):
+        yield from _pytest_bash_blocks(child)
+
+
+def test_archon_pytest_runs_fail_on_skipped_tests():
+    """A skipped or xfailed test must fail Archon's test loops as it does in GitHub CI (ADR 0003)."""
+    import yaml
+
+    found = []
+    for name in ("build-ticket.yaml", "update-skills.yaml"):
+        wf = yaml.safe_load((ROOT / ".archon" / "workflows" / name).read_text())
+        for node in wf["nodes"]:
+            for node_id, bash in _pytest_bash_blocks(node):
+                found.append(node_id)
+                assert "export CI=1" in bash, f"{name}:{node_id} runs pytest without CI=1"
+                assert bash.index("export CI=1") < bash.index("uv run pytest"), f"{name}:{node_id} sets CI=1 after pytest"
+    assert sorted(found) == ["retest-after-review", "test", "test-after-decision", "validate"]
+
+
+def test_agents_verify_command_fails_on_skipped_tests():
+    agents_text = (ROOT / "AGENTS.md").read_text()
+    assert "`CI=1 PYTHONDONTWRITEBYTECODE=1 uv run pytest`" in agents_text
