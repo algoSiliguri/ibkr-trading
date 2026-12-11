@@ -16,6 +16,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from barstore.report import ET
@@ -34,7 +35,7 @@ HELDOUT_MONTHS = 36
 MIN_TRADES = 100
 MIN_ENTRY_DAYS = 100
 FIRST_SESSION = date(2002, 1, 2)
-CLOSED_AFTER = 5  # a fund with no bar in the last 5 sessions of the window is listed as closed
+STALE_AFTER = 5  # a fund with no bar in the last 5 sessions of the window is listed as having no recent bar
 SEED = 20251205
 REPORT_NAME = "178-strategy-4-variant1-development"
 CAVEAT = ("IBKR documents its TRADES and ADJUSTED_LAST daily bars as split-adjusted as of the fetch date, so prices "
@@ -64,11 +65,22 @@ def losing_entry_day_streak(trades) -> int:
     return streak
 
 
+def _drawdown_r(net_r: list) -> float:
+    """Largest fall of the cumulative net R from a peak (the start counts as a peak), in exact decimal arithmetic so a
+    drawdown of exactly 20R is never pushed over the limit by float rounding."""
+    cum = peak = dd = Decimal(0)
+    for x in net_r:
+        cum += x
+        peak = max(peak, cum)
+        dd = max(dd, peak - cum)
+    return float(dd)
+
+
 def as_traded_stats(trades) -> dict:
     """Drawdown on the trade-by-trade curve in exit order (never merged by day), losing streak by entry day."""
-    r = [float(t.net_r) for t in _exit_order(trades)]
-    return {"trades": len(r), "entry_days": len({t.entry_session for t in trades}),
-            "max_drawdown_r": metrics(r)["max_drawdown_r"] if r else None,
+    ordered = _exit_order(trades)
+    return {"trades": len(ordered), "entry_days": len({t.entry_session for t in trades}),
+            "max_drawdown_r": _drawdown_r([t.net_r for t in ordered]) if ordered else None,
             "longest_losing_streak": losing_entry_day_streak(trades)}
 
 
@@ -80,12 +92,13 @@ def stats(base: list, sens: list, resamples: int = RESAMPLES) -> dict:
     wins, losses = [x for x in r if x > 0], [x for x in r if x < 0]
     out = {"trades": len(r), "entry_days": len(set(days)), "average_r": None, "ci_low": None, "ci_high": None,
            "average_r_at_0_02": None, "win_rate": None, "average_win_r": None, "average_loss_r": None,
-           "holding_days": None}
+           "reward_to_risk": None, "holding_days": None}
     if r:
         lo, hi = session_bootstrap(r, days, resamples, SEED)
         out.update(average_r=sum(r) / len(r), ci_low=lo, ci_high=hi, average_r_at_0_02=sum(r2) / len(r2),
                    win_rate=len(wins) / len(r), average_win_r=sum(wins) / len(wins) if wins else None,
                    average_loss_r=sum(losses) / len(losses) if losses else None,
+                   reward_to_risk=metrics(r)["reward_to_risk"],
                    holding_days=sum((t.exit_session - t.entry_session).days for t in base) / len(base))
     return out
 
@@ -181,13 +194,23 @@ def missing_bar_stats(actual: dict, adjusted: dict, days: list[date]) -> dict:
 # --- the run -------------------------------------------------------------------------------------------------------
 
 
+def development_end(actual: dict, heldout: date) -> date:
+    """The last NYSE session before the held-out start: the end of the development window even when the stored bars
+    stop earlier, so missing final sessions count as missing bars instead of shortening the run."""
+    cal = E._calendar(actual, extra=[heldout])
+    return max(d for d in cal.days if d < heldout)
+
+
 def analyze(actual: dict, adjusted: dict, not_servable: dict[str, str], span: tuple[date, date], heldout: date,
-            costs: Costs, resamples: int = RESAMPLES) -> dict:
-    """The whole development-period report. `actual`/`adjusted`: bars of servable funds, none on or after `heldout`."""
+            costs: Costs, variants_tried: int, resamples: int = RESAMPLES) -> dict:
+    """The whole development-period report. `actual`/`adjusted`: bars of servable funds, none on or after `heldout`.
+    Bars after `span[1]` are ignored, so no entry or exit outside the reported window can reach the verdict."""
     late = [(s, b.date.astimezone(ET).date()) for bars in (actual, adjusted) for s, bs in bars.items() for b in bs
             if b.date.astimezone(ET).date() >= heldout]
     if late:
         raise ValueError(f"bars on or after the held-out start {heldout} were passed in: {late[:3]}")
+    actual = {s: [b for b in bs if b.date.astimezone(ET).date() <= span[1]] for s, bs in actual.items()}
+    adjusted = {s: [b for b in bs if b.date.astimezone(ET).date() <= span[1]] for s, bs in adjusted.items()}
     scan = E.find_signals(actual, adjusted, costs, span=span)
     run = E.simulate_trades(actual, adjusted, scan.signals, costs)
     sens_costs = with_slippage(costs, SENSITIVITY_SLIPPAGE)
@@ -205,18 +228,21 @@ def analyze(actual: dict, adjusted: dict, not_servable: dict[str, str], span: tu
     cal = E._calendar(actual, adjusted, extra=span)
     days = [d for d in cal.days if max(span[0], FIRST_SESSION) <= d <= span[1]]
     miss = missing_bar_stats(actual, adjusted, days)
-    tail = days[-CLOSED_AFTER:]
+    tail = days[-STALE_AFTER:]
     funds = {s: r for s, r in miss["funds"].items()}
-    closed = {s: f"last bar {max(d for d in (b.date.astimezone(ET).date() for b in (*actual.get(s, ()), *adjusted.get(s, ()))))}"
-              for s in funds if tail and funds[s]["first_bar"] and
-              max(b.date.astimezone(ET).date() for b in (*actual.get(s, ()), *adjusted.get(s, ()))) < tail[0]}
+    last_bar = lambda s: max(b.date.astimezone(ET).date() for b in (*actual.get(s, ()), *adjusted.get(s, ())))
+    stale = {s: f"last bar {last_bar(s)}; closure not verified" for s in funds
+             if tail and funds[s]["first_bar"] and last_bar(s) < tail[0]}
     surv = {"funds_expected": len(E.UNIVERSE), "funds_with_bars": len(funds),
-            "unservable": dict(sorted(not_servable.items())), "closed": dict(sorted(closed.items())),
-            "note": "report only: nothing is filled in for a closed or unservable fund"}
+            "unservable": dict(sorted(not_servable.items())), "no_recent_bar": dict(sorted(stale.items())),
+            "note": "report only: a fund with no recent stored bar may be closed or its fetch incomplete; nothing is "
+                    "filled in"}
     stress = {"stress_days": len(scan.stress_days),
               "sigma_invalid_sessions": len(scan.sigma_invalid_days),
               "few_prior_sessions": len(scan.few_prior_days),
               "partial_lookback_sessions": scan.partial_lookback_count}
+    taken_gaps = [g for g in taken.gaps if g.reason != E.OPEN_AT_END]
+    taken_open = [g for g in taken.gaps if g.reason == E.OPEN_AT_END]
     skips = {"signals": len(scan.signals), "repeat_signals": len(run.repeat_signals),
              "skipped_signals_by_reason": _count(x.reason for x in run.skipped_signals),
              "skipped_signals_total": len(run.skipped_signals),
@@ -226,6 +252,16 @@ def analyze(actual: dict, adjusted: dict, not_servable: dict[str, str], span: tu
              "open_at_window_end": [{"symbol": o.signal.symbol, "signal": str(o.signal.session),
                                      "entry": str(o.entry_session)}
                                     for o in sorted(run.open_at_end, key=lambda o: (o.signal.session, o.signal.symbol))],
+             "as_traded_skipped_signals_by_reason": _count(x.reason for x in taken.skipped_signals),
+             "as_traded_skipped_signals_total": len(taken.skipped_signals),
+             "as_traded_trade_gaps_by_reason": _count(g.reason for g in taken_gaps),
+             "as_traded_trade_gaps_total": len(taken_gaps),
+             "as_traded_trade_gaps": [{"symbol": g.signal.symbol, "signal": str(g.signal.session),
+                                       "missing": str(g.missing), "reason": g.reason}
+                                      for g in sorted(taken_gaps, key=lambda g: (g.signal.session, g.signal.symbol))],
+             "as_traded_open_at_window_end": [
+                 {"symbol": o.signal.symbol, "signal": str(o.signal.session), "entry": str(o.entry_session)}
+                 for o in sorted(taken_open, key=lambda o: (o.signal.session, o.signal.symbol))],
              "as_traded_not_taken_by_reason": _count(r for _, r in taken.skipped),
              "as_traded_not_taken_total": len(taken.skipped),
              "as_traded_repeat_signals": len(taken.repeat_signals),
@@ -240,7 +276,7 @@ def analyze(actual: dict, adjusted: dict, not_servable: dict[str, str], span: tu
     verdict = decide(main, at, data)
     v = {"verdict": verdict["verdict"], "decision": verdict["verdict"], "average_r": main["average_r"],
          "ci_low": main["ci_low"], "trades": main["trades"]}
-    return {"kind": "pool", "strategy": 4, "variant": VARIANT, "variants_tried": variants_tried(4),
+    return {"kind": "pool", "strategy": 4, "variant": VARIANT, "variants_tried": variants_tried,
             "period": "development", "span": [str(span[0]), str(span[1])], "heldout_start": str(heldout),
             "heldout_run": False, "bootstrap": {"resamples": resamples, "seed": SEED, "confidence": 0.95},
             "pool": {"long": v, "short": {"verdict": "Not traded", "decision": "Not traded", "average_r": None,
@@ -267,15 +303,17 @@ def blocks(rep: dict) -> list:
            ("p", "Every-signal results are the verdict population: every eligible signal, no position limits."),
            ("h2", "Every-signal results"),
            ("table", ["closed trades", "distinct entry days", "average net R [95% CI]", "average at $0.02", "win rate",
-                      "average win R", "average loss R", "holding days"],
+                      "average win R", "average loss R", "reward-to-risk", "holding days"],
             [[m["trades"], m["entry_days"], f"{_f(m['average_r'])} [{_f(m['ci_low'])}, {_f(m['ci_high'])}]",
               _f(m["average_r_at_0_02"]), pct(m["win_rate"]), _f(m["average_win_r"]), _f(m["average_loss_r"]),
-              _f(m["holding_days"])]]),
+              _f(m["reward_to_risk"]), _f(m["holding_days"])]]),
            ("h2", "As-traded run (2 new entries a day, 6 open, 2 per group, lowest RSI(2) first)"),
            ("table", ["closed trades", "distinct entry days", "average net R [95% CI]", "average at $0.02",
+                      "win rate", "average win R", "average loss R", "reward-to-risk",
                       "max drawdown, trade by trade (R)", "longest losing streak (entry days)"],
             [[at["trades"], at["entry_days"], f"{_f(at['average_r'])} [{_f(at['ci_low'])}, {_f(at['ci_high'])}]",
-              _f(at["average_r_at_0_02"]), _f(at["max_drawdown_r"]), at["longest_losing_streak"]]]),
+              _f(at["average_r_at_0_02"]), pct(at["win_rate"]), _f(at["average_win_r"]),
+              _f(at["average_loss_r"]), _f(at["reward_to_risk"]), _f(at["max_drawdown_r"]), at["longest_losing_streak"]]]),
            ("h2", "Stress"),
            ("p", f"Stress-on sessions: {st['stress_days']:,}. Sessions excluded because today's σ is invalid: "
                  f"{st['sigma_invalid_sessions']:,}. Sessions excluded because fewer than 202 prior σ values are valid: "
@@ -293,15 +331,25 @@ def blocks(rep: dict) -> list:
            ("h3", f"Trades still open at the end of the development window, excluded from the metrics "
                   f"({len(sk['open_at_window_end'])})"),
            ("p", "Symbol, signal day and entry day of each are listed in the JSON report (skips.open_at_window_end)."),
+           ("h3", f"As-traded run, skipped signals ({sk['as_traded_skipped_signals_total']})"),
+           ("table", ["reason", "count"], table(sk["as_traded_skipped_signals_by_reason"])),
+           ("h3", f"As-traded run, trade gaps, trade excluded ({sk['as_traded_trade_gaps_total']})"),
+           ("table", ["reason", "count"], table(sk["as_traded_trade_gaps_by_reason"])),
+           ("table", ["symbol", "signal day", "missing session", "reason"],
+            [[g["symbol"], g["signal"], g["missing"], g["reason"]] for g in sk["as_traded_trade_gaps"]]
+            or [["none", "", "", ""]]),
+           ("p", f"As-traded run, trades still open at the end of the development window, excluded from the metrics: "
+                 f"{len(sk['as_traded_open_at_window_end'])} (listed in the JSON report)."),
            ("h3", f"As-traded run, trades not taken ({sk['as_traded_not_taken_total']})"),
            ("table", ["reason", "count"], table(sk["as_traded_not_taken_by_reason"])),
            ("h3", f"Excluded fund-days ({sk['excluded_days_total']:,})"),
            ("table", ["reason", "count"], table(sk["excluded_days_by_reason"])),
            ("h2", "Survivorship (report only)"),
            ("p", f"{sv['funds_with_bars']} of {sv['funds_expected']} funds have stored bars. "
-                 f"Unservable: {len(sv['unservable'])}; closed: {len(sv['closed'])}. Nothing is filled in."),
+                 f"Unservable: {len(sv['unservable'])}; no bar in the last {STALE_AFTER} sessions (closure not verified): "
+                 f"{len(sv['no_recent_bar'])}. Nothing is filled in."),
            ("table", ["fund", "status"], [[s, f"unservable: {r}"] for s, r in sv["unservable"].items()] +
-            [[s, f"closed: {r}"] for s, r in sv["closed"].items()] or [["none", ""]]),
+            [[s, f"no recent bar: {r}"] for s, r in sv["no_recent_bar"].items()] or [["none", ""]]),
            ("h2", "Data"),
            ("p", f"Missing bars (either series), pooled over fund-days counted from each fund's first bar: "
                  f"{da['missing_bar_fund_days']:,} of {da['fund_days']:,} = {da['missing_bar_share']:.3%} "
@@ -357,8 +405,9 @@ def main(argv: list[str] | None = None) -> None:
             if what in by:
                 into[s] = to_bars([b for b in by[what] if b.session < heldout])
     del stored
-    last_dev = max(b.date.astimezone(ET).date() for bars in actual.values() for b in bars)
-    rep = analyze(actual, adjusted, not_servable, (FIRST_SESSION, last_dev), heldout, load_costs(VARIANT))
+    last_dev = development_end(actual, heldout)
+    rep = analyze(actual, adjusted, not_servable, (FIRST_SESSION, last_dev), heldout, load_costs(VARIANT),
+                  variants_tried(4))
     md = render_markdown(rep)
     a.out_dir.mkdir(parents=True, exist_ok=True)
     (a.out_dir / f"{REPORT_NAME}.json").write_text(json.dumps(rep, indent=2) + "\n")

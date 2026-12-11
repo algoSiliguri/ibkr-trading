@@ -160,14 +160,14 @@ def test_analyze_refuses_any_bar_on_or_after_the_heldout_start():
     held = date(2025, 3, 3)
     actual, adjusted = flat_market(date(2024, 1, 2), held)  # last bar is the held-out start itself
     with pytest.raises(ValueError, match="held-out"):
-        v.analyze(actual, adjusted, {}, (date(2024, 1, 2), date(2025, 2, 28)), held, COSTS, resamples=50)
+        v.analyze(actual, adjusted, {}, (date(2024, 1, 2), date(2025, 2, 28)), held, COSTS, variants_tried=1, resamples=50)
 
 
 def run(not_servable=None):
     held = date(2025, 3, 3)
     actual, adjusted = flat_market(date(2024, 1, 2), date(2025, 2, 28))
     return v.analyze(actual, adjusted, not_servable or {}, (date(2024, 1, 2), date(2025, 2, 28)), held, COSTS,
-                     resamples=50), (actual, adjusted)
+                     variants_tried=1, resamples=50), (actual, adjusted)
 
 
 def test_report_carries_every_required_section_and_never_marks_heldout_as_run():
@@ -205,24 +205,94 @@ def test_survivorship_is_report_only_and_never_changes_the_verdict_or_data():
     assert not any("survivorship" in r for r in rep["verdict"]["all_rules"])
 
 
-def test_a_fund_with_no_recent_bar_is_listed_as_closed_without_fill_in():
+def test_a_fund_with_no_recent_bar_is_listed_as_stale_not_closed_without_fill_in():
     held = date(2025, 3, 3)
     actual, adjusted = flat_market(date(2024, 1, 2), date(2025, 2, 28))
     cut = date(2024, 6, 28)
     for book in (actual, adjusted):
         book["XLF"] = [b for b in book["XLF"] if b.date.astimezone(ET).date() <= cut]
-    rep = v.analyze(actual, adjusted, {}, (date(2024, 1, 2), date(2025, 2, 28)), held, COSTS, resamples=50)
-    assert rep["survivorship"]["closed"] == {"XLF": "last bar 2024-06-28"}
+    rep = v.analyze(actual, adjusted, {}, (date(2024, 1, 2), date(2025, 2, 28)), held, COSTS, variants_tried=1, resamples=50)
+    assert rep["survivorship"]["no_recent_bar"] == {"XLF": "last bar 2024-06-28; closure not verified"}
+    assert "closed" not in rep["survivorship"]
     assert rep["data"]["per_fund"]["XLF"]["missing_count"] == len([d for d in SESSIONS if date(2024, 6, 28) < d <= date(2025, 2, 28)])
 
 
 def test_worked_market_runs_end_to_end_with_sensitivity_and_as_traded_beside_every_signal():
     from tests.invariants.test_s4_invariants import day, world
     actual, adjusted = world()  # one fund signals on T, enters T+1, exits on a close within the window
-    rep = v.analyze(actual, adjusted, {}, (day(-3), day(11)), day(12), COSTS, resamples=50)
+    rep = v.analyze(actual, adjusted, {}, (day(-3), day(11)), day(12), COSTS, variants_tried=1, resamples=50)
     m, at = rep["every_signal"], rep["as_traded"]
     assert (m["trades"], m["entry_days"], at["trades"], at["entry_days"]) == (1, 1, 1, 1)
     assert m["average_r_at_0_02"] < m["average_r"]  # twice the slippage costs more
     assert m["ci_low"] == m["ci_high"] == m["average_r"]  # one entry day: every resample is that day
     assert rep["stress"]["stress_days"] > 0 and rep["skips"]["signals"] >= 1
     assert rep["verdict"]["verdict"] == "No verdict" and "1 of 100 closed trades" in rep["verdict"]["rule"]
+
+
+# --- review follow-ups ------------------------------------------------------------------------------------------------
+
+
+def test_drawdown_of_exactly_20r_passes_through_as_traded_stats():
+    d = SESSIONS[10]
+    trades = [fake("-0.01", d, d, 10), fake("-16.01", d, d, 11), fake("-3.98", d, d, 12)]
+    at = v.as_traded_stats(trades)
+    assert at["max_drawdown_r"] == 20.0
+    assert v.decide(GOOD, {**at, "longest_losing_streak": 1}, OK_DATA)["verdict"] == "Edge"
+
+
+def test_drawdown_only_just_above_20r_is_no_edge_with_the_drawdown_reason():
+    d = v.decide(GOOD, {"max_drawdown_r": 20.01, "longest_losing_streak": 1}, OK_DATA)
+    assert d["verdict"] == "No edge" and len(d["edge_rule_failures"]) == 1 and "drawdown" in d["rule"]
+
+
+def test_bootstrap_resamples_whole_entry_days_not_trades():
+    d1, d2 = SESSIONS[10], SESSIONS[11]
+    base = [fake(1, d1), fake(1, d1), fake(1, d1), fake(-1, d2)]
+    s = v.stats(base, base, resamples=2000)
+    # two entry days: day 1 averages +1, day 2 averages -1. Resampling days gives only 4 draws of 2 days:
+    # (d1,d1) = +1, (d1,d2) = 0.5, (d2,d2) = -1 (never -0.5 or 0), so the lower bound is -1 and the upper +1.
+    assert (s["ci_low"], s["ci_high"]) == (pytest.approx(-1.0), pytest.approx(1.0))
+    # trade-level resampling of the same four trades could not reach -1 with these tails (it gives 0.5 mean values too)
+    assert s["reward_to_risk"] == pytest.approx(1.0)
+
+
+def test_reward_to_risk_is_reported_and_unavailable_without_losses_or_wins():
+    d1, d2 = SESSIONS[10], SESSIONS[11]
+    s = v.stats([fake(2, d1), fake(-1, d2)], [fake(2, d1), fake(-1, d2)], resamples=20)
+    assert s["reward_to_risk"] == pytest.approx(2.0)
+    assert v.stats([fake(2, d1)], [fake(2, d1)], resamples=20)["reward_to_risk"] is None
+    assert v.stats([], [], resamples=20)["reward_to_risk"] is None
+    rep, _ = run()
+    assert "reward_to_risk" in rep["every_signal"] and "reward_to_risk" in rep["as_traded"]
+    assert "reward-to-risk" in v.render_markdown(rep)
+
+
+def test_trades_cannot_enter_after_the_reported_end_of_the_analysis():
+    from tests.invariants.test_s4_invariants import day, world
+    actual, adjusted = world()
+    rep = v.analyze(actual, adjusted, {}, (day(-3), day(0)), day(12), COSTS, variants_tried=1, resamples=50)
+    assert rep["every_signal"]["trades"] == 0 and rep["as_traded"]["trades"] == 0
+    assert rep["skips"]["signals"] >= 1
+
+
+def test_the_capped_run_reports_its_own_skips_and_gaps_apart_from_open_positions():
+    rep, _ = run()
+    sk = rep["skips"]
+    for k in ("as_traded_skipped_signals_by_reason", "as_traded_skipped_signals_total", "as_traded_trade_gaps_by_reason",
+              "as_traded_trade_gaps_total", "as_traded_trade_gaps", "as_traded_open_at_window_end"):
+        assert k in sk
+    text = v.render_markdown(rep)
+    assert "As-traded run, skipped signals" in text and "As-traded run, trade gaps" in text
+
+
+def test_the_variant_count_comes_from_the_caller_not_the_registry_file():
+    held = date(2025, 3, 3)
+    actual, adjusted = flat_market(date(2024, 1, 2), date(2025, 2, 28))
+    rep = v.analyze(actual, adjusted, {}, (date(2024, 1, 2), date(2025, 2, 28)), held, COSTS, variants_tried=7,
+                    resamples=50)
+    assert rep["variants_tried"] == 7
+
+
+def test_development_end_is_the_last_session_before_the_heldout_start_even_when_the_last_bars_are_missing():
+    actual, _ = flat_market(date(2024, 1, 2), date(2025, 2, 20))
+    assert v.development_end(actual, date(2025, 3, 3)) == date(2025, 2, 28)
