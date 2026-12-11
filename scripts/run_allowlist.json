@@ -3,5 +3,10 @@
     "command": ["uv", "run", "python", "-m", "barstore.daily_run"],
     "args": ["--port", "4002"],
     "end_date_flag": "--end"
+  },
+  "etf-daily-bars": {
+    "command": ["uv", "run", "python", "-m", "barstore.etf_daily_run"],
+    "args": ["--port", "4002"],
+    "end_date_flag": "--end"
   }
 }

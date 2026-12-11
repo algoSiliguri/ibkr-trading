@@ -860,3 +860,22 @@ def test_send_notification_uses_terminal_notifier_or_osascript_and_raises_on_err
     with pytest.raises(RuntimeError, match="exited 1"):
         run_job._send_notification("Title", "Msg")
 
+
+
+def test_committed_allowlist_resolves_etf_daily_bars_with_pinned_end_date(tmp_path):
+    from scripts import run_job
+
+    state, started = run_job.start_job(
+        issue=174,
+        target="etf-daily-bars",
+        cwd=tmp_path,
+        state_dir=tmp_path / "state",
+        end_date="2026-12-04",
+        now=NOW,
+        spawn_supervisor=False,
+    )
+    assert started is True
+    assert state["argv"] == [
+        "uv", "run", "python", "-m", "barstore.etf_daily_run",
+        "--port", "4002", "--end", "2026-12-04",
+    ]
