@@ -45,7 +45,9 @@ SPLIT_CAVEAT = ("IBKR TRADES and ADJUSTED_LAST bars are both split-adjusted as o
 
 
 def sessions(start: date, end: date) -> list[date]:
-    return [t.date() for t in xc.get_calendar("XNYS").schedule.loc[str(start):str(end)].index]
+    # explicit bounds: the default schedule only reaches back ~20 years, which would drop early sessions silently
+    cal = xc.get_calendar("XNYS", start=str(start), end=str(end))
+    return [t.date() for t in cal.schedule.loc[str(start):str(end)].index]
 
 
 @dataclass
@@ -55,21 +57,28 @@ class FundStats:
     missing: dict[str, list[date]] = field(default_factory=dict)  # TRADES / ADJUSTED_LAST / either
     eligible_days: int = 0
     eligible_missing: int = 0
+    eligibility_unknown_days: int = 0  # 20-session window incomplete or holding an unusable TRADES bar: not eligible
     first_bar: date | None = None
     last_bar: date | None = None
     problem: str | None = None  # unservable or closed: reason
 
 
+def _usable(b, what: str) -> bool:
+    """Strategy #4 enters on the open and sizes on close x volume: a bar lacking those is a missing bar (PRODUCT.md)."""
+    return b.open is not None and b.close is not None and (what != "TRADES" or b.volume is not None)
+
+
 def _stored(symbol: str, what: str):
     p = daily_store(symbol, what)
-    return {b.session: b for b in load_daily(p)[0] if b.close is not None} if p.exists() else {}
+    return {b.session: b for b in load_daily(p)[0] if _usable(b, what)} if p.exists() else {}
 
 
 def fund_stats(symbol: str, days: list[date], stored=_stored) -> FundStats:
     """`days`: every session from 1999-01-01 to the end date. `stored(symbol, what)` -> {session: bar}."""
     trades, adj = stored(symbol, "TRADES"), stored(symbol, "ADJUSTED_LAST")
     st = FundStats(symbol)
-    bars = sorted(set(trades) | set(adj))
+    in_period = set(days)  # bars stored past the pinned end date are not part of this report
+    bars = sorted((set(trades) | set(adj)) & in_period)
     st.first_bar, st.last_bar = (bars[0], bars[-1]) if bars else (None, None)
     st.missing = {"TRADES": [], "ADJUSTED_LAST": [], "either": []}
     for i, d in enumerate(days):
@@ -77,10 +86,13 @@ def fund_stats(symbol: str, days: list[date], stored=_stored) -> FundStats:
             continue
         st.days += 1
         miss_t, miss_a = d not in trades, d not in adj
-        # Eligible: mean of actual close x volume over T-19..T, taken over the sessions that have a bar (none filled).
-        window = [trades[x] for x in days[max(0, i - ELIGIBLE_WINDOW + 1):i + 1] if x in trades and trades[x].volume is not None]
-        eligible = bool(window) and sum(b.close * b.volume for b in window) / len(window) >= ELIGIBLE_DOLLARS
+        # Eligible: mean of actual close x volume over the 20 sessions T-19..T, all of which must have a usable bar
+        # (none filled). An incomplete window is unknown, not eligible.
+        window = [trades.get(x) for x in days[max(0, i - ELIGIBLE_WINDOW + 1):i + 1]]
+        known = i >= ELIGIBLE_WINDOW - 1 and all(b is not None for b in window)
+        eligible = known and sum(b.close * b.volume for b in window) / ELIGIBLE_WINDOW >= ELIGIBLE_DOLLARS
         st.eligible_days += eligible
+        st.eligibility_unknown_days += not known
         if miss_t:
             st.missing["TRADES"].append(d)
         if miss_a:
@@ -98,8 +110,14 @@ def mark_problems(stats: list[FundStats], runs: list[SymbolRun], days: list[date
         r = by.get(st.symbol)
         if r and r.unservable:
             st.problem = f"unservable: {r.unservable}"
+        elif r is None or r.error:  # no completed fetch this run: coverage is unverified, not a confirmed fact
+            why = f"request failed: {r.error}" if r else "report only, no fetch this run"
+            if st.last_bar is None:
+                st.problem = f"unverified: no stored bars ({why})"
+            elif st.last_bar < tail[0]:
+                st.problem = f"unverified: last bar {st.last_bar}, not confirmed closed ({why})"
         elif st.last_bar is None:
-            st.problem = "unservable: no stored bars" + (f" ({r.error})" if r and r.error else "")
+            st.problem = "unservable: no stored bars"
         elif st.last_bar < tail[0]:
             st.problem = f"closed: last bar {st.last_bar}"
 
@@ -109,6 +127,7 @@ def pooled(stats: list[FundStats]) -> dict:
     miss = sum(len(s.missing["either"]) for s in stats)
     ed, em = sum(s.eligible_days for s in stats), sum(s.eligible_missing for s in stats)
     return {"fund_days": days, "missing": miss, "missing_rate": miss / days if days else 0.0,
+            "eligibility_unknown_fund_days": sum(s.eligibility_unknown_days for s in stats),
             "eligible_fund_days": ed, "eligible_missing": em, "eligible_missing_rate": em / ed if ed else 0.0}
 
 
@@ -123,11 +142,13 @@ def manifest(stats: list[FundStats], runs: list[SymbolRun], end: date, requests:
                                 "missing": len(s.missing["either"]),
                                 "missing_rate": len(s.missing["either"]) / s.days if s.days else 0.0,
                                 "eligible_days": s.eligible_days, "eligible_missing": s.eligible_missing,
+                                "eligibility_unknown_days": s.eligibility_unknown_days,
                                 "first_bar": s.first_bar and s.first_bar.isoformat(),
                                 "last_bar": s.last_bar and s.last_bar.isoformat(),
                                 "missing_sessions": [d.isoformat() for d in s.missing["either"]]} for s in stats},
         "problem_funds": {s.symbol: s.problem for s in stats if s.problem},
         "failed": {r.symbol: r.error for r in runs if r.error},
+        "out_of_range_bars_not_stored": {r.symbol: r.out_of_range for r in runs if r.out_of_range},
         "split_caveat": SPLIT_CAVEAT, "requests": requests, "elapsed_seconds": elapsed,
     }
 
@@ -142,10 +163,17 @@ def report_text(stats: list[FundStats], runs: list[SymbolRun], end: date, reques
              f"{p['missing_rate']:.3%} ({verdict}).",
              f"- $10M-eligible fund-days (mean actual close x volume over T-19..T, bars present only): "
              f"{p['eligible_fund_days']:,}; missing on those: {p['eligible_missing']:,} = {p['eligible_missing_rate']:.3%}.",
+             f"- Eligibility unknown (20-session window incomplete, counted as not eligible): "
+             f"{p['eligibility_unknown_fund_days']:,} fund-days.",
              f"- Caveat: {SPLIT_CAVEAT}", "- Nothing is filled or interpolated.",
              f"- This run: {requests} requests" + (f", {elapsed / 60:.1f} minutes." if elapsed is not None else "."), ""]
+    oor = sum(r.out_of_range for r in runs)
+    if oor:
+        lines += [f"- {oor:,} bars IBKR returned outside the requested range were not stored "
+                  f"({sum(1 for r in runs if r.out_of_range)} funds: the request always ends at the present, "
+                  f"later than --end).", ""]
     bad = [s for s in stats if s.problem]
-    lines += ["Funds IBKR cannot serve or that have closed:"] + ([f"- {s.symbol}: {s.problem}" for s in bad] or ["- none"])
+    lines += ["Funds IBKR cannot serve, that have closed, or whose coverage is unverified:"] + ([f"- {s.symbol}: {s.problem}" for s in bad] or ["- none"])
     err = [r for r in runs if r.error]
     if err:
         lines += ["", f"Failed this run ({len(err)}; rerun resumes):"] + [f"- {r.symbol}: {r.error}" for r in err]

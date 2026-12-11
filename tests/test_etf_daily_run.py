@@ -8,8 +8,9 @@ import pytest
 
 from barstore import daily, etf_daily_run as etf
 from barstore.daily import load_daily
-from tests.invariants.bar_builder import make_daily_bar
+from tests.invariants.bar_builder import make_daily_bar, rebuild
 
+REAL_SESSIONS = etf.sessions
 NOW = datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
 D = [date(2001, 12, 27), date(2001, 12, 28), date(2002, 1, 2), date(2002, 1, 3), date(2002, 1, 4), date(2002, 1, 7)]
 
@@ -97,31 +98,93 @@ def test_gaps_are_counted_from_2002_per_fund_and_pooled(tmp_path, monkeypatch):
         date(2002, 1, 3) not in {b.session for b in load_daily(daily.daily_store("SPY", "TRADES"))[0]}
 
 
-def _stats(volume_by_day, missing=()):
-    trades = {d: bar(d, "10", volume_by_day[d]) for d in D if d not in missing}
-    return etf.fund_stats("AAA", D, stored=lambda s, w: trades if w == "TRADES" else {d: b for d, b in trades.items()})
+PRE = [date.fromordinal(date(2001, 12, 27).toordinal() - i) for i in range(19, 0, -1)]  # 19 sessions of history
+LONG = PRE + D  # the 20-session window needs 19 sessions before the first counted day
+
+
+def _stats(volume_by_day, missing=(), adj_missing=()):
+    trades = {d: bar(d, "10", volume_by_day[d]) for d in LONG if d not in missing}
+    adj = {d: b for d, b in trades.items() if d not in adj_missing}
+    return etf.fund_stats("AAA", LONG, stored=lambda s, w: trades if w == "TRADES" else adj)
 
 
 def test_eligibility_boundary_is_exactly_10_million_dollars():
-    exactly = _stats({d: "1000000" for d in D})  # 10 x 1,000,000 = $10,000,000
-    below = _stats({d: "999999" for d in D})
+    exactly = _stats({d: "1000000" for d in LONG})  # 10 x 1,000,000 = $10,000,000
+    below = _stats({d: "999999" for d in LONG})
     assert (exactly.eligible_days, below.eligible_days) == (4, 0)
 
 
 def test_missing_rate_on_eligible_days_only_counts_eligible_fund_days():
-    s = _stats({d: "1000000" for d in D}, missing={date(2002, 1, 3)})
+    s = _stats({d: "1000000" for d in LONG}, adj_missing={date(2002, 1, 3)})
     assert (s.days, len(s.missing["either"]), s.eligible_days, s.eligible_missing) == (4, 1, 4, 1)
-    thin = _stats({d: "10" for d in D}, missing={date(2002, 1, 3)})
+    thin = _stats({d: "10" for d in LONG}, adj_missing={date(2002, 1, 3)})
     assert (len(thin.missing["either"]), thin.eligible_days, thin.eligible_missing) == (1, 0, 0)
 
 
+def test_incomplete_liquidity_window_is_unknown_not_eligible():
+    # 19 absent sessions + one $10M day would average $10M over fewer than 20 sessions: must not qualify
+    s = _stats({d: "1000000" for d in LONG}, missing=set(LONG[:-1]) - {D[2]})
+    assert s.eligible_days == 0 and s.eligibility_unknown_days == s.days == 4
+    gap = _stats({d: "1000000" for d in LONG}, missing={date(2002, 1, 3)})  # TRADES gap inside later windows
+    assert gap.eligible_days == 1 and gap.eligibility_unknown_days == 3  # only 2002-01-02 has a full window
+
+
+def test_unusable_bars_count_as_missing(monkeypatch):
+    no_open, no_vol = rebuild(bar(D[2]), open=None), rebuild(bar(D[3]), volume=None)
+    assert not etf._usable(no_open, "ADJUSTED_LAST") and not etf._usable(no_open, "TRADES")
+    assert not etf._usable(no_vol, "TRADES") and etf._usable(no_vol, "ADJUSTED_LAST")
+    assert etf._usable(bar(D[2]), "TRADES")
+
+
+def test_real_calendar_covers_the_full_history():
+    days = REAL_SESSIONS(date(1999, 1, 1), date(2026, 12, 4))
+    assert days[0] == date(1999, 1, 4) and days[-1] == date(2026, 12, 4) and len(days) > 6900
+    assert date(2002, 1, 2) in days and date(2001, 9, 10) in days and date(2001, 9, 11) not in days
+
+
+def test_universe_is_exactly_the_approved_list():
+    approved = ("SPY MDY DIA QQQ IWM XLB XLE XLF XLI XLK XLP XLU XLV XLY EWO EWK EWQ EWG EWI EWN EWP EWD EWL EWU "
+                "EWA EWH EWJ EWM EWS EWC EWW EFA EEM").split()
+    assert etf.FUNDS == sorted(approved) and len(approved) == 33
+
+
+def test_first_and_last_bar_are_bounded_to_the_pinned_period():
+    late = date(2002, 1, 8)
+    trades = {d: bar(d) for d in D + [late]}
+    st = etf.fund_stats("AAA", D, stored=lambda s, w: trades)
+    assert st.last_bar == D[-1] and not st.missing["either"]
+
+
+def test_timeout_or_report_only_is_unverified_not_closed_or_unservable():
+    st = etf.FundStats("AAA")
+    st.last_bar = None
+    etf.mark_problems([st], [etf.SymbolRun("AAA", error="timeout")], D)
+    assert st.problem.startswith("unverified") and "timeout" in st.problem
+    st.problem = None
+    etf.mark_problems([st], [], D)
+    assert st.problem.startswith("unverified") and "report only" in st.problem
+    old = etf.FundStats("BBB")
+    old.last_bar = D[0]
+    etf.mark_problems([old], [etf.SymbolRun("BBB", error="timeout")], D)
+    assert old.problem.startswith("unverified") and "closed" in old.problem and not old.problem.startswith("closed")
+
+
+def test_out_of_range_bars_are_reported(tmp_path, monkeypatch):
+    src = Src(D + [date(2002, 1, 8)])
+    src.fetch_daily_bars = lambda symbol, what, start, end: [bar(d) for d in src.days]  # IBKR ignores --end
+    _cli(monkeypatch, src)
+    etf.main(["--end", "2002-01-07"])
+    m = json.loads((tmp_path / "r.manifest.json").read_text())
+    assert m["out_of_range_bars_not_stored"] and "outside the requested range" in (tmp_path / "r.md").read_text()
+
+
 def test_eligibility_window_is_the_20_sessions_ending_at_t():
-    days = [date.fromordinal(date(2002, 1, 2).toordinal() + i) for i in range(21)]
+    days = [date.fromordinal(date(2002, 1, 2).toordinal() - 19 + i) for i in range(40)]  # 19 warm-up + 21 counted
     vols = {d: Decimal(0) for d in days}
-    vols[days[0]] = Decimal(200_000_000)  # one huge day: mean over 20 sessions = $10M exactly while it is in the window
+    vols[days[19]] = Decimal(200_000_000)  # one huge day: mean over 20 sessions = $10M exactly while it is in the window
     trades = {d: make_daily_bar(d, Decimal(1), Decimal(1), Decimal(1), Decimal(1), vols[d]) for d in days}
     s = etf.fund_stats("AAA", days, stored=lambda sym, w: trades)
-    # days[0..19] have it in their window (T-19..T); days[20] does not (window is days[1..20])
+    # days[19..38] have it in their window (T-19..T); days[39] does not
     assert (s.days, s.eligible_days) == (21, 20)
 
 
