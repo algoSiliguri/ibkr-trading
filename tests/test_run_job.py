@@ -879,3 +879,22 @@ def test_committed_allowlist_resolves_etf_daily_bars_with_pinned_end_date(tmp_pa
         "uv", "run", "python", "-m", "barstore.etf_daily_run",
         "--port", "4002", "--end", "2026-12-04",
     ]
+
+
+def test_committed_allowlist_keeps_daily_bars_unchanged_beside_etf_daily_bars():
+    """#174 AC1: adding etf-daily-bars leaves the existing daily-bars target exactly as it was."""
+    import json
+    from pathlib import Path
+
+    allow = json.loads((Path(__file__).resolve().parent.parent / "scripts" / "run_allowlist.json").read_text())
+    assert set(allow) == {"daily-bars", "etf-daily-bars"}
+    assert allow["daily-bars"] == {
+        "command": ["uv", "run", "python", "-m", "barstore.daily_run"],
+        "args": ["--port", "4002"],
+        "end_date_flag": "--end",
+    }
+    assert allow["etf-daily-bars"] == {
+        "command": ["uv", "run", "python", "-m", "barstore.etf_daily_run"],
+        "args": ["--port", "4002"],
+        "end_date_flag": "--end",
+    }
