@@ -40,7 +40,7 @@ Every issue is one of four types; `scripts/door_check.py` checks each opened or 
 ## Workflow & Agent loop
 
 - Work from an issue on branch `<issue>-<slug>` from `main`, test-first against its acceptance criteria, and open a PR with `Closes #<issue>`.
-- Verify locally with `PYTHONDONTWRITEBYTECODE=1 uv run pytest` (zero failures, zero skips).
+- Verify locally with `CI=1 PYTHONDONTWRITEBYTECODE=1 uv run pytest` (zero failures, zero skips; `CI=1` makes a skip fail the run).
 - If a change changes guardrails or results, review the whole diff once with `codex review --base main` before the first push and fix what it finds.
 - Agents never merge and never push to `main`. The owner merges once `merge-gate` labels the PR `merge-ready`.
 - For a manually launched PR, the agent that started it owns review follow-through under the 2-round retry limit (fixing P0, P1, and small P2 findings directly, opening follow-up issues with `ready-for-agent`—and `verification-change` when touching checks—for large P2s, replying with the link and resolving the thread, and escalating only for product/safety decisions or exhausted retries).

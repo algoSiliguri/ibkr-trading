@@ -183,7 +183,58 @@ def test_render_weekly_plist_produces_valid_launchd_xml(tmp_path):
     assert plist["StartCalendarInterval"] == {"Weekday": 1, "Hour": 9, "Minute": 0}
     cmd = " ".join(plist["ProgramArguments"])
     assert "archon workflow run update-skills" in cmd
-    assert "--branch skill-update-weekly" in cmd
+    assert "--branch skill-update-weekly-$(date +%Y%m%d)" in cmd
+
+
+def _git(*args, cwd=None):
+    cfg = ["-c", "user.name=T", "-c", "user.email=t@example.com"]
+    return subprocess.run(["git", *cfg, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _commit(repo, name, text, msg):
+    (repo / name).write_text(text)
+    _git("add", ".", cwd=repo)
+    _git("commit", "-qm", msg, cwd=repo)
+
+
+@pytest.mark.allow_exec("bash")
+@pytest.mark.parametrize("state", ["behind", "dirty", "ahead", "diverged"])
+def test_weekly_plist_runs_archon_only_from_a_clean_current_main(tmp_path, state):
+    sys.path.insert(0, str(ROOT / ".archon" / "scripts"))
+    import os
+    import shlex
+    import skill_update as su
+
+    bare, seed, clone = tmp_path / "origin.git", tmp_path / "seed", tmp_path / "clone"
+    _git("init", "--bare", "--initial-branch=main", "-q", str(bare))
+    _git("clone", "-q", str(bare), str(seed))
+    _commit(seed, "a.txt", "1\n", "one")
+    _git("push", "-q", "origin", "main", cwd=seed)
+    _git("clone", "-q", str(bare), str(clone))
+    _commit(seed, "a.txt", "2\n", "two")
+    _git("push", "-q", "origin", "main", cwd=seed)
+    remote_tip = _git("rev-parse", "HEAD", cwd=seed)  # known independently of the clone's fetch
+    if state == "dirty":
+        (clone / "a.txt").write_text("local edit\n")
+    if state == "ahead":
+        _git("pull", "-q", "--ff-only", cwd=clone)
+        _commit(clone, "b.txt", "x\n", "local")
+    if state == "diverged":
+        _commit(clone, "b.txt", "x\n", "local")
+
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    started_at = tmp_path / "archon-started-at"
+    (stubs / "archon").write_text(f"#!/bin/sh\ngit -C {shlex.quote(str(clone))} rev-parse HEAD > {shlex.quote(str(started_at))}\n")
+    (stubs / "archon").chmod(0o755)
+    plist = plistlib.loads(su.render_weekly_plist(clone, tmp_path / "logs").encode("utf-8"))
+    env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"}
+    r = subprocess.run(["bash", "-c", plist["ProgramArguments"][-1]], env=env, capture_output=True, text=True)
+
+    if state == "behind":
+        assert r.returncode == 0 and started_at.read_text().strip() == remote_tip
+    else:
+        assert r.returncode != 0 and not started_at.exists()
 
 
 def test_update_skills_workflow_contract():
