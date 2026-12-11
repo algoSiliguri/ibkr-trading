@@ -30,3 +30,12 @@ risk_per_trade = "100"
 commission_per_share = "0.005"
 commission_min = "0.35"
 slippage_per_share = "0.01"
+
+[[variant]]
+id = 4
+strategy = 4
+hypothesis = "Baseline: buying a canonical liquid ETF at the next open after its 2-day RSI closes below 10 while SPY's 20-session volatility is in the top fifth of its prior year, and exiting on a 2-ATR stop, a close above the 5-session average or after 5 sessions, has positive net expectancy after costs."
+risk_per_trade = "100"
+commission_per_share = "0.005"
+commission_min = "0.35"
+slippage_per_share = "0.01"
