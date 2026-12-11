@@ -42,20 +42,20 @@ class SymbolRun:
     out_of_range: int = 0  # bars returned outside the requested range, not stored
 
 
-def request_range(spells, symbol: str, end: date) -> tuple[date, date]:
+def request_range(spells, symbol: str, end: date, start: date = WARMUP_START) -> tuple[date, date]:
     """From the warm-up start to the latest closed session: a signal issued while a member can exit after it leaves."""
-    return WARMUP_START, end
+    return start, end
 
 
 def fetch_all(source, spells, contracts, end: date, fetched_at: datetime, only: list[str] | None = None,
-              **kwargs) -> list[SymbolRun]:
+              start: date = WARMUP_START, **kwargs) -> list[SymbolRun]:
     last_start: list[float | None] = [None]
     runs = []
     for symbol in sorted({s for s, _, _ in spells}):
         if contracts.get(symbol, {}).get("status") != "servable" or (only and symbol not in only):
             continue
         run = SymbolRun(symbol)
-        start, stop = request_range(spells, symbol, end)
+        start, stop = request_range(spells, symbol, end, start)
         try:
             returned = 0
             for what in KINDS:
