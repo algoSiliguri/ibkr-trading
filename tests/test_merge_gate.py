@@ -531,3 +531,103 @@ def test_main_checks_result_proof_even_when_guardrails_also_changed(monkeypatch)
     monkeypatch.setattr(mg, "gh", fake2)
     mg.main("o/r", 31)
     assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
+
+
+def test_ci_checks_match_check_workflow_jobs():
+    import yaml
+
+    from scripts.merge_gate import CI_JOBS
+
+    wf = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github/workflows/check.yml").read_text())
+    assert CI_JOBS == set(wf["jobs"])
+
+
+def test_gate_ignores_own_cancelled_run_reproducing_181(monkeypatch):
+    import scripts.merge_gate as mg
+    from scripts.merge_gate import gate_status
+
+    checks = GREEN + [
+        {"name": "gate (181)", "status": "completed", "conclusion": "cancelled"},
+        {"name": "gate-targets", "status": "completed", "conclusion": "success"},
+        {"name": "check", "status": "completed", "conclusion": "failure"},
+    ]
+    reasons = gate(checks, CLEAN)
+    assert reasons == []
+    assert gate_status(checks, CLEAN, True, reasons) == ("success", "Ready to merge")
+
+    statuses = []
+
+    class CancelledGateFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            path = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if "check-runs" in path:
+                return [{"check_runs": checks}]
+            if len(a) >= 2 and a[1] == "repos/o/r/statuses/abc":
+                statuses.append(a[2:])
+                return {}
+            return super().__call__(*a, data=data)
+
+    fake = CancelledGateFake([True])
+    monkeypatch.setattr(mg, "gh", fake)
+    mg.main("o/r", 31)
+    assert not fake.deleted_label()
+    assert any("context=merge-gate" in s and "state=success" in s for s in statuses)
+
+
+def test_gate_ignores_own_in_progress_run_reproducing_186(monkeypatch):
+    import io
+    import zipfile
+    import scripts.merge_gate as mg
+    from scripts.merge_gate import gate_status
+
+    checks = GREEN + [
+        {"name": "gate (186)", "status": "in_progress", "conclusion": None},
+        {"name": "gate-targets", "status": "completed", "conclusion": "success"},
+    ]
+    reasons = gate(checks, CLEAN)
+    assert reasons == []
+    assert gate_status(checks, CLEAN, True, reasons) == ("success", "Ready to merge")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("junit.xml", '<testsuites><testsuite><testcase classname="tests.test_a" name="test_ok"/></testsuite></testsuites>')
+
+    statuses = []
+
+    class InProgressGateFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            path = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r = super().__call__(*a, data=data)
+                r["body"] = ("Closes #15\n\n## What do you need from me?\n**Look at this.** Gate update.\n\n"
+                             "| Criterion | Status | Evidence |\n|---|---|---|\n| AC1 | met | `test_ok` |\n")
+                return r
+            if "check-runs" in path:
+                return [{"check_runs": checks}]
+            if path.endswith("/issues/15"):
+                return {"title": "t", "body": "## Acceptance criteria\n- [ ] AC1: a\n"}
+            if "actions/runs?head_sha=abc" in path:
+                return [{"workflow_runs": [{"id": 7, "name": "check", "status": "completed", "event": "push"}]}]
+            if path.endswith("/actions/runs/7/artifacts"):
+                return [{"artifacts": [{"id": 9, "name": "test-results", "expired": False}]}]
+            if len(a) >= 2 and a[1] == "repos/o/r/statuses/abc":
+                statuses.append(a[2:])
+                return {}
+            return super().__call__(*a, data=data)
+
+    monkeypatch.undo()
+    fake = InProgressGateFake([True], labels=())
+    monkeypatch.setattr(mg, "gh", fake)
+    monkeypatch.setattr(mg, "download", lambda repo, artifact: buf.getvalue())
+    mg.main("o/r", 31)
+    assert any("context=merge-gate" in s and "state=success" in s for s in statuses)
+    assert not any("state=pending" in s and "context=merge-gate" in s for s in statuses)
+    assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake.calls
+
+
+def test_gate_waits_when_only_own_runs_exist_without_test():
+    only_gate = [
+        {"name": "gate (186)", "status": "in_progress", "conclusion": None},
+        {"name": "gate-targets", "status": "completed", "conclusion": "success"},
+    ]
+    assert gate(only_gate, CLEAN) == ["CI has not run on this commit"]

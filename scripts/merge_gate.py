@@ -23,13 +23,19 @@ from scripts.review_currency import latest_state, verdict
 OWNER = "algoSiliguri"
 PING = "<!-- merge-ready-ping {sha} -->"
 GATE_STATUS_MARKER = "<!-- merge-gate-status -->"
-OWN_JOBS = {"gate", "gate-targets"}
+CI_JOBS = {"test"}
 PENDING_RESULTS_REASON = "CI test results for this commit are still running"
+
+
+def ci_checks(checks):
+    """Only check runs from the `check` workflow (`test`), ignoring `merge-gate` (`gate`, `gate (N)`, `gate-targets`) and other workflows."""
+    return [c for c in checks if c.get("name") in CI_JOBS]
 
 
 def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(), result_proof=()):
     """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable, the PR's risk flags,
     top answer kind, AC evidence reasons, result proof reasons) -> reasons it is not ready."""
+    checks = ci_checks(checks)
     flags = {risk_class} if isinstance(risk_class, str) else set(risk_class or ())
     reasons = [] if checks else ["CI has not run on this commit"]
     if mergeable is False:
@@ -305,8 +311,8 @@ def main(repo, pr):
         return
     head = p["head"]["sha"]
     # Both the push run and the pull_request run (which tests the merge commit) report on the head SHA.
-    checks = [r for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs")
-              for r in page["check_runs"] if r["name"] not in OWN_JOBS]
+    checks = ci_checks([r for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs")
+                        for r in page["check_runs"]])
     comments = [c for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments") for c in page]
     codex = verdict(head, latest_state(comments))
     files = [x for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page
