@@ -171,7 +171,7 @@ def test_missing_bar_in_the_funds_lookback_excludes_the_day_and_reports_it():
 
 def test_a_missing_spy_bar_excludes_only_the_sessions_whose_own_21_close_window_holds_it():
     w = World(spy_gap={-25})
-    s = find_signals(w.actual, w.adjusted, COSTS, span=(w.day(-30), T))
+    s = find_signals(w.actual, w.adjusted, COSTS, span=(w.day(-28), T))
     assert s.sigma_invalid_days == tuple(w.day(r) for r in range(-25, -4))  # 21 sessions, not 273
     assert s.few_prior_days == ()
     assert {e.session for e in s.excluded if e.symbol == FUND} == set(s.sigma_invalid_days)
@@ -196,11 +196,25 @@ def test_exactly_202_valid_priors_at_or_below_gives_stress_and_201_does_not_even
 
 def test_201_valid_priors_is_excluded_and_reported_and_202_is_evaluated_as_partial_lookback():
     ok = World(spy_gap=set(range(-80, -50))).scan()  # σ_{-80..-31} invalid: 50, so V = 202
+    assert ok.partial_lookback_count == 1
     assert ok.partial_lookback_days == (T,) and ok.few_prior_days == () and ok.sigma_invalid_days == ()
     assert not any(e.symbol == FUND for e in ok.excluded)
     bad = World(spy_gap=set(range(-80, -49))).scan()  # 51 invalid: V = 201
     assert bad.few_prior_days == (T,) and bad.partial_lookback_days == () and bad.signals == ()
     assert any(e.symbol == FUND and e.session == T and "fewer than 202 valid prior" in e.reason for e in bad.excluded)
+
+
+def test_short_gap_free_spy_history_is_still_excluded_like_the_old_rule():
+    # 223 consecutive SPY closes would leave 202 valid priors, but the old rule needed closes from T-272.
+    w = World()
+    cut = w.day(-222)
+    short = {k: [b for b in v if b.date.astimezone(ET).date() >= cut] if k == "SPY" else v
+             for k, v in w.actual.items()}
+    short_adj = {k: [b for b in v if b.date.astimezone(ET).date() >= cut] if k == "SPY" else v
+                 for k, v in w.adjusted.items()}
+    s = find_signals(short, short_adj, COSTS, span=(T, T))
+    assert s.signals == () and s.few_prior_days == (T,) and s.partial_lookback_days == ()
+    assert any(e.symbol == FUND and e.session == T for e in s.excluded)
 
 
 def test_a_gap_in_todays_own_window_excludes_the_day_and_reports_it():

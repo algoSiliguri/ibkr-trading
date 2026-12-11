@@ -83,6 +83,10 @@ class Scan:
     few_prior_days: tuple[date, ...] = ()  # sessions excluded: fewer than 202 valid prior σ values
     partial_lookback_days: tuple[date, ...] = ()  # sessions evaluated with 202 <= valid priors < 252
 
+    @property
+    def partial_lookback_count(self) -> int:
+        return len(self.partial_lookback_days)
+
 
 @dataclass(frozen=True)
 class Trade:
@@ -244,6 +248,10 @@ def _stress(spy: _Series) -> dict[int, tuple[bool | None, str | None, bool]]:
                             f"{VOL_DAYS + 1} sessions to {spy.cal.days[i]}", False)
             continue
         prior = [sigma[m] for m in range(max(i - VOL_HISTORY, 0), i) if sigma[m] is not None]
+        if i - STRESS_SESSIONS < spy.first:  # initial warm-up, not a gap: closes from T-272 are not all there yet
+            out[i] = (None, f"SPY stress: fewer than {VOL_MIN_AT_OR_BELOW} valid prior σ values ({len(prior)}): "
+                            f"insufficient history, {STRESS_SESSIONS + 1} sessions needed", False)
+            continue
         if len(prior) < VOL_MIN_AT_OR_BELOW:
             out[i] = (None, f"SPY stress: fewer than {VOL_MIN_AT_OR_BELOW} valid prior σ values ({len(prior)})", False)
             continue
