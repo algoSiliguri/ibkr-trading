@@ -49,9 +49,10 @@ def ci_checks(checks, workflow_runs=None):
 
 
 def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(), result_proof=(),
-         workflow_runs=None, ci_errors=(), checks_verified=False, test_changes=()):
+         workflow_runs=None, ci_errors=(), checks_verified=False, test_changes=(), answer_problems=()):
     """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable, the PR's risk flags,
-    top answer kind, AC evidence reasons, result proof reasons, undeclared test assertion changes) -> reasons it is not ready."""
+    top answer kind, AC evidence reasons, result proof reasons, undeclared test assertion changes,
+    top answer token problems) -> reasons it is not ready."""
     if not checks_verified:
         checks = ci_checks(checks, workflow_runs)
     flags = {risk_class} if isinstance(risk_class, str) else set(risk_class or ())
@@ -71,7 +72,7 @@ def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(
     if needs_owner_look and answer not in ("look", "decision"):
         reasons.append('changes guardrails/results/verdicts; the PR must answer "Look at this" or "A decision"')
     extra = list(result_proof) if "changes results" in flags else []
-    return list(dict.fromkeys(reasons + list(evidence) + extra + list(test_changes)))
+    return list(dict.fromkeys(reasons + list(evidence) + extra + list(test_changes) + list(answer_problems)))
 
 
 def _is_pending_reason(reason, codex):
@@ -95,18 +96,84 @@ def gate_status(checks, codex, mergeable, reasons):
 ANSWER_HEADING = re.compile(r"^#+\s*What do you need from me\?\s*$", re.I | re.M)
 
 
-def top_answer(body):
-    """The PR's answer to "What do you need from me?": its first three non-empty lines, up to the next heading."""
+def _answer_lines(body):
     m = ANSWER_HEADING.search(body or "")
     if not m:
-        return ""
+        return []
     lines = []
     for line in re.sub(r"<!--.*?-->", "", body[m.end():], flags=re.S).splitlines():
-        if line.startswith(("#", "<details")):
+        if re.match(r"^\s*(?:#{1,6}(?:\s|$)|<details|\|)", line):
             break
         if line.strip():
             lines.append(line.strip())
-    return "\n".join(lines[:3])
+    return lines
+
+
+def top_answer(body):
+    """The PR's answer to "What do you need from me?": its first three non-empty lines, up to the next heading."""
+    return "\n".join(_answer_lines(body)[:3])
+
+
+_BACKTICK_RE = re.compile(r"`[^`]+`")
+_NUMERIC_RATIO_RE = re.compile(r"^\d+(?:\.\d+)?/\d+(?:\.\d+)?(?:/\d+)?$")
+_RATE_RE = re.compile(r"^\$?\d+(?:\.\d+)?/[A-Za-z]+$")
+_PATH_TOKEN_RE = re.compile(r"^(?:(?:~|\.\.?|[A-Za-z0-9._-]+)/[A-Za-z0-9._/-]*|/[A-Za-z0-9._/-]+)$")
+_PATH_PREFIXES = ("scripts", "tests", "docs", "research", "barstore", "membership", "earnings", "pool",
+                  "discovery", "src", "tmp", "var", "etc", "usr", "bin", "opt", "home", "users", "library")
+_FILENAME_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z0-9_.-]+\.(?:py|md|json|html|csv|toml|ya?ml)\b", re.I)
+_TEST_ID_RE = re.compile(r"\btest_[A-Za-z0-9_]+\b")
+_CLI_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_-])--?[A-Za-z][A-Za-z0-9_-]*\b")
+
+
+def _is_path_token(tok):
+    if "/" not in tok or _NUMERIC_RATIO_RE.match(tok) or _RATE_RE.match(tok) or not _PATH_TOKEN_RE.match(tok):
+        return False
+    if tok.startswith(("/", "~/", "./", "../", ".")) or tok.endswith("/") or tok.count("/") >= 2:
+        return True
+    parts = tok.split("/")
+    if parts[0].lower() in _PATH_PREFIXES:
+        return True
+    return any(re.search(r"[._0-9]", p) for p in parts)
+
+
+def top_answer_forbidden_tokens(body):
+    """Backticks, slash paths, code/data filenames, test_ identifiers, and CLI flags in the top answer."""
+    text = "\n".join(_answer_lines(body))
+    if not text:
+        return []
+    hits, chars = [], list(text)
+
+    def mask(start, end):
+        for i in range(start, end):
+            chars[i] = " "
+
+    for m in _BACKTICK_RE.finditer(text):
+        hits.append((m.start(), m.group(0)))
+        mask(m.start(), m.end())
+
+    masked = "".join(chars)
+    for m in re.finditer(r"[^\s()\[\]<>]+", masked):
+        raw = m.group(0)
+        tok = raw.lstrip(",;:\"'*").rstrip(".,;:!?\"'*")  # keep leading dots: .github/workflows is a path
+        if _is_path_token(tok):
+            hits.append((m.start(), tok))
+            mask(m.start(), m.end())
+
+    for pat in (_FILENAME_RE, _TEST_ID_RE, _CLI_FLAG_RE):
+        masked = "".join(chars)
+        for m in pat.finditer(masked):
+            hits.append((m.start(), m.group(0)))
+            mask(m.start(), m.end())
+
+    return list(dict.fromkeys(tok for _, tok in sorted(hits)))
+
+
+def top_answer_reasons(body):
+    """Reasons the owner's top answer contains code/file/flag tokens instead of plain words."""
+    tokens = top_answer_forbidden_tokens(body)
+    if not tokens:
+        return []
+    return [f"top answer must be plain words (found: {', '.join(tokens)})"]
 
 
 def answer_kind(body):
@@ -867,7 +934,8 @@ def main(repo, pr):
     proof_reasons = result_proof(repo, p, head, files, checks) if "changes results" in flags else []
     reasons = gate(checks, codex, p["mergeable"], flags, answer_kind(p["body"]),
                    evidence(repo, p, head, files, checks), proof_reasons, ci_errors=ci_errors,
-                   checks_verified=True, test_changes=undeclared_test_assertion_reasons(file_entries, p["body"]))
+                   checks_verified=True, test_changes=undeclared_test_assertion_reasons(file_entries, p["body"]),
+                   answer_problems=top_answer_reasons(p["body"]))
     state, desc = gate_status(checks, codex, p["mergeable"], reasons)
     gh("api", f"repos/{repo}/statuses/{head}", "-f", f"state={codex[0]}",
        "-f", "context=codex-review", "-f", f"description={codex[1][:140]}")

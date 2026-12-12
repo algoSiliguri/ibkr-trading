@@ -533,6 +533,118 @@ def test_main_checks_result_proof_even_when_guardrails_also_changed(monkeypatch)
     assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
 
 
+def test_top_answer_rejects_pr187_original_and_accepts_pr187_rewritten():
+    from scripts.merge_gate import top_answer_reasons
+
+    original = (
+        "Closes #178\n\n## What do you need from me?\n"
+        "**Look at this.** Open docs/reports/178-strategy-4-variant1-development.md and check the verdict "
+        "(No edge: average net R -0.096, as-traded drawdown 48.6R vs 20R limit) and that the held-out start "
+        "(2023-12-10) is stated as unused; good means the numbers and stress exclusions read plausibly and the "
+        "data gate (0.173% missing) passes.\n\n"
+        "<details><summary>Details for agents, Codex and audits</summary>\n\n"
+        "Report: `docs/reports/178-strategy-4-variant1-development.md`\n</details>\n"
+    )
+    rewritten = (
+        "Closes #178\n\n## What do you need from me?\n"
+        "**Look at this.** Strategy #4's development verdict is No edge: it loses about a tenth of its risk per "
+        "trade on average, and its worst drawdown is more than twice the limit. Check that the verdict report "
+        "reads plausibly, that the held-out years were never used, and that missing data stays far under the limit.\n\n"
+        "<details><summary>Details for agents, Codex and audits</summary>\n\n"
+        "Report: `docs/reports/178-strategy-4-variant1-development.md`\n</details>\n"
+    )
+    reasons = top_answer_reasons(original)
+    assert len(reasons) == 1
+    assert "docs/reports/178-strategy-4-variant1-development.md" in reasons[0]
+    assert gate(GREEN, CLEAN, risk_class="verdict report", answer="look", answer_problems=reasons) == reasons
+    assert top_answer_reasons(rewritten) == []
+
+
+def test_top_answer_rejects_each_forbidden_token_category():
+    from scripts.merge_gate import top_answer_forbidden_tokens, top_answer_reasons
+
+    cases = [
+        ("Look at this. Check `foo` before merging.", "`foo`"),
+        ("Look at this. Check `wrapped\nsummary` before merging.", "`wrapped\nsummary`"),
+        ("Look at this. Open scripts/merge_gate to verify.", "scripts/merge_gate"),
+        ("Look at this. Open ~/Library/LaunchAgents to verify.", "~/Library/LaunchAgents"),
+        ("Look at this. Open merge_gate.py to verify.", "merge_gate.py"),
+        ("Look at this. Open PRODUCT.md to verify.", "PRODUCT.md"),
+        ("Look at this. Open report.json to verify.", "report.json"),
+        ("Look at this. Open report.html to verify.", "report.html"),
+        ("Look at this. Open data.csv to verify.", "data.csv"),
+        ("Look at this. Open variants.toml to verify.", "variants.toml"),
+        ("Look at this. Open check.yaml to verify.", "check.yaml"),
+        ("Look at this. See test_edge_fails for details.", "test_edge_fails"),
+        ("Look at this. Pass --out-dir when running.", "--out-dir"),
+        ("Look at this. Pass --x when running.", "--x"),
+        ("Look at this. Run it with -q before merging.", "-q"),
+        ("Look at this.\n#191 lists the checks in verdict.md.", "verdict.md"),
+        ("Look at this. Check .github/workflows before merging.", ".github/workflows"),
+        ("Look at this. Check .archon/workflows, then merge.", ".archon/workflows"),
+        ("Look at this. Should I inspect .github/workflows?", ".github/workflows"),
+        ("Look at this. Open scripts/merge_gate!", "scripts/merge_gate"),
+    ]
+    for ans, token in cases:
+        body = f"## What do you need from me?\n{ans}\n\n<details>\n`ok` scripts/x.py test_ok --flag\n</details>\n"
+        found = top_answer_forbidden_tokens(body)
+        assert token in found, (ans, found)
+        reasons = top_answer_reasons(body)
+        assert len(reasons) == 1 and token in reasons[0]
+
+    # Tokens inside <details> or after a heading/table never trigger top-answer failure.
+    clean = (
+        "## What do you need from me?\n**Nothing, merge.** Clean plain summary.\n\n"
+        "<details>\nCheck `scripts/merge_gate.py`, `test_ok`, `--flag`, `data.csv`.\n</details>\n"
+    )
+    assert top_answer_reasons(clean) == []
+
+
+def test_top_answer_allows_plain_english_rates_ratios_and_dates():
+    from scripts.merge_gate import top_answer_reasons
+
+    body = (
+        "## What do you need from me?\n"
+        "**Look at this.** Strategy #4 loses -0.096R at $0.01/share ($0.02/share sensitivity) on a 20/10 rule "
+        "in the long/short mirror and accept/reject check from 2002-01-02 (12/11/2026).\n\n"
+        "<details>\n`scripts/x.py`\n</details>\n"
+    )
+    assert top_answer_reasons(body) == []
+
+
+def test_gate_main_blocks_top_answer_with_filename_and_passes_when_rewritten(monkeypatch):
+    import scripts.merge_gate as mg
+
+    pr_body = (
+        "Closes #15\n\n## What do you need from me?\n"
+        "**Look at this.** Check docs/reports/verdict.md and test_verdict --strict.\n\n"
+        "<details>\nOk\n</details>\n"
+    )
+
+    class TopAnswerFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r = super().__call__(*a, data=data)
+                r["body"] = pr_body
+                return r
+            return super().__call__(*a, data=data)
+
+    fake = TopAnswerFake([True])
+    monkeypatch.setattr(mg, "gh", fake)
+    mg.main("o/r", 31)
+    assert fake.deleted_label()
+
+    pr_body = (
+        "Closes #15\n\n## What do you need from me?\n"
+        "**Look at this.** Check the verdict report and verify no held-out data ran.\n\n"
+        "<details>\n`docs/reports/verdict.md` `test_verdict` `--strict`\n</details>\n"
+    )
+    fake2 = TopAnswerFake([True], labels=())
+    monkeypatch.setattr(mg, "gh", fake2)
+    mg.main("o/r", 31)
+    assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
+
+
 def test_retro3_planted_loosened_assertion_fails_undeclared_and_passes_when_declared():
     from scripts.merge_gate import undeclared_test_assertion_reasons
 
