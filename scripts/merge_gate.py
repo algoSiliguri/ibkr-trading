@@ -6,6 +6,9 @@ Runs from the default branch (so a PR can't change its judge) when CI finishes o
 The ping is the PR's own top answer plus the spec it is part of; the gate adds no card of its own.
 """
 
+import ast
+import base64
+from collections import Counter
 import fnmatch
 import io
 import json
@@ -46,9 +49,9 @@ def ci_checks(checks, workflow_runs=None):
 
 
 def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(), result_proof=(),
-         workflow_runs=None, ci_errors=(), checks_verified=False):
+         workflow_runs=None, ci_errors=(), checks_verified=False, test_changes=()):
     """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable, the PR's risk flags,
-    top answer kind, AC evidence reasons, result proof reasons) -> reasons it is not ready."""
+    top answer kind, AC evidence reasons, result proof reasons, undeclared test assertion changes) -> reasons it is not ready."""
     if not checks_verified:
         checks = ci_checks(checks, workflow_runs)
     flags = {risk_class} if isinstance(risk_class, str) else set(risk_class or ())
@@ -68,7 +71,7 @@ def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(
     if needs_owner_look and answer not in ("look", "decision"):
         reasons.append('changes guardrails/results/verdicts; the PR must answer "Look at this" or "A decision"')
     extra = list(result_proof) if "changes results" in flags else []
-    return list(dict.fromkeys(reasons + list(evidence) + extra))
+    return list(dict.fromkeys(reasons + list(evidence) + extra + list(test_changes)))
 
 
 def _is_pending_reason(reason, codex):
@@ -293,6 +296,431 @@ def result_proof(repo, p, head, files, checks=None):
     return result_proof_reasons(p["body"], results, set(files))
 
 
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@ ?(.*)$")
+_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+(\w+)\s*\(")
+_TEST_REF_RE = re.compile(r"(tests/[A-Za-z0-9_./-]+\.py(?:::[A-Za-z0-9_]+)*|\btest_\w+\b)")
+_REASON_SEP_RE = re.compile(r"\s+[—–-]{1,2}\s+|(?<!:):(?!:)\s*|\s+\(")
+
+
+def _is_test_py(path):
+    return bool(path) and path.startswith("tests/") and path.endswith(".py")
+
+
+def _is_approx_call(node):
+    return isinstance(node, ast.Call) and (
+        (isinstance(node.func, ast.Name) and node.func.id == "approx")
+        or (isinstance(node.func, ast.Attribute) and node.func.attr == "approx")
+    )
+
+
+def _parametrize_spec(dec):
+    if not isinstance(dec, ast.Call):
+        return None
+    is_param = (
+        (isinstance(dec.func, ast.Name) and dec.func.id == "parametrize")
+        or (isinstance(dec.func, ast.Attribute) and dec.func.attr == "parametrize")
+    )
+    if not is_param:
+        return None
+    argnames = dec.args[0] if dec.args else next((kw.value for kw in dec.keywords if kw.arg == "argnames"), None)
+    argvalues = dec.args[1] if len(dec.args) > 1 else next((kw.value for kw in dec.keywords if kw.arg == "argvalues"), None)
+    ids_kw = next((kw.value for kw in dec.keywords if kw.arg == "ids"), None)
+    names_key = ast.dump(argnames, include_attributes=False) if argnames is not None else ""
+    if isinstance(argvalues, (ast.List, ast.Tuple)):
+        cases = [ast.dump(e, include_attributes=False) for e in argvalues.elts]
+        if isinstance(ids_kw, (ast.List, ast.Tuple)) and len(ids_kw.elts) == len(cases):
+            items = Counter(zip(cases, (ast.dump(i, include_attributes=False) for i in ids_kw.elts)))
+            return (names_key, "seq", items, None)
+        ids_dump = ast.dump(ids_kw, include_attributes=False) if ids_kw is not None else None
+        return (names_key, "seq", Counter(cases), ids_dump)
+    val_dump = ast.dump(argvalues, include_attributes=False) if argvalues is not None else ""
+    ids_dump = ast.dump(ids_kw, include_attributes=False) if ids_kw is not None else None
+    return (names_key, "expr", val_dump, ids_dump)
+
+
+def _extract_pytestmarks(expr):
+    if isinstance(expr, (ast.List, ast.Tuple)):
+        return [spec for elt in expr.elts if (spec := _parametrize_spec(elt)) is not None]
+    spec = _parametrize_spec(expr)
+    return [spec] if spec is not None else []
+
+
+def _collect_approx_in_expr(expr, ctx, approxes):
+    if expr is None:
+        return
+    for sub in ast.walk(expr):
+        if _is_approx_call(sub):
+            approxes[(ctx, ast.dump(sub, include_attributes=False))] += 1
+
+
+def _collect_stmt_checks(stmts, ctx, asserts, approxes):
+    """Collect Assert and approx() calls with enclosing control-flow context."""
+    for stmt in stmts:
+        if isinstance(stmt, ast.Assert):
+            asserts[(ctx, ast.dump(stmt, include_attributes=False))] += 1
+            _collect_approx_in_expr(stmt.test, ctx, approxes)
+            _collect_approx_in_expr(stmt.msg, ctx, approxes)
+        elif isinstance(stmt, ast.If):
+            _collect_approx_in_expr(stmt.test, ctx, approxes)
+            tag = ast.dump(stmt.test, include_attributes=False)
+            _collect_stmt_checks(stmt.body, ctx + (("If", tag),), asserts, approxes)
+            _collect_stmt_checks(stmt.orelse, ctx + (("IfElse", tag),), asserts, approxes)
+        elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+            _collect_approx_in_expr(stmt.iter, ctx, approxes)
+            tag = (ast.dump(stmt.target, include_attributes=False), ast.dump(stmt.iter, include_attributes=False))
+            _collect_stmt_checks(stmt.body, ctx + (("For", tag),), asserts, approxes)
+            _collect_stmt_checks(stmt.orelse, ctx + (("ForElse", tag),), asserts, approxes)
+        elif isinstance(stmt, ast.While):
+            _collect_approx_in_expr(stmt.test, ctx, approxes)
+            tag = ast.dump(stmt.test, include_attributes=False)
+            _collect_stmt_checks(stmt.body, ctx + (("While", tag),), asserts, approxes)
+            _collect_stmt_checks(stmt.orelse, ctx + (("WhileElse", tag),), asserts, approxes)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            items_tag = tuple(ast.dump(i, include_attributes=False) for i in stmt.items)
+            for item in stmt.items:
+                _collect_approx_in_expr(item.context_expr, ctx, approxes)
+            _collect_stmt_checks(stmt.body, ctx + (("With", items_tag),), asserts, approxes)
+        elif isinstance(stmt, ast.Try) or (hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)):
+            _collect_stmt_checks(stmt.body, ctx + (("Try",),), asserts, approxes)
+            for h in stmt.handlers:
+                htag = ast.dump(h.type, include_attributes=False) if h.type is not None else ""
+                _collect_stmt_checks(h.body, ctx + (("Except", htag),), asserts, approxes)
+            _collect_stmt_checks(stmt.orelse, ctx + (("TryElse",),), asserts, approxes)
+            _collect_stmt_checks(stmt.finalbody, ctx + (("Finally",),), asserts, approxes)
+        elif hasattr(ast, "Match") and isinstance(stmt, ast.Match):
+            _collect_approx_in_expr(stmt.subject, ctx, approxes)
+            subj = ast.dump(stmt.subject, include_attributes=False)
+            for case in stmt.cases:
+                _collect_approx_in_expr(case.guard, ctx, approxes)
+                pat = ast.dump(case.pattern, include_attributes=False)
+                guard = ast.dump(case.guard, include_attributes=False) if case.guard is not None else ""
+                _collect_stmt_checks(case.body, ctx + (("Match", subj, pat, guard),), asserts, approxes)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            _collect_stmt_checks(stmt.body, ctx + (("NestedDef", stmt.name),), asserts, approxes)
+        elif isinstance(stmt, ast.ClassDef):
+            _collect_stmt_checks(stmt.body, ctx + (("NestedClass", stmt.name),), asserts, approxes)
+        else:
+            _collect_approx_in_expr(stmt, ctx, approxes)
+
+
+def _collect_test_units(source):
+    """Return (units map {(scope, func_name): (asserts, approx, params)}, module pytestmark params, class params)."""
+    tree = ast.parse(source)
+    units, mod_params, cls_params = {}, [], {}
+
+    def collect_func(node):
+        asserts, approxes = Counter(), Counter()
+        _collect_stmt_checks(node.body, (), asserts, approxes)
+        params = [spec for dec in getattr(node, "decorator_list", ()) if (spec := _parametrize_spec(dec)) is not None]
+        return asserts, approxes, params
+
+    def collect_class(cls_node, prefix=""):
+        scope = f"{prefix}::{cls_node.name}" if prefix else cls_node.name
+        cparams = [spec for dec in getattr(cls_node, "decorator_list", ()) if (spec := _parametrize_spec(dec)) is not None]
+        for item in cls_node.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                units[(scope, item.name)] = collect_func(item)
+            elif isinstance(item, ast.ClassDef):
+                collect_class(item, scope)
+            elif isinstance(item, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in item.targets):
+                cparams.extend(_extract_pytestmarks(item.value))
+            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name) and item.target.id == "pytestmark" and item.value:
+                cparams.extend(_extract_pytestmarks(item.value))
+        if cparams:
+            cls_params[scope] = cparams
+
+    mod_asserts, mod_approx = Counter(), Counter()
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            units[("", stmt.name)] = collect_func(stmt)
+        elif isinstance(stmt, ast.ClassDef):
+            collect_class(stmt)
+        else:
+            if isinstance(stmt, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in stmt.targets):
+                mod_params.extend(_extract_pytestmarks(stmt.value))
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.target.id == "pytestmark" and stmt.value:
+                mod_params.extend(_extract_pytestmarks(stmt.value))
+            _collect_stmt_checks([stmt], (), mod_asserts, mod_approx)
+    units[("", "")] = (mod_asserts, mod_approx, [])
+    return units, mod_params, cls_params
+
+
+def _parametrize_changed(old_params, new_params):
+    if not old_params:
+        return False
+    used = set()
+    for names_key, kind, old_val, old_ids in old_params:
+        matched = False
+        for idx, (n_names, n_kind, new_val, new_ids) in enumerate(new_params):
+            if idx in used or n_names != names_key or n_kind != kind or new_ids != old_ids:
+                continue
+            if kind == "seq":
+                if not (old_val - new_val):
+                    used.add(idx)
+                    matched = True
+                    break
+            elif old_val == new_val:
+                used.add(idx)
+                matched = True
+                break
+        if not matched:
+            return True
+    return False
+
+
+def _node_id(filename, scope, func_name):
+    if not func_name:
+        return filename
+    if scope:
+        return f"{filename}::{scope}::{func_name}"
+    return f"{filename}::{func_name}"
+
+
+def _ast_changed_assertions(filename, old_source, new_source):
+    try:
+        old_units, old_mod_params, old_cls_params = _collect_test_units(old_source)
+        new_units, new_mod_params, new_cls_params = _collect_test_units(new_source)
+    except SyntaxError:
+        return [filename]
+    flagged = set()
+    for (scope, func_name), (old_asserts, old_approx, old_params) in old_units.items():
+        new_asserts, new_approx, new_params = new_units.get((scope, func_name), (Counter(), Counter(), []))
+        if (old_asserts - new_asserts) or (old_approx - new_approx) or _parametrize_changed(old_params, new_params):
+            flagged.add(_node_id(filename, scope, func_name))
+    for cls_scope, old_cparams in old_cls_params.items():
+        if _parametrize_changed(old_cparams, new_cls_params.get(cls_scope, [])):
+            method_ids = [_node_id(filename, scope, fn) for scope, fn in old_units
+                          if (scope == cls_scope or scope.startswith(cls_scope + "::")) and fn.startswith("test_")]
+            flagged.update(method_ids or [f"{filename}::{cls_scope}"])
+    if _parametrize_changed(old_mod_params, new_mod_params):
+        test_ids = [_node_id(filename, scope, fn) for scope, fn in old_units if fn.startswith("test_")]
+        flagged.update(test_ids or [filename])
+    return sorted(flagged)
+
+
+def _scan_brackets(line):
+    """Return (net bracket delta, ends with line-continuation backslash), ignoring quotes and comments."""
+    depth, quote, esc = 0, None, False
+    for ch in line:
+        if quote:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == "#":
+            break
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+    return depth, line.rstrip().endswith("\\") and not quote
+
+
+def _next_test_def(hunk_lines, start_idx):
+    for raw in hunk_lines[start_idx + 1:]:
+        if not raw or raw[0] not in (" ", "+", "-"):
+            continue
+        m = _DEF_RE.match(raw[1:])
+        if m:
+            return m.group(1) if m.group(1).startswith("test_") else None
+    return None
+
+
+def _block_added_lines(hunk_lines):
+    """Map each '-' line index in `hunk_lines` to the set of stripped '+' lines in its contiguous edit block."""
+    added_by_idx, idx = {}, 0
+    while idx < len(hunk_lines):
+        if hunk_lines[idx].startswith(("-", "+")):
+            start = idx
+            added = set()
+            while idx < len(hunk_lines) and hunk_lines[idx].startswith(("-", "+")):
+                if hunk_lines[idx].startswith("+"):
+                    added.add(hunk_lines[idx][1:].strip())
+                idx += 1
+            for k in range(start, idx):
+                if hunk_lines[k].startswith("-"):
+                    added_by_idx[k] = added
+        else:
+            idx += 1
+    return added_by_idx
+
+
+def _patch_changed_assertions(filename, patch):
+    flagged = set()
+    lines = patch.splitlines()
+    hunk_starts = [i for i, ln in enumerate(lines) if _HUNK_RE.match(ln)]
+    for pos, start in enumerate(hunk_starts):
+        end = hunk_starts[pos + 1] if pos + 1 < len(hunk_starts) else len(lines)
+        header = _HUNK_RE.match(lines[start]).group(1)
+        hm = _DEF_RE.search(header)
+        current_func = hm.group(1) if hm else None
+        hunk_lines = lines[start + 1:end]
+        added_map = _block_added_lines(hunk_lines)
+        in_assert, assert_depth, assert_cont = False, 0, False
+        in_param, param_depth = False, 0
+        in_approx, approx_depth = False, 0
+        for idx, raw in enumerate(hunk_lines):
+            if not raw or raw[0] not in (" ", "-"):
+                continue
+            stripped = raw[1:].strip()
+            if raw[0] == "-" and stripped and not stripped.startswith("#"):
+                is_assert = bool(re.match(r"^assert\b", stripped)) or in_assert
+                is_approx = bool(re.search(r"\bapprox\s*\(", stripped)) or in_approx
+                is_param = bool(re.search(r"\bparametrize\b", stripped)) or in_param
+                if (is_param and not is_assert and not is_approx
+                        and not re.search(r"\bparametrize\b", stripped)
+                        and not stripped.endswith(",")
+                        and (stripped + ",") in added_map.get(idx, ())):
+                    is_param = False
+                if is_assert or is_approx or is_param:
+                    target = _next_test_def(hunk_lines, idx) if (is_param and not is_assert) else None
+                    target = target or current_func
+                    flagged.add(f"{filename}::{target}" if target else filename)
+            if dm := _DEF_RE.match(raw[1:]):
+                current_func = dm.group(1)
+                in_assert = in_param = in_approx = False
+                assert_depth = param_depth = approx_depth = 0
+                assert_cont = False
+                continue
+            if not stripped or stripped.startswith("#"):
+                continue
+            d, cont = _scan_brackets(stripped)
+            if not in_assert and re.match(r"^assert\b", stripped):
+                if d > 0 or cont:
+                    in_assert, assert_depth, assert_cont = True, max(d, 0), cont
+            elif in_assert:
+                assert_depth += d
+                assert_cont = cont
+                if assert_depth <= 0 and not assert_cont:
+                    in_assert, assert_depth = False, 0
+            if not in_param and re.search(r"\bparametrize\s*\(", stripped):
+                if d > 0:
+                    in_param, param_depth = True, d
+            elif in_param:
+                param_depth += d
+                if param_depth <= 0:
+                    in_param, param_depth = False, 0
+            if not in_approx and re.search(r"\bapprox\s*\(", stripped):
+                if d > 0:
+                    in_approx, approx_depth = True, d
+            elif in_approx:
+                approx_depth += d
+                if approx_depth <= 0:
+                    in_approx, approx_depth = False, 0
+    return sorted(flagged)
+
+
+def _uninspectable_test_files(file_entries):
+    """Test files whose changes could not be retrieved or parsed for assertion checking."""
+    uninspectable = set()
+    for entry in file_entries:
+        filename = entry.get("filename") or ""
+        prev = entry.get("previous_filename") or ""
+        if not (_is_test_py(filename) or _is_test_py(prev)) or entry.get("status") == "added":
+            continue
+        if entry.get("_source_error"):
+            uninspectable.add(filename or prev)
+        elif "old_source" not in entry and "new_source" not in entry and not entry.get("patch"):
+            if entry.get("status") == "removed" or entry.get("deletions", 1) > 0:
+                uninspectable.add(filename or prev)
+    return sorted(uninspectable)
+
+
+def changed_test_assertions(file_entries):
+    """Tests in `tests/*.py` whose diff removes or edits an existing assert, approx tolerance, or parametrize case."""
+    flagged = set()
+    for entry in file_entries:
+        filename = entry.get("filename") or ""
+        prev = entry.get("previous_filename") or ""
+        if _is_test_py(prev) and not _is_test_py(filename):
+            if "old_source" in entry:
+                flagged.update(_ast_changed_assertions(prev, entry["old_source"], ""))
+            else:
+                flagged.add(prev)
+        if not _is_test_py(filename) or entry.get("status") == "added":
+            continue
+        if entry.get("_source_error"):
+            continue
+        if "old_source" in entry and "new_source" in entry:
+            flagged.update(_ast_changed_assertions(filename, entry["old_source"], entry["new_source"]))
+            continue
+        patch = entry.get("patch")
+        if not patch:
+            continue
+        flagged.update(_patch_changed_assertions(filename, patch))
+    return sorted(flagged)
+
+
+def declared_test_changes(pr_body):
+    """Test references explicitly declared with a reason under `Tests changed:` in the visible PR body."""
+    lines = visible(pr_body).splitlines()
+    items, in_list = [], False
+    for line in lines:
+        m = re.match(r"^\s*(?:[-*]\s*)?\*{0,2}Tests changed\*{0,2}\s*:\s*\*{0,2}\s*(.*)$", line, re.I)
+        if m:
+            tail = m.group(1).strip()
+            if tail:
+                items.extend(part.strip() for part in tail.split(";") if part.strip())
+                in_list = False
+            else:
+                in_list = True
+            continue
+        if in_list:
+            bm = re.match(r"^\s*[-*]\s+(.+)$", line)
+            if bm:
+                items.append(bm.group(1).strip())
+            else:
+                in_list = False
+    declared = set()
+    for item in items:
+        sep = _REASON_SEP_RE.search(item)
+        if not sep:
+            continue
+        targets_part, reason_part = item[:sep.start()], item[sep.end():]
+        refs = _TEST_REF_RE.findall(targets_part)
+        if not refs:
+            continue
+        target_leftover = _TEST_REF_RE.sub("", targets_part)
+        target_leftover = re.sub(r"\band\b", "", target_leftover, flags=re.I)
+        if re.search(r"[A-Za-z0-9_]", re.sub(r"[`*_,\s]+", "", target_leftover)):
+            continue
+        reason_words = re.sub(r"[`*_:\-—–,;().\s]+", "", reason_part)
+        if re.search(r"[A-Za-z0-9]{2,}", reason_words):
+            declared.update(refs)
+    return declared
+
+
+def undeclared_test_assertion_reasons(file_entries, pr_body):
+    """Reasons existing test assertion changes lack a `Tests changed:` entry with a reason."""
+    reasons = []
+    uninspectable = _uninspectable_test_files(file_entries)
+    if uninspectable:
+        reasons.append("could not inspect test changes for: " + ", ".join(uninspectable))
+    changed = changed_test_assertions(file_entries)
+    if not changed:
+        return reasons
+    declared = declared_test_changes(pr_body)
+    bare_counts = Counter(item.rsplit("::", 1)[1] for item in changed if "::" in item)
+    undeclared = []
+    for item in changed:
+        if item in declared:
+            continue
+        if "::" in item:
+            filename = item.split("::", 1)[0]
+            bare = item.rsplit("::", 1)[1]
+            if bare_counts[bare] == 1 and (bare in declared or f"{filename}::{bare}" in declared):
+                continue
+        undeclared.append(item)
+    if undeclared:
+        reasons.append("existing test assertions changed or removed without a `Tests changed:` reason: " + ", ".join(undeclared))
+    return reasons
+
+
 def sync_status_comment(repo, pr, head, comments, state, reasons):
     """Maintain one sticky `<!-- merge-gate-status -->` comment when actionable failures exist, pend, or clear."""
     existing = next(
@@ -314,6 +742,65 @@ def sync_status_comment(repo, pr, head, comments, state, reasons):
         gh("api", "-X", "PATCH", f"repos/{repo}/issues/comments/{existing['id']}", "--input", "-", data=json.dumps({"body": body}))
     elif state == "failure":
         gh("api", f"repos/{repo}/issues/{pr}/comments", "--input", "-", data=json.dumps({"body": body}))
+
+
+def _fetch_file_at_ref(repo, path, ref):
+    """Decode text file at `ref`, or None when unmocked in unit tests."""
+    doc = gh("api", f"repos/{repo}/contents/{path}?ref={ref}")
+    if not isinstance(doc, dict) or "content" not in doc:
+        return None
+    return base64.b64decode(doc["content"]).decode("utf-8")
+
+
+def _merge_base_sha(repo, base_sha, head_sha):
+    """Merge-base commit between `base_sha` and `head_sha`, falling back to `base_sha` when unmocked."""
+    comp = gh("api", f"repos/{repo}/compare/{base_sha}...{head_sha}")
+    if isinstance(comp, dict):
+        mb = (comp.get("merge_base_commit") or {}).get("sha")
+        if mb:
+            return mb
+    return base_sha
+
+
+def _enrich_test_sources(repo, p, file_entries):
+    """Attach full old/new source for modified/removed `tests/*.py` files so AST inspection sees full context."""
+    base_sha = (p.get("base") or {}).get("sha")
+    head_sha = (p.get("head") or {}).get("sha")
+    if not base_sha or not head_sha:
+        return file_entries
+    test_entries = [e for e in file_entries
+                    if (_is_test_py(e.get("filename") or "") or _is_test_py(e.get("previous_filename") or ""))
+                    and e.get("status") != "added"]
+    if not test_entries:
+        return file_entries
+    try:
+        old_ref = _merge_base_sha(repo, base_sha, head_sha)
+    except subprocess.CalledProcessError:
+        old_ref = None
+    out = []
+    for entry in file_entries:
+        filename = entry.get("filename") or ""
+        prev = entry.get("previous_filename") or ""
+        if (not _is_test_py(filename) and not _is_test_py(prev)) or entry.get("status") == "added":
+            out.append(entry)
+            continue
+        enriched = dict(entry)
+        if old_ref is None:
+            enriched["_source_error"] = True
+            out.append(enriched)
+            continue
+        try:
+            old_src = _fetch_file_at_ref(repo, prev or filename, old_ref)
+            new_src = "" if (entry.get("status") == "removed" or not _is_test_py(filename)) else _fetch_file_at_ref(repo, filename, head_sha)
+        except (subprocess.CalledProcessError, UnicodeDecodeError, ValueError):
+            enriched["_source_error"] = True
+            out.append(enriched)
+            continue
+        if old_src is not None and new_src is not None:
+            enriched["old_source"] = old_src
+            enriched["new_source"] = new_src
+        out.append(enriched)
+    return out
 
 
 def _head_checks(repo, head):
@@ -372,12 +859,15 @@ def main(repo, pr):
     checks, ci_errors = _head_checks(repo, head)
     comments = [c for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{pr}/comments") for c in page]
     codex = verdict(head, latest_state(comments))
-    files = [x for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page
-             for x in (f["filename"], f.get("previous_filename")) if x]
+    file_entries = _enrich_test_sources(
+        repo, p, [f for page in gh("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files") for f in page]
+    )
+    files = [x for f in file_entries for x in (f["filename"], f.get("previous_filename")) if x]
     flags = risk_flags(files)
     proof_reasons = result_proof(repo, p, head, files, checks) if "changes results" in flags else []
     reasons = gate(checks, codex, p["mergeable"], flags, answer_kind(p["body"]),
-                   evidence(repo, p, head, files, checks), proof_reasons, ci_errors=ci_errors, checks_verified=True)
+                   evidence(repo, p, head, files, checks), proof_reasons, ci_errors=ci_errors,
+                   checks_verified=True, test_changes=undeclared_test_assertion_reasons(file_entries, p["body"]))
     state, desc = gate_status(checks, codex, p["mergeable"], reasons)
     gh("api", f"repos/{repo}/statuses/{head}", "-f", f"state={codex[0]}",
        "-f", "context=codex-review", "-f", f"description={codex[1][:140]}")

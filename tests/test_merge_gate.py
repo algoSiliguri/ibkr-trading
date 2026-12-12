@@ -533,6 +533,385 @@ def test_main_checks_result_proof_even_when_guardrails_also_changed(monkeypatch)
     assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
 
 
+def test_retro3_planted_loosened_assertion_fails_undeclared_and_passes_when_declared():
+    from scripts.merge_gate import undeclared_test_assertion_reasons
+
+    patch = (
+        "@@ -88,4 +88,4 @@ def test_spy_gap_invalidates_only_the_21_sigma_window():\n"
+        "     scan = find_signals(actual, adjusted, costs)\n"
+        "-    assert len(scan.sigma_invalid_days) == 21\n"
+        "+    assert len(scan.sigma_invalid_days) <= 273\n"
+    )
+    entries = [{"filename": "tests/test_etf_dip.py", "status": "modified", "patch": patch}]
+
+    reasons = undeclared_test_assertion_reasons(entries, "Closes #1\n\n## What do you need from me?\n**Nothing, merge.** Fix.\n")
+    assert len(reasons) == 1
+    assert "tests/test_etf_dip.py::test_spy_gap_invalidates_only_the_21_sigma_window" in reasons[0]
+    assert gate(GREEN, CLEAN, test_changes=reasons) == reasons
+
+    no_reason = "Closes #1\n\nTests changed: test_spy_gap_invalidates_only_the_21_sigma_window\n"
+    assert undeclared_test_assertion_reasons(entries, no_reason)
+
+    declared_bare = "Closes #1\n\nTests changed: `test_spy_gap_invalidates_only_the_21_sigma_window` — tightened after Option B rule\n"
+    assert undeclared_test_assertion_reasons(entries, declared_bare) == []
+
+    declared_full = (
+        "Closes #1\n\nTests changed:\n"
+        "- `tests/test_etf_dip.py::test_spy_gap_invalidates_only_the_21_sigma_window`: tightened after Option B rule\n"
+    )
+    assert undeclared_test_assertion_reasons(entries, declared_full) == []
+
+
+def test_approx_tolerance_and_parametrize_changes_require_declaration():
+    from scripts.merge_gate import changed_test_assertions, undeclared_test_assertion_reasons
+
+    approx_patch = (
+        "@@ -10,4 +10,4 @@ def test_net_r_precision():\n"
+        "     got = compute()\n"
+        "-    assert got == pytest.approx(0.125, rel=1e-6)\n"
+        "+    assert got == pytest.approx(0.125, rel=1e-2)\n"
+    )
+    param_remove_patch = (
+        "@@ -20,7 +20,6 @@ def test_previous():\n"
+        " @pytest.mark.parametrize('val,ok', [\n"
+        "     (1, True),\n"
+        "-    (2, False),\n"
+        " ])\n"
+        " def test_bounds(val, ok):\n"
+        "     pass\n"
+    )
+    param_add_patch = (
+        "@@ -20,5 +20,6 @@\n"
+        " @pytest.mark.parametrize('val,ok', [\n"
+        "-    (1, True)\n"
+        "+    (1, True),\n"
+        "+    (2, False),\n"
+        " ])\n"
+        " def test_bounds(val, ok):\n"
+        "     pass\n"
+    )
+    assert changed_test_assertions([{"filename": "tests/test_x.py", "status": "modified", "patch": approx_patch}]) == [
+        "tests/test_x.py::test_net_r_precision"
+    ]
+    assert changed_test_assertions([{"filename": "tests/test_x.py", "status": "modified", "patch": param_remove_patch}]) == [
+        "tests/test_x.py::test_bounds"
+    ]
+    assert undeclared_test_assertion_reasons(
+        [{"filename": "tests/test_x.py", "status": "modified", "patch": param_add_patch}],
+        "Closes #1\n",
+    ) == []
+
+
+def test_adding_new_tests_passes_without_declaration():
+    from scripts.merge_gate import undeclared_test_assertion_reasons
+
+    new_func_patch = (
+        "@@ -50,0 +51,4 @@ def test_existing():\n"
+        "+def test_brand_new():\n"
+        "+    assert 1 == 1\n"
+    )
+    entries = [
+        {"filename": "tests/test_brand_new.py", "status": "added", "patch": "+def test_a():\n+    assert True\n"},
+        {"filename": "tests/test_existing.py", "status": "modified", "patch": new_func_patch},
+    ]
+    assert undeclared_test_assertion_reasons(entries, "Closes #1\n") == []
+
+
+def test_gate_main_blocks_undeclared_test_assertion_change(monkeypatch):
+    import scripts.merge_gate as mg
+
+    patch = (
+        "@@ -10,3 +10,3 @@ def test_exact():\n"
+        "-    assert 1 == 1\n"
+        "+    assert 1 <= 2\n"
+    )
+    pr_body = "Closes #15\n\n## What do you need from me?\n**Nothing, merge.** Tweak.\n\n## Details\nx"
+
+    class TestDiffFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            p = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r = super().__call__(*a, data=data)
+                r["body"] = pr_body
+                return r
+            if p.endswith("/pulls/31/files"):
+                return [[{"filename": "tests/test_a.py", "status": "modified", "patch": patch}]]
+            return super().__call__(*a, data=data)
+
+    fake = TestDiffFake([True])
+    monkeypatch.setattr(mg, "gh", fake)
+    mg.main("o/r", 31)
+    assert fake.deleted_label()
+
+    pr_body += "\n\nTests changed: `tests/test_a.py::test_exact` — updated tolerance after spec change\n"
+    fake2 = TestDiffFake([True], labels=())
+    monkeypatch.setattr(mg, "gh", fake2)
+    mg.main("o/r", 31)
+    assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
+
+
+def test_retro_doc_records_retro3_planted_bug_coverage():
+    doc = (Path(__file__).resolve().parents[1] / "docs/agents/cross-run-retro.md").read_text().lower()
+    for phrase in (
+        "retro 3 (caught by unit tests)",
+        "retro 3 (caught by a unit test)",
+        "retro 3 (caught only by the merge gate",
+    ):
+        assert phrase in doc
+    assert "not yet" not in doc.split("loosened assertion")[1].splitlines()[0]
+
+
+def test_ast_catches_multiline_assertions_parametrize_without_hunk_def_and_ignores_string_fixtures():
+    from scripts.merge_gate import changed_test_assertions
+
+    old_earnings = (
+        "def at(s):\n"
+        "    return s\n\n"
+        "@pytest.mark.parametrize('accepted, session', [\n"
+        "    ('2026-10-30 07:05', '2026-10-30'),\n"
+        "    ('2026-10-29 16:30', '2026-10-30'),\n"
+        "])\n"
+        "def test_reaction_session(accepted, session):\n"
+        "    assert (\n"
+        "        accepted == session\n"
+        "        and len(accepted) > 0\n"
+        "    )\n"
+    )
+    # Remove first case, middle case, or edit multiline assert body: all attribute to test_reaction_session, never `at`.
+    no_first = old_earnings.replace("    ('2026-10-30 07:05', '2026-10-30'),\n", "")
+    no_mid = old_earnings.replace("    ('2026-10-29 16:30', '2026-10-30'),\n", "")
+    weak_assert = old_earnings.replace("        and len(accepted) > 0\n", "        or len(accepted) >= 0\n")
+    for mod in (no_first, no_mid, weak_assert):
+        assert changed_test_assertions([{"filename": "tests/test_earnings.py", "status": "modified",
+                                         "old_source": old_earnings, "new_source": mod}]) == [
+            "tests/test_earnings.py::test_reaction_session"
+        ]
+
+    # Appending to an inline parametrize list passes without declaration.
+    old_inline = "@pytest.mark.parametrize('x,y', [(1, 2), (3, 4)])\ndef test_inline(x, y):\n    assert x < y\n"
+    add_inline = "@pytest.mark.parametrize('x,y', [(1, 2), (3, 4), (5, 6)])\ndef test_inline(x, y):\n    assert x < y\n"
+    assert changed_test_assertions([{"filename": "tests/test_barstore_guards.py", "status": "modified",
+                                     "old_source": old_inline, "new_source": add_inline}]) == []
+
+    # Editing assertion/approx text inside a string literal fixture passes without declaration.
+    old_str = "def test_fixture():\n    s = 'assert x == pytest.approx(0.125, rel=1e-6)'\n    assert s\n"
+    new_str = "def test_fixture():\n    s = 'assert x == pytest.approx(0.125, rel=1e-3)'\n    assert s\n"
+    assert changed_test_assertions([{"filename": "tests/test_merge_gate.py", "status": "modified",
+                                     "old_source": old_str, "new_source": new_str}]) == []
+
+
+def test_missing_patch_with_deletions_is_flagged_and_reason_refs_and_ambiguous_bare_names_do_not_clear():
+    from scripts.merge_gate import undeclared_test_assertion_reasons
+
+    # Unavailable patch on a modified test file with deletions must not pass silently.
+    no_patch = [{"filename": "tests/test_earnings.py", "status": "modified", "deletions": 1, "additions": 1, "changes": 2}]
+    assert undeclared_test_assertion_reasons(no_patch, "Closes #1\n")
+
+    # Test names mentioned inside the reason do not declare themselves.
+    two_entries = [
+        {"filename": "tests/test_a.py", "status": "modified",
+         "old_source": "def test_a():\n    assert 1 == 1\n",
+         "new_source": "def test_a():\n    assert 1 <= 2\n"},
+        {"filename": "tests/test_b.py", "status": "modified",
+         "old_source": "def test_b():\n    assert 2 == 2\n",
+         "new_source": "def test_b():\n    assert 2 <= 3\n"},
+    ]
+    sneaky_reason = "Closes #1\n\nTests changed: `test_a` — to keep it aligned with `test_b`\n"
+    r = undeclared_test_assertion_reasons(two_entries, sneaky_reason)
+    assert len(r) == 1 and "tests/test_b.py::test_b" in r[0] and "tests/test_a.py::test_a" not in r[0]
+
+    # Ambiguous bare test names across two files require file-qualified paths.
+    same_name_entries = [
+        {"filename": "tests/test_s2_verdict.py", "status": "modified",
+         "old_source": "def test_edge():\n    assert 1 == 1\n",
+         "new_source": "def test_edge():\n    assert 1 <= 2\n"},
+        {"filename": "tests/test_s3_verdict.py", "status": "modified",
+         "old_source": "def test_edge():\n    assert 2 == 2\n",
+         "new_source": "def test_edge():\n    assert 2 <= 3\n"},
+    ]
+    ambiguous = "Closes #1\n\nTests changed: `test_edge` — updated edge threshold\n"
+    assert undeclared_test_assertion_reasons(same_name_entries, ambiguous)
+    qualified = (
+        "Closes #1\n\nTests changed:\n"
+        "- `tests/test_s2_verdict.py::test_edge` — updated s2 edge threshold\n"
+        "- `tests/test_s3_verdict.py::test_edge` — updated s3 edge threshold\n"
+    )
+    assert undeclared_test_assertion_reasons(same_name_entries, qualified) == []
+
+
+def test_gate_main_fetches_full_test_sources_and_fails_on_fetch_error(monkeypatch):
+    import base64
+    import subprocess
+    import scripts.merge_gate as mg
+
+    old_src = "def at(s):\n    return s\n\n@pytest.mark.parametrize('a', [1, 2])\ndef test_r(a):\n    assert a > 0\n"
+    new_src = "def at(s):\n    return s\n\n@pytest.mark.parametrize('a', [1])\ndef test_r(a):\n    assert a > 0\n"
+    pr_body = "Closes #15\n\n## What do you need from me?\n**Nothing, merge.** Tweak.\n\n## Details\nx"
+    fail_fetch = False
+
+    class ContentsFake(FakeGitHub):
+        def __call__(self, *a, data=None):
+            p = a[-1] if a[0] == "api" and not a[-1].startswith(("state=", "labels[]", "description=")) else ""
+            if a[:2] == ("api", "repos/o/r/pulls/31"):
+                r = super().__call__(*a, data=data)
+                r["base"] = {"sha": "main_tip"}
+                r["body"] = pr_body
+                return r
+            if p.endswith("/pulls/31/files"):
+                return [[{"filename": "tests/test_earnings.py", "status": "modified", "deletions": 1}]]
+            if p.endswith("/compare/main_tip...abc"):
+                return {"merge_base_commit": {"sha": "mergebase123"}}
+            if "contents/tests/test_earnings.py?ref=" in p:
+                if fail_fetch:
+                    raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 500")
+                if p.endswith("ref=main_tip"):
+                    # Simulate a new test added on main after the PR branched; must NOT be fetched as old_src.
+                    return {"content": base64.b64encode((old_src + "\ndef test_added_on_main():\n    assert True\n").encode()).decode()}
+                src = old_src if p.endswith("ref=mergebase123") else new_src
+                return {"content": base64.b64encode(src.encode()).decode()}
+            return super().__call__(*a, data=data)
+
+    fake = ContentsFake([True])
+    monkeypatch.setattr(mg, "gh", fake)
+    mg.main("o/r", 31)
+    assert fake.deleted_label()
+
+    pr_body += "\n\nTests changed: `tests/test_earnings.py::test_r` — dropped redundant case\n"
+    fake2 = ContentsFake([True], labels=())
+    monkeypatch.setattr(mg, "gh", fake2)
+    mg.main("o/r", 31)
+    assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
+
+    fail_fetch = True
+    pr_body += "\n- `tests/test_earnings.py` — file-level note cannot clear an inspection error\n"
+    fake3 = ContentsFake([True])
+    monkeypatch.setattr(mg, "gh", fake3)
+    mg.main("o/r", 31)
+    assert fake3.deleted_label()
+
+
+def test_ast_catches_module_pytestmark_conditional_assert_class_ids_and_bold_header():
+    from scripts.merge_gate import changed_test_assertions, undeclared_test_assertion_reasons
+
+    # 1. Module-level pytestmark narrowing flags all test_* functions in the file.
+    old_mod = (
+        "pytestmark = pytest.mark.parametrize('variant', variants_for(4), ids=lambda v: f'v{v.id}')\n"
+        "def helper():\n    return 1\n"
+        "def test_i1():\n    assert helper() == 1\n"
+        "def test_i3():\n    assert True\n"
+    )
+    new_mod = old_mod.replace("variants_for(4)", "variants_for(4)[:1]")
+    assert changed_test_assertions([{"filename": "tests/invariants/test_s4_invariants.py", "status": "modified",
+                                     "old_source": old_mod, "new_source": new_mod}]) == [
+        "tests/invariants/test_s4_invariants.py::test_i1",
+        "tests/invariants/test_s4_invariants.py::test_i3",
+    ]
+
+    # 2. Moving an assertion under an `if` branch changes its execution guarantee and is flagged.
+    old_uncond = "def test_stress():\n    s = scan()\n    assert len(s.sigma_invalid_days) == 21\n"
+    new_cond = "def test_stress():\n    s = scan()\n    if s.sigma_invalid_days:\n        assert len(s.sigma_invalid_days) == 21\n"
+    assert changed_test_assertions([{"filename": "tests/test_etf_dip.py", "status": "modified",
+                                     "old_source": old_uncond, "new_source": new_cond}]) == [
+        "tests/test_etf_dip.py::test_stress"
+    ]
+
+    # 3. Class-qualified IDs prevent one class's test_defaults from clearing another class's.
+    old_cls = (
+        "class TestA:\n    def test_defaults(self):\n        assert 1 == 1\n"
+        "class TestB:\n    def test_defaults(self):\n        assert 2 == 2\n"
+    )
+    new_cls = (
+        "class TestA:\n    def test_defaults(self):\n        assert 1 <= 2\n"
+        "class TestB:\n    def test_defaults(self):\n        assert 2 <= 3\n"
+    )
+    cls_entries = [{"filename": "tests/test_cls.py", "status": "modified", "old_source": old_cls, "new_source": new_cls}]
+    assert changed_test_assertions(cls_entries) == [
+        "tests/test_cls.py::TestA::test_defaults",
+        "tests/test_cls.py::TestB::test_defaults",
+    ]
+    assert undeclared_test_assertion_reasons(cls_entries, "**Tests changed:** `test_defaults` — reason\n")
+
+    # 4. Bold `**Tests changed:**` header on its own line reads bullets below it.
+    bold_decl = (
+        "**Tests changed:**\n"
+        "- `tests/test_cls.py::TestA::test_defaults` — updated A defaults\n"
+        "- `tests/test_cls.py::TestB::test_defaults` — updated B defaults\n"
+    )
+    assert undeclared_test_assertion_reasons(cls_entries, bold_decl) == []
+
+
+def test_ast_catches_class_level_parametrize_and_pytestmark():
+    from scripts.merge_gate import changed_test_assertions
+
+    # 1. Class decorator @pytest.mark.parametrize narrowing flags test_* methods in the class.
+    old_dec = (
+        "@pytest.mark.parametrize('x', [1, 2])\n"
+        "class TestBounds:\n"
+        "    def test_one(self, x):\n        assert x > 0\n"
+        "    def test_two(self, x):\n        assert x < 10\n"
+    )
+    new_dec = old_dec.replace("[1, 2]", "[1]")
+    assert changed_test_assertions([{"filename": "tests/test_cls.py", "status": "modified",
+                                     "old_source": old_dec, "new_source": new_dec}]) == [
+        "tests/test_cls.py::TestBounds::test_one",
+        "tests/test_cls.py::TestBounds::test_two",
+    ]
+    # Pure addition passes without declaration.
+    assert changed_test_assertions([{"filename": "tests/test_cls.py", "status": "modified",
+                                     "old_source": old_dec, "new_source": old_dec.replace("[1, 2]", "[1, 2, 3]")}]) == []
+
+    # 2. Class-level pytestmark narrowing flags test_* methods in the class.
+    old_mark = (
+        "class TestMark:\n"
+        "    pytestmark = pytest.mark.parametrize('x', [1, 2])\n"
+        "    def test_one(self, x):\n        assert x > 0\n"
+    )
+    new_mark = old_mark.replace("[1, 2]", "[1]")
+    assert changed_test_assertions([{"filename": "tests/test_cls.py", "status": "modified",
+                                     "old_source": old_mark, "new_source": new_mark}]) == [
+        "tests/test_cls.py::TestMark::test_one",
+    ]
+
+
+def test_ast_catches_nested_classes_and_match_guards():
+    from scripts.merge_gate import changed_test_assertions, undeclared_test_assertion_reasons
+
+    # 1. Nested test classes: weakened assertion, removed method, and outer class parametrization narrowing.
+    old_nested = (
+        "@pytest.mark.parametrize('n', [1, 2])\n"
+        "class TestOuter:\n"
+        "    class TestInner:\n"
+        "        def test_limit(self, n):\n"
+        "            assert n == 1\n"
+    )
+    weak_nested = old_nested.replace("assert n == 1", "assert n <= 2")
+    narrow_outer = old_nested.replace("[1, 2]", "[1]")
+    for mod in (weak_nested, narrow_outer):
+        entries = [{"filename": "tests/test_nested.py", "status": "modified", "old_source": old_nested, "new_source": mod}]
+        assert changed_test_assertions(entries) == ["tests/test_nested.py::TestOuter::TestInner::test_limit"]
+        assert undeclared_test_assertion_reasons(
+            entries, "Tests changed: `tests/test_nested.py::TestOuter::TestInner::test_limit` — updated check\n"
+        ) == []
+
+    # 2. Match guards: narrowing guard or approx tolerance in guard is flagged.
+    old_match = (
+        "def test_match():\n"
+        "    val = 1\n"
+        "    match val:\n"
+        "        case x if x > 0:\n"
+        "            assert x == 1\n"
+        "        case y if y == pytest.approx(2.0, rel=1e-6):\n"
+        "            pass\n"
+    )
+    narrow_guard = old_match.replace("case x if x > 0:", "case x if x > 2:")
+    loose_guard_approx = old_match.replace("rel=1e-6", "rel=1e-2")
+    for mod in (narrow_guard, loose_guard_approx):
+        assert changed_test_assertions([{"filename": "tests/test_match.py", "status": "modified",
+                                         "old_source": old_match, "new_source": mod}]) == [
+            "tests/test_match.py::test_match"
+        ]
+
+
 def test_ci_checks_match_check_workflow_jobs():
     import yaml
 
