@@ -582,6 +582,8 @@ def test_top_answer_rejects_each_forbidden_token_category():
         ("Look at this.\n#191 lists the checks in verdict.md.", "verdict.md"),
         ("Look at this. Check .github/workflows before merging.", ".github/workflows"),
         ("Look at this. Check .archon/workflows, then merge.", ".archon/workflows"),
+        ("Look at this. Should I inspect .github/workflows?", ".github/workflows"),
+        ("Look at this. Open scripts/merge_gate!", "scripts/merge_gate"),
     ]
     for ans, token in cases:
         body = f"## What do you need from me?\n{ans}\n\n<details>\n`ok` scripts/x.py test_ok --flag\n</details>\n"

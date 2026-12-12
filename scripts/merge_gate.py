@@ -154,7 +154,7 @@ def top_answer_forbidden_tokens(body):
     masked = "".join(chars)
     for m in re.finditer(r"[^\s()\[\]<>]+", masked):
         raw = m.group(0)
-        tok = raw.lstrip(",;:\"'*").rstrip(".,;:\"'*")  # keep leading dots: .github/workflows is a path
+        tok = raw.lstrip(",;:\"'*").rstrip(".,;:!?\"'*")  # keep leading dots: .github/workflows is a path
         if _is_path_token(tok):
             hits.append((m.start(), tok))
             mask(m.start(), m.end())
