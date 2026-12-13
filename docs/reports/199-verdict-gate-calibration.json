@@ -1,0 +1,570 @@
+{
+  "histories": 1000,
+  "seed": 199,
+  "bootstrap_resamples": 10000,
+  "loss_r": -1.0,
+  "rules": "PRODUCT.md Daily verdict rules v2",
+  "cases": [
+    {
+      "p": 0.25,
+      "win_r": 2.5,
+      "trades": 150,
+      "true_expectancy_r": -0.125,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.002,
+        "streak": 0.409,
+        "drawdown": 0.195,
+        "all": 0.002
+      }
+    },
+    {
+      "p": 0.25,
+      "win_r": 2.5,
+      "trades": 300,
+      "true_expectancy_r": -0.125,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.0,
+        "streak": 0.155,
+        "drawdown": 0.017,
+        "all": 0.0
+      }
+    },
+    {
+      "p": 0.25,
+      "win_r": 2.5,
+      "trades": 600,
+      "true_expectancy_r": -0.125,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.0,
+        "streak": 0.019,
+        "drawdown": 0.0,
+        "all": 0.0
+      }
+    },
+    {
+      "p": 0.25,
+      "win_r": 3.0,
+      "trades": 150,
+      "true_expectancy_r": 0.0,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.02,
+        "streak": 0.398,
+        "drawdown": 0.395,
+        "all": 0.014
+      }
+    },
+    {
+      "p": 0.25,
+      "win_r": 3.0,
+      "trades": 300,
+      "true_expectancy_r": 0.0,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.021,
+        "streak": 0.163,
+        "drawdown": 0.144,
+        "all": 0.012
+      }
+    },
+    {
+      "p": 0.25,
+      "win_r": 3.0,
+      "trades": 600,
+      "true_expectancy_r": 0.0,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.023,
+        "streak": 0.017,
+        "drawdown": 0.004,
+        "all": 0.0
+      }
+    },
+    {
+      "p": 0.25,
+      "win_r": 4.0,
+      "trades": 150,
+      "true_expectancy_r": 0.25,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.26,
+        "streak": 0.392,
+        "drawdown": 0.7,
+        "all": 0.164
+      }
+    },
+    {
+      "p": 0.25,
+      "win_r": 4.0,
+      "trades": 300,
+      "true_expectancy_r": 0.25,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.493,
+        "streak": 0.145,
+        "drawdown": 0.43,
+        "all": 0.093
+      }
+    },
+    {
+      "p": 0.25,
+      "win_r": 4.0,
+      "trades": 600,
+      "true_expectancy_r": 0.25,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.813,
+        "streak": 0.025,
+        "drawdown": 0.188,
+        "all": 0.016
+      }
+    },
+    {
+      "p": 0.3,
+      "win_r": 2.5,
+      "trades": 150,
+      "true_expectancy_r": 0.05,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.073,
+        "streak": 0.634,
+        "drawdown": 0.585,
+        "all": 0.07
+      }
+    },
+    {
+      "p": 0.3,
+      "win_r": 2.5,
+      "trades": 300,
+      "true_expectancy_r": 0.05,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.068,
+        "streak": 0.426,
+        "drawdown": 0.27,
+        "all": 0.045
+      }
+    },
+    {
+      "p": 0.3,
+      "win_r": 2.5,
+      "trades": 600,
+      "true_expectancy_r": 0.05,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.129,
+        "streak": 0.165,
+        "drawdown": 0.072,
+        "all": 0.018
+      }
+    },
+    {
+      "p": 0.3,
+      "win_r": 3.0,
+      "trades": 150,
+      "true_expectancy_r": 0.2,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.25,
+        "streak": 0.66,
+        "drawdown": 0.821,
+        "all": 0.202
+      }
+    },
+    {
+      "p": 0.3,
+      "win_r": 3.0,
+      "trades": 300,
+      "true_expectancy_r": 0.2,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.466,
+        "streak": 0.432,
+        "drawdown": 0.596,
+        "all": 0.253
+      }
+    },
+    {
+      "p": 0.3,
+      "win_r": 3.0,
+      "trades": 600,
+      "true_expectancy_r": 0.2,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.767,
+        "streak": 0.171,
+        "drawdown": 0.32,
+        "all": 0.1
+      }
+    },
+    {
+      "p": 0.3,
+      "win_r": 4.0,
+      "trades": 150,
+      "true_expectancy_r": 0.5,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.766,
+        "streak": 0.634,
+        "drawdown": 0.913,
+        "all": 0.544
+      }
+    },
+    {
+      "p": 0.3,
+      "win_r": 4.0,
+      "trades": 300,
+      "true_expectancy_r": 0.5,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.98,
+        "streak": 0.403,
+        "drawdown": 0.826,
+        "all": 0.393
+      }
+    },
+    {
+      "p": 0.3,
+      "win_r": 4.0,
+      "trades": 600,
+      "true_expectancy_r": 0.5,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.999,
+        "streak": 0.168,
+        "drawdown": 0.654,
+        "all": 0.157
+      }
+    },
+    {
+      "p": 0.35,
+      "win_r": 2.5,
+      "trades": 150,
+      "true_expectancy_r": 0.225,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.417,
+        "streak": 0.834,
+        "drawdown": 0.887,
+        "all": 0.384
+      }
+    },
+    {
+      "p": 0.35,
+      "win_r": 2.5,
+      "trades": 300,
+      "true_expectancy_r": 0.225,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.665,
+        "streak": 0.676,
+        "drawdown": 0.757,
+        "all": 0.453
+      }
+    },
+    {
+      "p": 0.35,
+      "win_r": 2.5,
+      "trades": 600,
+      "true_expectancy_r": 0.225,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.936,
+        "streak": 0.476,
+        "drawdown": 0.565,
+        "all": 0.354
+      }
+    },
+    {
+      "p": 0.35,
+      "win_r": 3.0,
+      "trades": 150,
+      "true_expectancy_r": 0.4,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.72,
+        "streak": 0.827,
+        "drawdown": 0.953,
+        "all": 0.637
+      }
+    },
+    {
+      "p": 0.35,
+      "win_r": 3.0,
+      "trades": 300,
+      "true_expectancy_r": 0.4,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.954,
+        "streak": 0.696,
+        "drawdown": 0.902,
+        "all": 0.659
+      }
+    },
+    {
+      "p": 0.35,
+      "win_r": 3.0,
+      "trades": 600,
+      "true_expectancy_r": 0.4,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 1.0,
+        "streak": 0.458,
+        "drawdown": 0.788,
+        "all": 0.425
+      }
+    },
+    {
+      "p": 0.35,
+      "win_r": 4.0,
+      "trades": 150,
+      "true_expectancy_r": 0.75,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.975,
+        "streak": 0.836,
+        "drawdown": 0.98,
+        "all": 0.821
+      }
+    },
+    {
+      "p": 0.35,
+      "win_r": 4.0,
+      "trades": 300,
+      "true_expectancy_r": 0.75,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 1.0,
+        "streak": 0.671,
+        "drawdown": 0.959,
+        "all": 0.669
+      }
+    },
+    {
+      "p": 0.35,
+      "win_r": 4.0,
+      "trades": 600,
+      "true_expectancy_r": 0.75,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 1.0,
+        "streak": 0.475,
+        "drawdown": 0.935,
+        "all": 0.469
+      }
+    },
+    {
+      "p": 0.4,
+      "win_r": 2.5,
+      "trades": 150,
+      "true_expectancy_r": 0.4,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.841,
+        "streak": 0.926,
+        "drawdown": 0.979,
+        "all": 0.788
+      }
+    },
+    {
+      "p": 0.4,
+      "win_r": 2.5,
+      "trades": 300,
+      "true_expectancy_r": 0.4,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.987,
+        "streak": 0.86,
+        "drawdown": 0.955,
+        "all": 0.826
+      }
+    },
+    {
+      "p": 0.4,
+      "win_r": 2.5,
+      "trades": 600,
+      "true_expectancy_r": 0.4,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 1.0,
+        "streak": 0.718,
+        "drawdown": 0.91,
+        "all": 0.688
+      }
+    },
+    {
+      "p": 0.4,
+      "win_r": 3.0,
+      "trades": 150,
+      "true_expectancy_r": 0.6,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 0.976,
+        "streak": 0.932,
+        "drawdown": 0.992,
+        "all": 0.913
+      }
+    },
+    {
+      "p": 0.4,
+      "win_r": 3.0,
+      "trades": 300,
+      "true_expectancy_r": 0.6,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 1.0,
+        "streak": 0.863,
+        "drawdown": 0.987,
+        "all": 0.86
+      }
+    },
+    {
+      "p": 0.4,
+      "win_r": 3.0,
+      "trades": 600,
+      "true_expectancy_r": 0.6,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 1.0,
+        "streak": 0.716,
+        "drawdown": 0.963,
+        "all": 0.71
+      }
+    },
+    {
+      "p": 0.4,
+      "win_r": 4.0,
+      "trades": 150,
+      "true_expectancy_r": 1.0,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 1.0,
+        "streak": 0.915,
+        "drawdown": 0.996,
+        "all": 0.915
+      }
+    },
+    {
+      "p": 0.4,
+      "win_r": 4.0,
+      "trades": 300,
+      "true_expectancy_r": 1.0,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 1.0,
+        "streak": 0.852,
+        "drawdown": 0.993,
+        "all": 0.852
+      }
+    },
+    {
+      "p": 0.4,
+      "win_r": 4.0,
+      "trades": 600,
+      "true_expectancy_r": 1.0,
+      "pass_rate": {
+        "sample": 1.0,
+        "edge": 1.0,
+        "streak": 0.732,
+        "drawdown": 0.987,
+        "all": 0.732
+      }
+    }
+  ],
+  "good_strategy_fails_majority": [
+    {
+      "p": 0.25,
+      "win_r": 4.0,
+      "trades": 150,
+      "true_expectancy_r": 0.25,
+      "all_gates": 0.164
+    },
+    {
+      "p": 0.25,
+      "win_r": 4.0,
+      "trades": 300,
+      "true_expectancy_r": 0.25,
+      "all_gates": 0.093
+    },
+    {
+      "p": 0.25,
+      "win_r": 4.0,
+      "trades": 600,
+      "true_expectancy_r": 0.25,
+      "all_gates": 0.016
+    },
+    {
+      "p": 0.3,
+      "win_r": 3.0,
+      "trades": 150,
+      "true_expectancy_r": 0.2,
+      "all_gates": 0.202
+    },
+    {
+      "p": 0.3,
+      "win_r": 3.0,
+      "trades": 300,
+      "true_expectancy_r": 0.2,
+      "all_gates": 0.253
+    },
+    {
+      "p": 0.3,
+      "win_r": 3.0,
+      "trades": 600,
+      "true_expectancy_r": 0.2,
+      "all_gates": 0.1
+    },
+    {
+      "p": 0.3,
+      "win_r": 4.0,
+      "trades": 300,
+      "true_expectancy_r": 0.5,
+      "all_gates": 0.393
+    },
+    {
+      "p": 0.3,
+      "win_r": 4.0,
+      "trades": 600,
+      "true_expectancy_r": 0.5,
+      "all_gates": 0.157
+    },
+    {
+      "p": 0.35,
+      "win_r": 2.5,
+      "trades": 150,
+      "true_expectancy_r": 0.225,
+      "all_gates": 0.384
+    },
+    {
+      "p": 0.35,
+      "win_r": 2.5,
+      "trades": 300,
+      "true_expectancy_r": 0.225,
+      "all_gates": 0.453
+    },
+    {
+      "p": 0.35,
+      "win_r": 2.5,
+      "trades": 600,
+      "true_expectancy_r": 0.225,
+      "all_gates": 0.354
+    },
+    {
+      "p": 0.35,
+      "win_r": 3.0,
+      "trades": 600,
+      "true_expectancy_r": 0.4,
+      "all_gates": 0.425
+    },
+    {
+      "p": 0.35,
+      "win_r": 4.0,
+      "trades": 600,
+      "true_expectancy_r": 0.75,
+      "all_gates": 0.469
+    }
+  ]
+}
