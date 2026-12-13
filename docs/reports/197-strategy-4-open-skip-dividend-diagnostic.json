@@ -1,0 +1,72 @@
+{
+  "kind": "diagnostic",
+  "strategy": 4,
+  "issue": 197,
+  "period": "development",
+  "span": [
+    "2002-01-02",
+    "2023-12-08"
+  ],
+  "heldout_start": "2023-12-10",
+  "heldout_run": false,
+  "signals": 3280,
+  "dividend_method": "ADJUSTED_LAST is dividend-adjusted, TRADES is not, so f = adjusted close / actual close steps down\nat an ex-date D. With P the session before D, the distribution per share is  close_P x (1 - f_P / f_D)  (actual close\nof P). A step under DIVIDEND_MIN_STEP of the price is rounding noise and is no distribution. A trade holds a\ndistribution when entry_session < D <= exit_session (held at P's close). Where P or D lacks a usable bar in either\nseries the distribution cannot be derived: it is counted and listed, never estimated.\n",
+  "cases": {
+    "frozen": {
+      "every_signal": {
+        "trades": 1926,
+        "average_net_r": -0.09615818101247484
+      },
+      "as_traded": {
+        "trades": 589,
+        "average_net_r": -0.050892773799805696,
+        "max_drawdown_r": 48.54981973962717
+      },
+      "distributions_credited": 0,
+      "distributions_credited_as_traded": 0,
+      "distributions_not_derivable": []
+    },
+    "alternative entry": {
+      "every_signal": {
+        "trades": 2008,
+        "average_net_r": -0.0908804653899001
+      },
+      "as_traded": {
+        "trades": 606,
+        "average_net_r": -0.04674610998436274,
+        "max_drawdown_r": 47.26139663711413
+      },
+      "distributions_credited": 0,
+      "distributions_credited_as_traded": 0,
+      "distributions_not_derivable": []
+    },
+    "dividends credited": {
+      "every_signal": {
+        "trades": 1926,
+        "average_net_r": -0.09014412273036128
+      },
+      "as_traded": {
+        "trades": 589,
+        "average_net_r": -0.03844216290984526,
+        "max_drawdown_r": 46.742207180796825
+      },
+      "distributions_credited": 71,
+      "distributions_credited_as_traded": 16,
+      "distributions_not_derivable": []
+    },
+    "alternative entry and dividends credited": {
+      "every_signal": {
+        "trades": 2008,
+        "average_net_r": -0.08511200112129914
+      },
+      "as_traded": {
+        "trades": 606,
+        "average_net_r": -0.034644773657321985,
+        "max_drawdown_r": 45.45378407828379
+      },
+      "distributions_credited": 71,
+      "distributions_credited_as_traded": 16,
+      "distributions_not_derivable": []
+    }
+  }
+}
