@@ -62,8 +62,21 @@ nodes:
         test -d .agents/skills && test -d .claude/skills
       fi
 
-  - id: build-and-test
+  - id: preflight-codex
     depends_on: [fetch-issue]
+    bash: |
+      set -uo pipefail
+      export PATH="$PATH:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin"
+      # Always runs (cheap): fail within seconds if Codex cannot use the pinned review model.
+      if ! codex exec -m gpt-6.3-astra -c model_reasoning_effort=medium "Reply with OK." > "$ARTIFACTS_DIR/codex-preflight.log" 2>&1; then
+        echo "Codex preflight failed for model gpt-6.3-astra; last log lines:" >&2
+        tail -n 20 "$ARTIFACTS_DIR/codex-preflight.log" >&2
+        exit 1
+      fi
+      echo "ok"
+
+  - id: build-and-test
+    depends_on: [fetch-issue, preflight-codex]
     loop_group:
       until_bash: |
         (test -f "$ARTIFACTS_DIR/pytest.rc" && test "$(cat "$ARTIFACTS_DIR/pytest.rc")" = "0") || test -s "$ARTIFACTS_DIR/decision.txt"
@@ -71,6 +84,7 @@ nodes:
       fresh_context: true
       nodes:
         - id: implement
+          model: claude-sonnet-5-5
           prompt: |
             You are implementing GitHub issue #$INPUTS.issue in this isolated ticket branch worktree.
 
@@ -165,6 +179,7 @@ nodes:
 
   - id: apply-owner-decision
     depends_on: [owner-decision]
+    model: claude-sonnet-5-5
     prompt: |
       The owner answered the blocker on issue #$INPUTS.issue:
       $owner-decision.output
@@ -205,13 +220,18 @@ nodes:
         echo "skipped"
         exit 0
       fi
-      codex review --base origin/main > "$ARTIFACTS_DIR/local-review.log" 2>&1
+      if ! codex review -c model=gpt-6.3-astra -c review_model=gpt-6.3-astra -c model_reasoning_effort=medium --base origin/main > "$ARTIFACTS_DIR/local-review.log" 2>&1; then
+        echo "codex review failed; last log lines:" >&2
+        tail -n 20 "$ARTIFACTS_DIR/local-review.log" >&2
+        exit 1
+      fi
       test -s "$ARTIFACTS_DIR/local-review.log"
       echo "ran"
 
   - id: address-local-review
     depends_on: [local-review]
     when: "$local-review.output == 'ran'"
+    model: claude-sonnet-5-5
     prompt: |
       Read `$ARTIFACTS_DIR/local-review.log` (output of local `codex review --base origin/main`) alongside `$ARTIFACTS_DIR/issue.json`.
 

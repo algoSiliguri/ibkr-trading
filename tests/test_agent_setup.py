@@ -89,7 +89,7 @@ def test_archon_workflow_pr_script_and_skills_lock_are_valid():
     assert nodes["local-review"]["trigger_rule"] == "none_failed_min_one_success"
     assert "git ls-remote --exit-code --heads origin" in nodes["local-review"]["bash"]
     assert "classify_flags" in nodes["local-review"]["bash"]
-    assert "codex review --base origin/main" in nodes["local-review"]["bash"]
+    assert "codex review" in nodes["local-review"]["bash"] and "--base origin/main" in nodes["local-review"]["bash"]
     assert nodes["address-local-review"]["depends_on"] == ["local-review"]
     assert nodes["address-local-review"]["when"] == "$local-review.output == 'ran'"
     assert nodes["retest-after-review"]["depends_on"] == ["address-local-review"]
@@ -349,3 +349,83 @@ def test_archon_pytest_runs_fail_on_skipped_tests(tmp_path):
 def test_agents_verify_command_fails_on_skipped_tests():
     agents_text = (ROOT / "AGENTS.md").read_text()
     assert "`CI=1 PYTHONDONTWRITEBYTECODE=1 uv run pytest`" in agents_text
+
+
+def _build_nodes():
+    import yaml
+
+    wf = yaml.safe_load((ROOT / ".archon" / "workflows" / "build-ticket.yaml").read_text())
+    nodes = {}
+    for n in wf["nodes"]:
+        nodes[n["id"]] = n
+        for inner in n.get("loop_group", {}).get("nodes", []):
+            nodes[inner["id"]] = inner
+    return nodes
+
+
+def test_build_workflow_pins_claude_and_codex_models():
+    nodes = _build_nodes()
+    for node_id in ("implement", "apply-owner-decision", "address-local-review"):
+        assert nodes[node_id]["model"] == "claude-sonnet-5-5", node_id
+    review = nodes["local-review"]["bash"]
+    assert "model=gpt-6.3-astra" in review and "model_reasoning_effort=medium" in review
+    assert "review_model=gpt-6.3-astra" in review
+
+
+def test_build_workflow_has_codex_preflight_with_review_model():
+    nodes = _build_nodes()
+    pre = nodes["preflight-codex"]["bash"]
+    assert "preflight-codex" in nodes["build-and-test"]["depends_on"]
+    assert "gpt-6.3-astra" in pre and "model_reasoning_effort=medium" in pre
+    assert "gpt-6.3-astra" in nodes["local-review"]["bash"]
+
+
+def _run_step(tmp_path, node_id, codex_script, review_needed=True):
+    import os
+    import subprocess
+
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    art = tmp_path / "art"
+    art.mkdir()
+    (art / "pytest.rc").write_text("0")
+    (stubs / "codex").write_text(codex_script)
+    (stubs / "git").write_text(
+        '#!/bin/sh\ncase "$1" in rev-parse) echo 201-x;; ls-remote) exit 2;; esac\n')
+    (stubs / "uv").write_text('#!/bin/sh\necho yes\n')
+    for f in stubs.iterdir():
+        f.chmod(0o755)
+    env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "ARTIFACTS_DIR": str(art)}
+    r = subprocess.run(["bash", "-c", _build_nodes()[node_id]["bash"]], env=env, cwd=tmp_path,
+                       capture_output=True, text=True)
+    return r, art
+
+
+@pytest.mark.allow_exec("bash")
+@pytest.mark.parametrize("node_id", ["local-review", "preflight-codex"])
+def test_codex_failure_surfaces_log_tail_and_fails(tmp_path, node_id):
+    r, _ = _run_step(tmp_path, node_id, '#!/bin/sh\necho "unsupported model gpt-6.3-astra"\nexit 1\n')
+    assert r.returncode != 0
+    assert "unsupported model gpt-6.3-astra" in r.stdout + r.stderr
+
+
+@pytest.mark.allow_exec("bash")
+def test_local_review_success_prints_ran_and_writes_log(tmp_path):
+    r, art = _run_step(tmp_path, "local-review", '#!/bin/sh\necho "no findings"\n')
+    assert r.returncode == 0
+    assert r.stdout.strip().splitlines()[-1] == "ran"
+    assert "no findings" in (art / "local-review.log").read_text()
+
+
+@pytest.mark.allow_exec("bash")
+@pytest.mark.parametrize("node_id", ["local-review", "preflight-codex"])
+def test_codex_invoked_with_pinned_model_args(tmp_path, node_id):
+    stub = '#!/bin/sh\necho "$@" >> "$ARTIFACTS_DIR/codex-args.txt"\necho ok\n'
+    r, art = _run_step(tmp_path, node_id, stub)
+    assert r.returncode == 0, r.stderr
+    args = (art / "codex-args.txt").read_text()
+    assert "model_reasoning_effort=medium" in args
+    if node_id == "preflight-codex":
+        assert "-m gpt-6.3-astra" in args
+    else:
+        assert "-c model=gpt-6.3-astra" in args and "-c review_model=gpt-6.3-astra" in args
