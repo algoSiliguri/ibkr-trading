@@ -220,7 +220,7 @@ nodes:
         echo "skipped"
         exit 0
       fi
-      if ! codex review -c model=gpt-6.3-astra -c model_reasoning_effort=medium --base origin/main > "$ARTIFACTS_DIR/local-review.log" 2>&1; then
+      if ! codex review -c model=gpt-6.3-astra -c review_model=gpt-6.3-astra -c model_reasoning_effort=medium --base origin/main > "$ARTIFACTS_DIR/local-review.log" 2>&1; then
         echo "codex review failed; last log lines:" >&2
         tail -n 20 "$ARTIFACTS_DIR/local-review.log" >&2
         exit 1

@@ -369,6 +369,7 @@ def test_build_workflow_pins_claude_and_codex_models():
         assert nodes[node_id]["model"] == "claude-sonnet-5-5", node_id
     review = nodes["local-review"]["bash"]
     assert "model=gpt-6.3-astra" in review and "model_reasoning_effort=medium" in review
+    assert "review_model=gpt-6.3-astra" in review
 
 
 def test_build_workflow_has_codex_preflight_with_review_model():
@@ -414,3 +415,17 @@ def test_local_review_success_prints_ran_and_writes_log(tmp_path):
     assert r.returncode == 0
     assert r.stdout.strip().splitlines()[-1] == "ran"
     assert "no findings" in (art / "local-review.log").read_text()
+
+
+@pytest.mark.allow_exec("bash")
+@pytest.mark.parametrize("node_id", ["local-review", "preflight-codex"])
+def test_codex_invoked_with_pinned_model_args(tmp_path, node_id):
+    stub = '#!/bin/sh\necho "$@" >> "$ARTIFACTS_DIR/codex-args.txt"\necho ok\n'
+    r, art = _run_step(tmp_path, node_id, stub)
+    assert r.returncode == 0, r.stderr
+    args = (art / "codex-args.txt").read_text()
+    assert "model_reasoning_effort=medium" in args
+    if node_id == "preflight-codex":
+        assert "-m gpt-6.3-astra" in args
+    else:
+        assert "-c model=gpt-6.3-astra" in args and "-c review_model=gpt-6.3-astra" in args
