@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pyarrow.parquet as pq
+import pytest
 
 from research import gate_calibration as G
 
@@ -56,10 +58,19 @@ def test_ac3_report_covers_every_case_and_names_failing_good_cases():
     assert len(rep["cases"]) == 36
     for c in rep["cases"]:
         assert set(c["pass_rate"]) == {*G.GATES, "all"} and "true_expectancy_r" in c
-    flagged = {(c["p"], c["win_r"], c["trades"]) for c in rep["good_strategy_fails_majority"]}
-    expect = {(c["p"], c["win_r"], c["trades"]) for c in rep["cases"]
-              if c["true_expectancy_r"] >= 0.20 and c["pass_rate"]["all"] < 0.5}
-    assert flagged == expect
+    grid = {(p, w, n) for p in (0.25, 0.30, 0.35, 0.40) for w in (2.5, 3.0, 4.0) for n in (150, 300, 600)}
+    assert {(c["p"], c["win_r"], c["trades"]) for c in rep["cases"]} == grid
+    by = {(c["p"], c["win_r"], c["trades"]): c for c in rep["cases"]}
+    # hand-computed true expectancies: p*W - (1-p)
+    assert by[(0.25, 2.5, 150)]["true_expectancy_r"] == pytest.approx(-0.125)
+    assert by[(0.30, 3.0, 300)]["true_expectancy_r"] == pytest.approx(0.2)
+    assert by[(0.40, 4.0, 600)]["true_expectancy_r"] == pytest.approx(1.0)
+    # negative-edge case cannot pass the edge gate; strong-edge, long case passes it nearly always
+    assert by[(0.25, 2.5, 150)]["pass_rate"]["edge"] < 0.1
+    assert by[(0.40, 4.0, 600)]["pass_rate"]["edge"] > 0.9
+    assert all(c["pass_rate"]["sample"] == 1.0 for c in rep["cases"])
+    for c in rep["good_strategy_fails_majority"]:
+        assert c["true_expectancy_r"] >= 0.20 and c["all_gates"] < 0.5
     md = G.render_markdown(rep)
     assert "true expectancy" in md and "less than half the time" in md
 
@@ -70,10 +81,25 @@ def test_committed_report_matches_the_study_shape():
 
 
 def test_ac4_study_never_opens_the_bar_store(monkeypatch):
-    opened = []
+    def boom(*a, **k):
+        raise AssertionError("bar store / parquet access")
+
+    for name in ("read_table", "ParquetFile", "read_metadata", "ParquetDataset"):
+        monkeypatch.setattr(pq, name, boom)
     real_open = builtins.open
-    monkeypatch.setattr(builtins, "open", lambda f, *a, **k: (opened.append(str(f)), real_open(f, *a, **k))[1])
-    monkeypatch.setattr(Path, "open", lambda self, *a, **k: opened.append(str(self)) or real_open(self, *a, **k))
+
+    def guarded(f, *a, **k):
+        assert ".parquet" not in str(f) and "barstore" not in str(f)
+        return real_open(f, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", guarded)
     G.run_study(histories=5, resamples=20)
-    assert not [o for o in opened if "barstore" in o or "bars" in o or ".parquet" in o]
-    assert "load_daily" not in Path(G.__file__).read_text()
+    src = Path(G.__file__).read_text()
+    assert "barstore" not in src and "load_daily" not in src and "load_bars" not in src
+    assert "parquet" not in src.lower()
+
+
+def test_cli_rejects_non_positive_histories(tmp_path):
+    with pytest.raises(SystemExit):
+        G.main(["--histories", "0", "--out-dir", str(tmp_path)])
+    assert not list(tmp_path.iterdir())

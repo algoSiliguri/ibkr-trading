@@ -113,6 +113,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--out-dir", type=Path, default=Path(__file__).resolve().parent.parent / "docs" / "reports")
     ap.add_argument("--histories", type=int, default=HISTORIES)
     a = ap.parse_args(argv)
+    if a.histories < 1:
+        ap.error("--histories must be positive")
     rep = run_study(a.histories)
     a.out_dir.mkdir(parents=True, exist_ok=True)
     (a.out_dir / "199-verdict-gate-calibration.json").write_text(json.dumps(rep, indent=2) + "\n")
