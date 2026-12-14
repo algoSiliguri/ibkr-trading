@@ -85,9 +85,10 @@ def save_daily(store: Path, symbol: str, what: str, bars: list[DailyBar], covere
         raise
 
 
-def load_daily(store: Path) -> tuple[list[DailyBar], tuple[date, date] | None]:
-    """Stored bars and the date range already requested (None if never)."""
-    table = pq.read_table(store)
+def load_daily(store: Path, before: date | None = None) -> tuple[list[DailyBar], tuple[date, date] | None]:
+    """Stored bars and the date range already requested (None if never). With `before`, only sessions strictly
+    earlier are read from the file, so later bars are never materialized."""
+    table = pq.read_table(store, filters=[("session", "<", before)] if before else None)
     meta = {k.decode(): v.decode() for k, v in (table.schema.metadata or {}).items()}
     covered = (date.fromisoformat(meta["covered_from"]), date.fromisoformat(meta["covered_to"])) \
         if "covered_from" in meta else None
