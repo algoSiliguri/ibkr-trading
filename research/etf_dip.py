@@ -102,6 +102,7 @@ class Trade:
     exit_price: Decimal  # after slippage
     exit_reason: str  # "stop" | "target" | "time"
     commission: Decimal  # both sides
+    dividend_per_share: Decimal = Decimal(0)  # credited only by the #197 diagnostic; 0 in the frozen run
 
     @property
     def risk_dollars(self) -> Decimal:
@@ -109,7 +110,7 @@ class Trade:
 
     @property
     def net_pnl(self) -> Decimal:
-        return (self.exit_price - self.entry_price) * self.shares - self.commission
+        return (self.exit_price - self.entry_price + self.dividend_per_share) * self.shares - self.commission
 
     @property
     def net_r(self) -> Decimal:
@@ -319,7 +320,7 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
 
 
 def simulate_trades(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Sequence[Bar]],
-                    signals: Sequence[Signal], costs: Costs) -> TradeRun:
+                    signals: Sequence[Signal], costs: Costs, enter_at_any_open: bool = False) -> TradeRun:
     cal = _calendar(actual, adjusted, extra=[x.session for x in signals])
     a = {sym: _by_day(bars) for sym, bars in actual.items()}
     j = {sym: _by_day(bars) for sym, bars in adjusted.items()}
@@ -332,7 +333,7 @@ def simulate_trades(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, 
                for x in held.get(s.symbol, ())):
             repeats.append(s)
             continue
-        out = _trade(cal, a.get(s.symbol, {}), j.get(s.symbol, {}), s, costs, data_end)
+        out = _trade(cal, a.get(s.symbol, {}), j.get(s.symbol, {}), s, costs, data_end, enter_at_any_open)
         if isinstance(out, Trade):
             trades.append(out)
         elif isinstance(out, SkippedSignal):
@@ -348,7 +349,10 @@ OPEN_AT_END = "data ends before the trade's last possible exit"
 
 
 def _trade(cal: Calendar, a: Mapping[date, list[Bar]], j: Mapping[date, list[Bar]], s: Signal, costs: Costs,
-           data_end: date) -> Trade | SkippedSignal | TradeGap:
+           data_end: date, enter_at_any_open: bool = False) -> Trade | SkippedSignal | TradeGap:
+    """`enter_at_any_open` is a diagnostic convention (#197), never the frozen rule: the open-price skips are not
+    applied (an order is placed before the open is known); sizing under 1 share still skips. When the open is at or
+    below the stop the per-share risk is the planned one (close - stop), since open - stop is not a risk."""
     ti = cal.index(s.session)
     e = ti + 1
     if e >= len(cal.days) or cal.days[e] > data_end:
@@ -358,19 +362,20 @@ def _trade(cal: Calendar, a: Mapping[date, list[Bar]], j: Mapping[date, list[Bar
     if bar is None or adj is None:
         why = "; ".join(w for w in (aw and f"actual: {aw}", jw and f"adjusted: {jw}") if w)
         return SkippedSignal(s, f"entry bar {day} missing or unusable ({why})")
-    if bar.open <= s.stop:
+    if bar.open <= s.stop and not enter_at_any_open:
         return SkippedSignal(s, f"entry open {_fmt(bar.open)} is at or below the stop {_fmt(s.stop)}: gap of more than 2 ATR")
     if s.shares < 1:
         return SkippedSignal(s, f"sizing gives {s.shares} shares (2 ATR = {_fmt(STOP_ATRS * s.atr)} per share, "
                                 f"${_fmt(costs.risk_per_trade)} per trade)")
-    if adj.open >= s.average:
+    if adj.open >= s.average and not enter_at_any_open:
         return SkippedSignal(s, f"adjusted entry open {_fmt(adj.open)} is at or above the adjusted 5-session average "
                                 f"{_fmt(s.average)}: target already reached")
     slip = costs.slippage_per_share
     last = e + HOLD_SESSIONS - 1
 
     def done(k, when, fill, reason):
-        return Trade(s, day, cal.open(e), bar.open + slip, s.shares, s.stop, bar.open - s.stop, cal.days[k], when,
+        return Trade(s, day, cal.open(e), bar.open + slip, s.shares, s.stop,
+                     bar.open - s.stop if bar.open > s.stop else s.close - s.stop, cal.days[k], when,
                      fill - slip, reason, 2 * costs.commission(s.shares))
 
     def gap(d, why):
@@ -450,7 +455,7 @@ def as_traded(trades: Sequence[Trade], gaps: Sequence[TradeGap] = (), max_new: i
 
 def simulate_as_traded(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Sequence[Bar]],
                        signals: Sequence[Signal], costs: Costs, max_new: int = MAX_NEW_PER_DAY, max_open: int = MAX_OPEN,
-                       max_group: int = MAX_PER_GROUP) -> AsTraded:
+                       max_group: int = MAX_PER_GROUP, enter_at_any_open: bool = False) -> AsTraded:
     """The capped run from signals: a signal is a repeat only while this run holds the fund (a trade it took still
     open at T's close, a gap trade until its session 5), so a fund the limits refused can signal again."""
     cal = _calendar(actual, adjusted, extra=[x.session for x in signals])
@@ -471,7 +476,7 @@ def simulate_as_traded(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[st
                    for _, x in taken if x.signal.symbol == s.symbol):
                 repeats.append(s)
                 continue
-            got = _trade(cal, a.get(s.symbol, {}), j.get(s.symbol, {}), s, costs, data_end)
+            got = _trade(cal, a.get(s.symbol, {}), j.get(s.symbol, {}), s, costs, data_end, enter_at_any_open)
             if isinstance(got, SkippedSignal):
                 skipped_signals.append(got)
             else:

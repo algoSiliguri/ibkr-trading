@@ -1,0 +1,188 @@
+{
+  "kind": "diagnostic",
+  "strategy": 4,
+  "issue": 197,
+  "period": "development",
+  "span": [
+    "2002-01-02",
+    "2023-12-08"
+  ],
+  "heldout_start": "2023-12-10",
+  "heldout_run": false,
+  "signals": 3155,
+  "dividend_method": "ADJUSTED_LAST is dividend-adjusted, TRADES is not, so f = adjusted close / actual close steps down\nat an ex-date D. With P the session before D, the distribution per share is  close_P x (1 - f_P / f_D)  (actual close\nof P). Prices are stored to the cent, so each of the four prices carries up to half a cent of rounding: a step no larger\nthan the sum of those four relative errors (0.005 / price) is within rounding and cannot be told from a distribution.\nIt is credited to no trade; it is counted as ambiguous (most are plain rounding noise), never silently dropped. A trade holds a\ndistribution when entry_session < D <= exit_session (held at P's close). Where P or D lacks a usable bar in either\nseries the distribution cannot be derived: it is counted and listed, never estimated.\n",
+  "cases": {
+    "frozen": {
+      "every_signal": {
+        "trades": 1853,
+        "average_net_r": -0.09923957619677148,
+        "trade_gaps": [
+          {
+            "symbol": "XLB",
+            "signal": "2007-06-26",
+            "missing": "2007-07-02",
+            "reason": "target exit at the next open: no single bar with an open",
+            "held_from": "2007-06-27",
+            "held_to": "2007-07-03"
+          },
+          {
+            "symbol": "EWA",
+            "signal": "2007-06-27",
+            "missing": "2007-07-02",
+            "reason": "no bar",
+            "held_from": "2007-06-28",
+            "held_to": "2007-07-05"
+          }
+        ]
+      },
+      "as_traded": {
+        "trades": 588,
+        "average_net_r": -0.051880905881606085,
+        "trade_gaps": [
+          {
+            "symbol": "EWA",
+            "signal": "2007-06-27",
+            "missing": "2007-07-02",
+            "reason": "no bar",
+            "held_from": "2007-06-28",
+            "held_to": "2007-07-05"
+          }
+        ],
+        "max_drawdown_r": 49.68233130424356
+      },
+      "distributions_credited": 0,
+      "distributions_credited_as_traded": 0,
+      "distributions_not_derivable": [],
+      "distributions_ambiguous": 0
+    },
+    "alternative entry": {
+      "every_signal": {
+        "trades": 1932,
+        "average_net_r": -0.09384893602743108,
+        "trade_gaps": [
+          {
+            "symbol": "XLB",
+            "signal": "2007-06-26",
+            "missing": "2007-07-02",
+            "reason": "target exit at the next open: no single bar with an open",
+            "held_from": "2007-06-27",
+            "held_to": "2007-07-03"
+          },
+          {
+            "symbol": "EWA",
+            "signal": "2007-06-27",
+            "missing": "2007-07-02",
+            "reason": "no bar",
+            "held_from": "2007-06-28",
+            "held_to": "2007-07-05"
+          }
+        ]
+      },
+      "as_traded": {
+        "trades": 605,
+        "average_net_r": -0.04769962238152503,
+        "trade_gaps": [
+          {
+            "symbol": "EWA",
+            "signal": "2007-06-27",
+            "missing": "2007-07-02",
+            "reason": "no bar",
+            "held_from": "2007-06-28",
+            "held_to": "2007-07-05"
+          }
+        ],
+        "max_drawdown_r": 48.04485578229435
+      },
+      "distributions_credited": 0,
+      "distributions_credited_as_traded": 0,
+      "distributions_not_derivable": [],
+      "distributions_ambiguous": 0
+    },
+    "dividends credited": {
+      "every_signal": {
+        "trades": 1853,
+        "average_net_r": -0.0932808357155542,
+        "trade_gaps": [
+          {
+            "symbol": "XLB",
+            "signal": "2007-06-26",
+            "missing": "2007-07-02",
+            "reason": "target exit at the next open: no single bar with an open",
+            "held_from": "2007-06-27",
+            "held_to": "2007-07-03"
+          },
+          {
+            "symbol": "EWA",
+            "signal": "2007-06-27",
+            "missing": "2007-07-02",
+            "reason": "no bar",
+            "held_from": "2007-06-28",
+            "held_to": "2007-07-05"
+          }
+        ]
+      },
+      "as_traded": {
+        "trades": 588,
+        "average_net_r": -0.03940912048332939,
+        "trade_gaps": [
+          {
+            "symbol": "EWA",
+            "signal": "2007-06-27",
+            "missing": "2007-07-02",
+            "reason": "no bar",
+            "held_from": "2007-06-28",
+            "held_to": "2007-07-05"
+          }
+        ],
+        "max_drawdown_r": 47.874718745413226
+      },
+      "distributions_credited": 62,
+      "distributions_credited_as_traded": 16,
+      "distributions_not_derivable": [],
+      "distributions_ambiguous": 2213
+    },
+    "alternative entry and dividends credited": {
+      "every_signal": {
+        "trades": 1932,
+        "average_net_r": -0.08813385004829256,
+        "trade_gaps": [
+          {
+            "symbol": "XLB",
+            "signal": "2007-06-26",
+            "missing": "2007-07-02",
+            "reason": "target exit at the next open: no single bar with an open",
+            "held_from": "2007-06-27",
+            "held_to": "2007-07-03"
+          },
+          {
+            "symbol": "EWA",
+            "signal": "2007-06-27",
+            "missing": "2007-07-02",
+            "reason": "no bar",
+            "held_from": "2007-06-28",
+            "held_to": "2007-07-05"
+          }
+        ]
+      },
+      "as_traded": {
+        "trades": 605,
+        "average_net_r": -0.03557828384567925,
+        "trade_gaps": [
+          {
+            "symbol": "EWA",
+            "signal": "2007-06-27",
+            "missing": "2007-07-02",
+            "reason": "no bar",
+            "held_from": "2007-06-28",
+            "held_to": "2007-07-05"
+          }
+        ],
+        "max_drawdown_r": 46.23724322346401
+      },
+      "distributions_credited": 62,
+      "distributions_credited_as_traded": 16,
+      "distributions_not_derivable": [],
+      "distributions_ambiguous": 2241
+    }
+  }
+}
