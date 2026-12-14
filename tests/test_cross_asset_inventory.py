@@ -136,7 +136,7 @@ def test_ratio_change_dollar_volume_and_capital():
                       {"G": ["AAA", "BBB"]}, today=start + timedelta(days=400))
     assert r["symbols"]["AAA"]["distributions_reflected"] is True
     assert r["symbols"]["BBB"]["distributions_reflected"] is False
-    assert r["symbols"]["AAA"]["median_20d_dollar_volume"] == str(20 * 100 * 1000)
+    assert r["symbols"]["AAA"]["median_20d_dollar_volume"] == "100000"  # $100 x 1,000 shares a day
     # true range is 2 on every bar (high-low), so ATR 2, stop 4, 25 shares at 100
     assert r["symbols"]["AAA"]["capital_for_100_risk"] == "2500"
 
@@ -174,3 +174,13 @@ def test_allowlist_has_cross_asset_inventory_target():  # AC1
     allow = json.loads((Path(__file__).resolve().parent.parent / "scripts" / "run_allowlist.json").read_text())
     assert allow["cross-asset-inventory"] == {
         "command": ["uv", "run", "python", "-m", "barstore.cross_asset_inventory"], "args": ["--port", "4002"]}
+
+
+def test_dollar_volume_is_the_median_of_20_session_daily_averages():
+    # 20 sessions at $100 x 1,000 then one at $100 x 3,000: the two 20-session windows average
+    # $100,000 and $110,000 a day, so the median is $105,000 (a 20-session total would be 20x that)
+    start = date(2019, 1, 1)
+    t = bars(start, 20, vol=1000) + bars(start + timedelta(days=20), 1, vol=3000)
+    r = inv.inventory(Fake({("AAA", "TRADES"): t, ("AAA", "ADJUSTED_LAST"): t}), {"G": ["AAA"]},
+                      today=start + timedelta(days=21))
+    assert Decimal(r["symbols"]["AAA"]["median_20d_dollar_volume"]) == Decimal(105000)

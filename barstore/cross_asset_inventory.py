@@ -73,8 +73,8 @@ def _median_dollar_volume(trades, issues):
         return None
     if len(t) < WINDOW:
         return None
-    sums = [sum(b.close * b.volume for b in t[i:i + WINDOW]) for i in range(len(t) - WINDOW + 1)]
-    return statistics.median(sums)
+    averages = [sum(b.close * b.volume for b in t[i:i + WINDOW]) / WINDOW for i in range(len(t) - WINDOW + 1)]
+    return statistics.median(averages)
 
 
 def _capital(trades, issues):
