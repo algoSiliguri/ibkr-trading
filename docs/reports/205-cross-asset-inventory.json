@@ -1,0 +1,244 @@
+{
+  "symbols": {
+    "AGG": {
+      "contract": "conId=25985141 AGG ARCA USD",
+      "trades_first": "2003-09-26",
+      "adjusted_first": "2003-09-26",
+      "both_first": "2003-09-26",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "720038818",
+      "capital_for_100_risk": "12777",
+      "error": null,
+      "data_issues": []
+    },
+    "DBC": {
+      "contract": "conId=319355208 DBC ARCA USD",
+      "trades_first": "2006-02-03",
+      "adjusted_first": "2006-02-03",
+      "both_first": "2006-02-03",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "24982064",
+      "capital_for_100_risk": "3403",
+      "error": null,
+      "data_issues": []
+    },
+    "EEM": {
+      "contract": "conId=6604766 EEM ARCA USD",
+      "trades_first": "2003-04-11",
+      "adjusted_first": "2003-04-11",
+      "both_first": "2003-04-11",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "1411969176",
+      "capital_for_100_risk": "1771",
+      "error": null,
+      "data_issues": []
+    },
+    "EFA": {
+      "contract": "conId=13002510 EFA ARCA USD",
+      "trades_first": "2001-08-17",
+      "adjusted_first": "2001-08-17",
+      "both_first": "2001-08-17",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "1162444977",
+      "capital_for_100_risk": "3792",
+      "error": null,
+      "data_issues": []
+    },
+    "FXE": {
+      "contract": "conId=319355937 FXE ARCA USD",
+      "trades_first": "2005-12-12",
+      "adjusted_first": "2005-12-12",
+      "both_first": "2005-12-12",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "9657562",
+      "capital_for_100_risk": "9474",
+      "error": null,
+      "data_issues": []
+    },
+    "FXY": {
+      "contract": "conId=319355967 FXY ARCA USD",
+      "trades_first": "2007-02-13",
+      "adjusted_first": "2007-02-13",
+      "both_first": "2007-02-13",
+      "missing": [],
+      "distributions_reflected": false,
+      "median_20d_dollar_volume": "9478760",
+      "capital_for_100_risk": "12497",
+      "error": null,
+      "data_issues": []
+    },
+    "GLD": {
+      "contract": "conId=51529211 GLD ARCA USD",
+      "trades_first": "2004-11-18",
+      "adjusted_first": "2004-11-18",
+      "both_first": "2004-11-18",
+      "missing": [],
+      "distributions_reflected": false,
+      "median_20d_dollar_volume": "2402868618",
+      "capital_for_100_risk": "2046",
+      "error": null,
+      "data_issues": []
+    },
+    "IEF": {
+      "contract": "conId=15547844 IEF NASDAQ USD",
+      "trades_first": "2017-08-03",
+      "adjusted_first": "2017-08-03",
+      "both_first": "2017-08-03",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "670710423",
+      "capital_for_100_risk": "9485",
+      "error": null,
+      "data_issues": []
+    },
+    "IWM": {
+      "contract": "conId=9579970 IWM ARCA USD",
+      "trades_first": "2000-05-26",
+      "adjusted_first": "2000-05-26",
+      "both_first": "2000-05-26",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "5110467392",
+      "capital_for_100_risk": "2624",
+      "error": null,
+      "data_issues": []
+    },
+    "LQD": {
+      "contract": "conId=15547816 LQD ARCA USD",
+      "trades_first": "2002-07-26",
+      "adjusted_first": "2002-07-26",
+      "both_first": "2002-07-26",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "2824486798",
+      "capital_for_100_risk": "10732",
+      "error": null,
+      "data_issues": []
+    },
+    "SHY": {
+      "contract": "conId=15547851 SHY NASDAQ USD",
+      "trades_first": "2017-08-03",
+      "adjusted_first": "2017-08-03",
+      "both_first": "2017-08-03",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "247765538",
+      "capital_for_100_risk": "32023",
+      "error": null,
+      "data_issues": []
+    },
+    "SPY": {
+      "contract": "conId=756733 SPY ARCA USD",
+      "trades_first": "1993-01-29",
+      "adjusted_first": "1993-01-29",
+      "both_first": "1993-01-29",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "25176157282",
+      "capital_for_100_risk": "2656",
+      "error": null,
+      "data_issues": []
+    },
+    "TIP": {
+      "contract": "conId=26787475 TIP ARCA USD",
+      "trades_first": "2003-12-05",
+      "adjusted_first": "2003-12-05",
+      "both_first": "2003-12-05",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "188177389",
+      "capital_for_100_risk": "12488",
+      "error": null,
+      "data_issues": []
+    },
+    "TLT": {
+      "contract": "conId=15547841 TLT NASDAQ USD",
+      "trades_first": "2016-02-03",
+      "adjusted_first": "2016-02-03",
+      "both_first": "2016-02-03",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "2209158696",
+      "capital_for_100_risk": "5125",
+      "error": null,
+      "data_issues": []
+    },
+    "USO": {
+      "contract": "conId=418893644 USO ARCA USD",
+      "trades_first": "2006-04-10",
+      "adjusted_first": "2006-04-10",
+      "both_first": "2006-04-10",
+      "missing": [],
+      "distributions_reflected": false,
+      "median_20d_dollar_volume": "570929462",
+      "capital_for_100_risk": "1435",
+      "error": null,
+      "data_issues": []
+    },
+    "UUP": {
+      "contract": "conId=319355766 UUP ARCA USD",
+      "trades_first": "2007-02-20",
+      "adjusted_first": "2007-02-20",
+      "both_first": "2007-02-20",
+      "missing": [],
+      "distributions_reflected": true,
+      "median_20d_dollar_volume": "45021456",
+      "capital_for_100_risk": "10202",
+      "error": null,
+      "data_issues": []
+    }
+  },
+  "groups": {
+    "Equities": {
+      "members": [
+        "SPY",
+        "IWM",
+        "EFA",
+        "EEM"
+      ],
+      "earliest_all_members_both": "2003-04-11",
+      "members_missing_a_series": []
+    },
+    "Bonds": {
+      "members": [
+        "SHY",
+        "IEF",
+        "TLT",
+        "TIP",
+        "AGG",
+        "LQD"
+      ],
+      "earliest_all_members_both": "2017-08-03",
+      "members_missing_a_series": []
+    },
+    "Gold": {
+      "members": [
+        "GLD"
+      ],
+      "earliest_all_members_both": "2004-11-18",
+      "members_missing_a_series": []
+    },
+    "Commodities": {
+      "members": [
+        "DBC",
+        "USO"
+      ],
+      "earliest_all_members_both": "2006-04-10",
+      "members_missing_a_series": []
+    },
+    "Currencies": {
+      "members": [
+        "UUP",
+        "FXE",
+        "FXY"
+      ],
+      "earliest_all_members_both": "2007-02-20",
+      "members_missing_a_series": []
+    }
+  }
+}
