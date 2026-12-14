@@ -8,5 +8,9 @@
     "command": ["uv", "run", "python", "-m", "barstore.etf_daily_run"],
     "args": ["--port", "4002"],
     "end_date_flag": "--end"
+  },
+  "cross-asset-inventory": {
+    "command": ["uv", "run", "python", "-m", "barstore.cross_asset_inventory"],
+    "args": ["--port", "4002"]
   }
 }

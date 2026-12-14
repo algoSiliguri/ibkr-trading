@@ -887,7 +887,7 @@ def test_committed_allowlist_keeps_daily_bars_unchanged_beside_etf_daily_bars():
     from pathlib import Path
 
     allow = json.loads((Path(__file__).resolve().parent.parent / "scripts" / "run_allowlist.json").read_text())
-    assert set(allow) == {"daily-bars", "etf-daily-bars"}
+    assert set(allow) == {"daily-bars", "etf-daily-bars", "cross-asset-inventory"}
     assert allow["daily-bars"] == {
         "command": ["uv", "run", "python", "-m", "barstore.daily_run"],
         "args": ["--port", "4002"],
