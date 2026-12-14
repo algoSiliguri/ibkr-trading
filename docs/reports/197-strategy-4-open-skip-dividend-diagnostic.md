@@ -11,38 +11,38 @@ Dividend method: ADJUSTED_LAST is dividend-adjusted, TRADES is not, so f = adjus
 | dividends credited | 1,853 | -0.0933 | 588 | -0.0394 | 47.8747 | 62 / 16 | 0 | 2213 | 2 / 1 |
 | alternative entry and dividends credited | 1,932 | -0.0881 | 605 | -0.0356 | 46.2372 | 62 / 16 | 0 | 2241 | 2 / 1 |
 
-Trades with a data gap while open, dropped from the results, so their distributions cannot be checked (frozen, every-signal):
+Trades excluded from the results (a data gap while open, or still open when the development data ends), so their distributions cannot be checked (frozen, every-signal):
 
-- XLB signal 2007-06-26, missing 2007-07-02, held 2007-06-27 to 2007-07-03
-- EWA signal 2007-06-27, missing 2007-07-02, held 2007-06-28 to 2007-07-05
+- XLB signal 2007-06-26, missing 2007-07-02 (target exit at the next open: no single bar with an open), held 2007-06-27 to 2007-07-03
+- EWA signal 2007-06-27, missing 2007-07-02 (no bar), held 2007-06-28 to 2007-07-05
 
-Trades with a data gap while open, dropped from the results, so their distributions cannot be checked (frozen, as-traded):
+Trades excluded from the results (a data gap while open, or still open when the development data ends), so their distributions cannot be checked (frozen, as-traded):
 
-- EWA signal 2007-06-27, missing 2007-07-02, held 2007-06-28 to 2007-07-05
+- EWA signal 2007-06-27, missing 2007-07-02 (no bar), held 2007-06-28 to 2007-07-05
 
-Trades with a data gap while open, dropped from the results, so their distributions cannot be checked (alternative entry, every-signal):
+Trades excluded from the results (a data gap while open, or still open when the development data ends), so their distributions cannot be checked (alternative entry, every-signal):
 
-- XLB signal 2007-06-26, missing 2007-07-02, held 2007-06-27 to 2007-07-03
-- EWA signal 2007-06-27, missing 2007-07-02, held 2007-06-28 to 2007-07-05
+- XLB signal 2007-06-26, missing 2007-07-02 (target exit at the next open: no single bar with an open), held 2007-06-27 to 2007-07-03
+- EWA signal 2007-06-27, missing 2007-07-02 (no bar), held 2007-06-28 to 2007-07-05
 
-Trades with a data gap while open, dropped from the results, so their distributions cannot be checked (alternative entry, as-traded):
+Trades excluded from the results (a data gap while open, or still open when the development data ends), so their distributions cannot be checked (alternative entry, as-traded):
 
-- EWA signal 2007-06-27, missing 2007-07-02, held 2007-06-28 to 2007-07-05
+- EWA signal 2007-06-27, missing 2007-07-02 (no bar), held 2007-06-28 to 2007-07-05
 
-Trades with a data gap while open, dropped from the results, so their distributions cannot be checked (dividends credited, every-signal):
+Trades excluded from the results (a data gap while open, or still open when the development data ends), so their distributions cannot be checked (dividends credited, every-signal):
 
-- XLB signal 2007-06-26, missing 2007-07-02, held 2007-06-27 to 2007-07-03
-- EWA signal 2007-06-27, missing 2007-07-02, held 2007-06-28 to 2007-07-05
+- XLB signal 2007-06-26, missing 2007-07-02 (target exit at the next open: no single bar with an open), held 2007-06-27 to 2007-07-03
+- EWA signal 2007-06-27, missing 2007-07-02 (no bar), held 2007-06-28 to 2007-07-05
 
-Trades with a data gap while open, dropped from the results, so their distributions cannot be checked (dividends credited, as-traded):
+Trades excluded from the results (a data gap while open, or still open when the development data ends), so their distributions cannot be checked (dividends credited, as-traded):
 
-- EWA signal 2007-06-27, missing 2007-07-02, held 2007-06-28 to 2007-07-05
+- EWA signal 2007-06-27, missing 2007-07-02 (no bar), held 2007-06-28 to 2007-07-05
 
-Trades with a data gap while open, dropped from the results, so their distributions cannot be checked (alternative entry and dividends credited, every-signal):
+Trades excluded from the results (a data gap while open, or still open when the development data ends), so their distributions cannot be checked (alternative entry and dividends credited, every-signal):
 
-- XLB signal 2007-06-26, missing 2007-07-02, held 2007-06-27 to 2007-07-03
-- EWA signal 2007-06-27, missing 2007-07-02, held 2007-06-28 to 2007-07-05
+- XLB signal 2007-06-26, missing 2007-07-02 (target exit at the next open: no single bar with an open), held 2007-06-27 to 2007-07-03
+- EWA signal 2007-06-27, missing 2007-07-02 (no bar), held 2007-06-28 to 2007-07-05
 
-Trades with a data gap while open, dropped from the results, so their distributions cannot be checked (alternative entry and dividends credited, as-traded):
+Trades excluded from the results (a data gap while open, or still open when the development data ends), so their distributions cannot be checked (alternative entry and dividends credited, as-traded):
 
-- EWA signal 2007-06-27, missing 2007-07-02, held 2007-06-28 to 2007-07-05
+- EWA signal 2007-06-27, missing 2007-07-02 (no bar), held 2007-06-28 to 2007-07-05

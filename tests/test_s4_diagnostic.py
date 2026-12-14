@@ -109,6 +109,17 @@ def test_a_trade_lost_to_a_data_gap_is_reported_in_both_populations():
     assert "data gap while open" in dg.render_markdown(rep)
 
 
+
+def test_a_trade_still_open_when_the_development_data_ends_is_reported_in_both_populations():
+    w = scaled(World(), 2, D("0.99"))
+    rep = dg.analyze(w.actual, w.adjusted, (T, w.day(3)), w.day(11) + timedelta(days=30), COSTS)
+    for case in rep["cases"].values():
+        for pop in ("every_signal", "as_traded"):
+            assert case[pop]["trades"] == 0
+            (g,) = case[pop]["trade_gaps"]
+            assert g["symbol"] == FUND and g["reason"] == dg.E.OPEN_AT_END
+    assert "still open when the development data ends" in dg.render_markdown(rep)
+
 def test_loading_reads_no_session_on_or_after_the_frozen_held_out_start(monkeypatch):
     import barstore.daily as daily
     from barstore.daily import daily_store, save_daily

@@ -75,7 +75,8 @@ def _case(actual, adjusted, signals, costs, alt: bool, divs: bool) -> dict:
     run = E.simulate_trades(actual, adjusted, signals, costs, enter_at_any_open=alt)
     taken = E.simulate_as_traded(actual, adjusted, signals, costs, enter_at_any_open=alt)
     res, unknown, ambiguous, n_credits = {}, set(), set(), {}
-    gaps = {"every_signal": run.gaps, "as_traded": taken.gaps}
+    # every-signal keeps trades the data ends inside apart from gaps; as-traded already holds both. Each keeps its reason.
+    gaps = {"every_signal": run.gaps + run.open_at_end, "as_traded": taken.gaps}
     for name, trades in (("every_signal", list(run.trades)), ("as_traded", list(taken.trades))):
         if divs:
             trades, credits, miss, amb = credit_dividends(trades, actual, adjusted)
@@ -86,7 +87,7 @@ def _case(actual, adjusted, signals, costs, alt: bool, divs: bool) -> dict:
         r = [float(t.net_r) for t in trades]
         res[name] = {"trades": len(trades), "average_net_r": sum(r) / len(r) if r else None,
                      "trade_gaps": [{"symbol": g.signal.symbol, "signal": str(g.signal.session),
-                                     "missing": str(g.missing), "held_from": str(g.entry_session),
+                                     "missing": str(g.missing), "reason": g.reason, "held_from": str(g.entry_session),
                                      "held_to": str(g.last_exit_session)} for g in gaps[name]]}
         if name == "as_traded":
             res[name]["max_drawdown_r"] = V._drawdown_r([t.net_r for t in ordered]) if ordered else None
@@ -138,9 +139,10 @@ def render_markdown(rep: dict) -> str:
     for name, c in rep["cases"].items():
         for pop in ("every_signal", "as_traded"):
             if c[pop]["trade_gaps"]:
-                lines += ["", f"Trades with a data gap while open, dropped from the results, so their distributions "
-                              f"cannot be checked ({name}, {pop.replace('_', '-')}):", ""]
-                lines += [f"- {g['symbol']} signal {g['signal']}, missing {g['missing']}, held "
+                lines += ["", f"Trades excluded from the results (a data gap while open, or still open when the "
+                              f"development data ends), so their distributions cannot be checked ({name}, "
+                              f"{pop.replace('_', '-')}):", ""]
+                lines += [f"- {g['symbol']} signal {g['signal']}, missing {g['missing']} ({g['reason']}), held "
                           f"{g['held_from']} to {g['held_to']}" for g in c[pop]["trade_gaps"]]
     return "\n".join(lines) + "\n"
 
