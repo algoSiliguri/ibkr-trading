@@ -6,7 +6,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from barstore import cross_asset_inventory as inv
-from tests.invariants.bar_builder import make_daily_bar
+from barstore.daily import ContractUnavailable
+from tests.invariants.bar_builder import make_daily_bar, rebuild
 
 
 def bars(start, n, close=100, vol=1000, adj=None):
@@ -23,16 +24,22 @@ def bars(start, n, close=100, vol=1000, adj=None):
 
 
 class Fake:
-    def __init__(self, data, refused=()):
+    def __init__(self, data, refused=(), raises=(), ib_errors=None):
         self.data, self.refused, self.calls = data, set(refused), []
+        self.raises, self.ib_errors = set(raises), ib_errors or {}
+        self.errors = []
 
     def describe(self, symbol):
         if symbol in self.refused:
-            raise RuntimeError("no security definition")
+            raise ContractUnavailable("no security definition", [])
         return f"{symbol}@SMART/USD"
 
     def fetch_daily_bars(self, symbol, what, start, end):
         self.calls.append((symbol, what))
+        if (symbol, what) in self.raises:
+            raise RuntimeError("request refused")
+        if (symbol, what) in self.ib_errors:
+            self.errors.append(self.ib_errors[(symbol, what)])
         return self.data.get((symbol, what), [])
 
 
@@ -56,15 +63,67 @@ def test_refused_contract_is_reported_per_symbol():
     assert "no security definition" in r["symbols"]["GLD"]["error"]
 
 
-def test_group_earliest_is_latest_of_member_earliest_dates():  # AC3
+def _overlap_data(spec):
     d = {}
-    for sym, t0, a0 in [("AAA", date(2010, 1, 1), date(2012, 1, 1)), ("BBB", date(2015, 1, 1), date(2011, 1, 1))]:
-        d[(sym, "TRADES")] = bars(t0, 5)
-        d[(sym, "ADJUSTED_LAST")] = bars(a0, 5)
+    for sym, t0, a0 in spec:
+        d[(sym, "TRADES")] = bars(t0, 60)
+        d[(sym, "ADJUSTED_LAST")] = bars(a0, 60)
+    return d
+
+
+def test_group_earliest_is_latest_of_member_earliest_dates():  # AC3
+    d = _overlap_data([("AAA", date(2010, 1, 1), date(2010, 1, 21)), ("BBB", date(2010, 1, 11), date(2010, 1, 1))])
     r = inv.inventory(Fake(d), {"Equities": ["AAA", "BBB"]}, today=date(2020, 3, 1))
-    assert r["symbols"]["AAA"]["both_first"] == "2012-01-01"
-    assert r["symbols"]["BBB"]["both_first"] == "2015-01-01"
-    assert r["groups"]["Equities"]["earliest_all_members_both"] == "2015-01-01"
+    assert r["symbols"]["AAA"]["both_first"] == "2010-01-21"
+    assert r["symbols"]["BBB"]["both_first"] == "2010-01-11"
+    assert r["groups"]["Equities"]["earliest_all_members_both"] == "2010-01-21"
+
+
+def test_series_that_never_overlap_have_no_both_date():
+    d = _overlap_data([("AAA", date(2010, 1, 1), date(2015, 1, 1))])
+    r = inv.inventory(Fake(d), {"G": ["AAA"]}, today=date(2020, 3, 1))
+    assert r["symbols"]["AAA"]["both_first"] is None
+    assert r["groups"]["G"]["earliest_all_members_both"] is None
+
+
+def test_members_without_common_coverage_give_no_group_date():
+    d = _overlap_data([("AAA", date(2010, 1, 1), date(2010, 1, 1)), ("BBB", date(2015, 1, 1), date(2015, 1, 1))])
+    r = inv.inventory(Fake(d), {"G": ["AAA", "BBB"]}, today=date(2020, 3, 1))
+    assert r["groups"]["G"]["earliest_all_members_both"] is None
+
+
+def test_one_series_failing_keeps_the_other():
+    d = _overlap_data([("AAA", date(2010, 1, 1), date(2010, 1, 1))])
+    r = inv.inventory(Fake(d, raises=[("AAA", "ADJUSTED_LAST")]), {"G": ["AAA"]}, today=date(2020, 3, 1))
+    a = r["symbols"]["AAA"]
+    assert a["trades_first"] == "2010-01-01" and a["missing"] == ["ADJUSTED_LAST"]
+    assert "ADJUSTED_LAST" in a["error"] and "request refused" in a["error"]
+    r = inv.inventory(Fake(d, raises=[("AAA", "TRADES")]), {"G": ["AAA"]}, today=date(2020, 3, 1))
+    assert r["symbols"]["AAA"]["adjusted_first"] == "2010-01-01"
+
+
+def test_ibkr_recorded_errors_are_attached_to_the_series():
+    f = Fake({}, ib_errors={("AAA", "TRADES"): "162 timed out"})
+    r = inv.inventory(f, {"G": ["AAA"]}, today=date(2020, 3, 1))
+    a = r["symbols"]["AAA"]
+    assert "TRADES: 162 timed out" in a["error"] and a["missing"] == ["TRADES", "ADJUSTED_LAST"]
+
+
+def test_unusable_and_duplicate_bars_are_reported():
+    t = bars(date(2020, 1, 1), 30)
+    t[3] = rebuild(t[3], open=None, high=None, low=None, close=None, volume=None)
+    t.append(t[5])
+    r = inv.inventory(Fake({("AAA", "TRADES"): t}), {"G": ["AAA"]}, today=date(2020, 3, 1))
+    issues = " ".join(r["symbols"]["AAA"]["data_issues"])
+    assert "TRADES" in issues and "no close" in issues and "duplicate" in issues
+
+
+def test_latest_bar_missing_high_low_does_not_silently_use_older_close():
+    t = bars(date(2020, 1, 1), 30)
+    t[-1] = rebuild(t[-1], high=None)
+    r = inv.inventory(Fake({("AAA", "TRADES"): t}), {"G": ["AAA"]}, today=date(2020, 3, 1))
+    a = r["symbols"]["AAA"]
+    assert a["capital_for_100_risk"] is None and any("latest" in x for x in a["data_issues"])
 
 
 def test_ratio_change_dollar_volume_and_capital():
