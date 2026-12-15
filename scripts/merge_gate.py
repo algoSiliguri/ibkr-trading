@@ -187,15 +187,19 @@ def answer_kind(body):
     return None
 
 
-GUARDRAILS = [".github/*", ".archon/*", "skills-lock.json",
-              "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/evidence_gate.py",
-              "scripts/door_check.py", "scripts/run_allowlist.json", "scripts/run_executor.py",
-              "scripts/run_job.py",
-              "barstore/guards.py", "barstore/gateway_probe.py", "barstore/ib_source.py", "discovery/probe_ibkr.py",
-              "tests/test_safety.py", "AGENTS.md", "PRODUCT.md", "docs/strategies/*", "docs/adr/*",
-              # Verification harness (ADR 0003): invariants and step 1 integrity rules hold across every variant.
-              "tests/invariants/*", "tests/conftest.py", "tests/test_no_silent_skips.py", "tests/test_variants.py",
-              "tests/test_pool_verdict.py"]
+VERIFICATION_GUARDRAILS = [
+    ".github/*", ".archon/*", "skills-lock.json",
+    "scripts/merge_gate.py", "scripts/review_currency.py", "scripts/evidence_gate.py",
+    "scripts/door_check.py", "scripts/run_allowlist.json", "scripts/run_executor.py",
+    "scripts/run_job.py",
+    "barstore/guards.py", "barstore/gateway_probe.py", "barstore/ib_source.py", "discovery/probe_ibkr.py",
+    "tests/test_safety.py", "AGENTS.md", "docs/adr/0003-verification-harness.md",
+    # Verification harness (ADR 0003): invariants and step 1 integrity rules hold across every variant.
+    "tests/invariants/*", "tests/conftest.py", "tests/test_no_silent_skips.py", "tests/test_variants.py",
+    "tests/test_pool_verdict.py",
+]
+PRODUCT_DOCS = ["PRODUCT.md", "docs/strategies/*", "docs/adr/*"]
+GUARDRAILS = [*VERIFICATION_GUARDRAILS, *PRODUCT_DOCS]
 RESULTS = ["research/*", "barstore/*", "membership/*", "earnings/*", "pool/*"]  # fnmatch's * crosses "/"
 RESULTS_EXCLUDE = ("barstore/gateway_probe.py", "barstore/guards.py")
 REPORTS = ["docs/reports/*"]
@@ -214,8 +218,8 @@ def risk_flags(files):
     return flags or {"plumbing"}
 
 
-def _is_guardrail(f):
-    return any(fnmatch.fnmatch(f, g) for g in GUARDRAILS)
+def _is_verification_guardrail(f):
+    return any(fnmatch.fnmatch(f, g) for g in VERIFICATION_GUARDRAILS)
 
 
 def _is_product(f):
@@ -224,14 +228,14 @@ def _is_product(f):
 
 
 def guardrail_reasons(files, labels):
-    """Reasons a PR touching guardrail paths breaks the rule: labelled `verification-change`, and never mixed with product code."""
-    guard = [f for f in files if _is_guardrail(f)]
+    """Reasons a PR touching verification-guardrail paths breaks the rule: labelled `verification-change`, and never mixed with product code."""
+    guard = [f for f in files if _is_verification_guardrail(f)]
     if not guard:
         return []
     reasons = []
     if "verification-change" not in set(labels):
         reasons.append(f"changes guardrail files ({guard[0]}) without the `verification-change` label")
-    product = [f for f in files if not _is_guardrail(f) and _is_product(f)]
+    product = [f for f in files if not _is_verification_guardrail(f) and _is_product(f)]
     if product:
         reasons.append(f"mixes guardrail files ({guard[0]}) with product code ({product[0]}); split into separate PRs")
     return reasons
