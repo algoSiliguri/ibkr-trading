@@ -1297,9 +1297,20 @@ def test_gate_and_tests_read_one_guardrail_list():
     from scripts import merge_gate as mg
 
     # One representative path per pattern in the shared list, so a new pattern is covered automatically.
-    for pattern in mg.GUARDRAILS:
+    for pattern in mg.VERIFICATION_GUARDRAILS:
         path = pattern.replace("*", "x.py") if pattern.endswith("*") else pattern
         assert mg.guardrail_reasons([path], []), pattern
+
+
+def test_product_docs_and_variant_registry_pr_is_not_blocked_by_guardrail_isolation():
+    from scripts import merge_gate as mg
+
+    pr_221_files = ["PRODUCT.md", "docs/strategies/05-cross-asset-trend.md", "research/variants.toml"]
+    assert mg.guardrail_reasons(pr_221_files, []) == []
+    assert "changes guardrails" in mg.risk_flags(pr_221_files)
+    assert mg.guardrail_reasons(["docs/adr/0003-verification-harness.md"], [])
+    assert mg.guardrail_reasons(["docs/adr/0003-verification-harness.md"], ["verification-change"]) == []
+    assert mg.guardrail_reasons(["docs/adr/0001-something.md", "research/variants.toml"], []) == []
 
 
 def test_label_changes_rerun_the_gate():

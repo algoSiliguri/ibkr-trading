@@ -429,3 +429,66 @@ def test_codex_invoked_with_pinned_model_args(tmp_path, node_id):
         assert "-m gpt-6.3-astra" in args
     else:
         assert "-c model=gpt-6.3-astra" in args and "-c review_model=gpt-6.3-astra" in args
+
+
+@pytest.mark.allow_exec("bash")
+def test_build_workflow_copies_verification_change_label_to_pr(tmp_path):
+    import os
+    import shlex
+    import subprocess
+    import sys
+
+    nodes = _build_nodes()
+    assert "--json number,title,body,labels" in nodes["fetch-issue"]["bash"]
+    open_pr_bash = nodes["open-pr"]["bash"]
+
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    (stubs / "git").write_text(
+        '#!/bin/sh\n'
+        'case "$1" in\n'
+        '  rev-parse) echo 223-test;;\n'
+        '  status) exit 0;;\n'
+        '  rev-list) echo 1;;\n'
+        '  push) exit 0;;\n'
+        'esac\n'
+    )
+    (stubs / "uv").write_text(
+        f'#!/bin/sh\n'
+        f'if [ "$1" = "run" ] && [ "$2" = "python" ] && [ "$3" = "-c" ]; then\n'
+        f'  shift 2\n'
+        f'  exec {shlex.quote(sys.executable)} "$@"\n'
+        f'fi\n'
+        f'exit 0\n'
+    )
+    (stubs / "gh").write_text(
+        '#!/bin/sh\n'
+        'echo "$@" >> "$ARTIFACTS_DIR/gh-calls.log"\n'
+        'if [ "$1" = "pr" ] && [ "$2" = "create" ]; then\n'
+        '  echo "https://github.com/o/r/pull/99"\n'
+        'fi\n'
+        'exit 0\n'
+    )
+    for f in stubs.iterdir():
+        f.chmod(0o755)
+
+    for case_name, labels, expect_added in (
+        ("labelled", [{"name": "verification-change"}, {"name": "ready-for-agent"}], True),
+        ("unlabelled", [{"name": "ready-for-agent"}], False),
+    ):
+        art = tmp_path / f"art-{case_name}"
+        art.mkdir()
+        (art / "local-review.log").write_text("skipped\n")
+        (art / "issue.json").write_text(json.dumps({"number": 223, "title": "t", "body": "b", "labels": labels}))
+        env = {
+            **os.environ,
+            "PATH": f"{stubs}:{os.environ['PATH']}",
+            "ARTIFACTS_DIR": str(art),
+            "INPUTS_ISSUE": "223",
+            "INPUTS_REPO": "algoSiliguri/ibkr-trading",
+        }
+        r = subprocess.run(["bash", "-c", open_pr_bash], env=env, cwd=tmp_path, capture_output=True, text=True)
+        assert r.returncode == 0, f"{case_name}: {r.stderr}"
+        calls = (art / "gh-calls.log").read_text()
+        has_add = "--add-label verification-change" in calls
+        assert has_add is expect_added, f"{case_name}: {calls}"
