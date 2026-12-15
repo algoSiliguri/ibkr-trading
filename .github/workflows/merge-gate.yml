@@ -9,7 +9,7 @@ on:
   schedule:
     - cron: "*/30 * * * *"
   pull_request:   # a new head commit or a description edit re-judges at once
-    types: [synchronize, edited]  # edited: the PR's top answer is part of the verdict
+    types: [synchronize, edited, labeled, unlabeled]  # edited: the top answer is part of the verdict; labels: `verification-change` is a gate input
   workflow_run:
     workflows: [check]
     types: [completed]
