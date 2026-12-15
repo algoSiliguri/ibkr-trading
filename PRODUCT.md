@@ -64,6 +64,15 @@ Settled for Strategy #4 (#171) on 2026-12-11, before any Strategy #4 result exis
 - **Periods:** development 2002-01-02 to the start of the held-out period; held-out the last 36 months of stored history.
 - **Unchanged from v1:** the edge test (average net R at least +0.10 with the 95% trading-day bootstrap CI lower bound above 0 at $0.01/share, and average above 0 at $0.02/share), the bootstrap method, the held-out pass rule (average above 0), and at most 3 more variants.
 
+## Daily verdict rules v3
+
+Settled for Strategy #5 (#211, decision #206) on 2026-12-14, before any Strategy #5 result existed. `v1` and `v2` stay frozen. Same as `Daily verdict rules v2` (key terms included) except that losing streak and max drawdown are no longer pass/fail.
+
+- **Unchanged from v2:** the edge test (average net R at least +0.10 with the 95% trading-day bootstrap CI lower bound above 0 at $0.01/share, and average above 0 at $0.02/share), the sample gate (at least 100 closed trades and at least 100 distinct entry days in the every-signal run, else **no verdict**), the 1% missing-bar gate, the held-out rule (run once; average net R above 0) and the limit of 3 more variants.
+- **Reported, not pass/fail:** the as-traded run's maximum drawdown and longest losing streak by entry day.
+- **Risk-suitability assessment:** before live shadow, a separate assessment covers drawdown, recovery time, simultaneous open risk, capital needed, stressed losses and as-traded profitability. Sizing allows for losses worse than history shows. It is required before live shadow, and is not part of the verdict.
+- **Periods:** development from each fund's first eligible session to the start of the held-out period; held-out the last 36 months of stored history.
+
 ## Strategies
 
 | Strategy | Status | Spec | Latest verdict report |
@@ -72,6 +81,7 @@ Settled for Strategy #4 (#171) on 2026-12-11, before any Strategy #4 result exis
 | #2 Pullback in an uptrend | Parked | `docs/strategies/02-pullback.md` | `docs/reports/95-strategy-2-variant1-development.md` |
 | #3 Multi-week trend breakout | Parked | `docs/strategies/03-trend-breakout.md` | `docs/reports/146-strategy-3-variant1-development.md` |
 | #4 ETF panic dip-buying | Parked | `docs/strategies/04-etf-dip.md` | `docs/reports/178-strategy-4-variant1-development.md` |
+| #5 Cross-asset ETF trend following | Active | `docs/strategies/05-cross-asset-trend.md` | none yet |
 
 ## Open questions for the owner
 

@@ -39,3 +39,12 @@ risk_per_trade = "100"
 commission_per_share = "0.005"
 commission_min = "0.35"
 slippage_per_share = "0.01"
+
+[[variant]]
+id = 5
+strategy = 5
+hypothesis = "Baseline: buying one of 16 cross-asset ETFs at a new 100-session closing high with a positive 12-month return, and exiting on a 3-ATR stop or a close below the prior 50-session low, has positive net expectancy after costs."
+risk_per_trade = "100"
+commission_per_share = "0.005"
+commission_min = "0.35"
+slippage_per_share = "0.01"
