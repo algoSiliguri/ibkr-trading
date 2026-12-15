@@ -96,7 +96,7 @@ class FakeGitHub:
             m = self.mergeable.pop(0) if len(self.mergeable) > 1 else self.mergeable[0]
             return {"state": "open", "draft": False, "head": {"sha": "abc"}, "mergeable": m,
                     "body": "Closes #15\n\n## What do you need from me?\nLook at this. Read the diff.\n\n## Details\nx", "created_at": "2026-12-04T00:00:00Z",
-                    "labels": [{"name": n} for n in self.labels]}
+                    "labels": [{"name": n} for n in (*self.labels, "verification-change")]}  # fake PR touches a guardrail file
         if "check-runs" in path:
             return [{"check_runs": GREEN}]
         if path.endswith("/comments"):
@@ -530,7 +530,10 @@ def test_main_checks_result_proof_even_when_guardrails_also_changed(monkeypatch)
     fake2 = CombinedFake([True], labels=())
     monkeypatch.setattr(mg, "gh", fake2)
     mg.main("o/r", 31)
-    assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") in fake2.calls
+    # Proof is now complete, so the only thing left blocking this mixed PR is the mixing rule itself.
+    assert ("api", "repos/o/r/issues/31/labels", "-f", "labels[]=merge-ready") not in fake2.calls
+    statuses = [c for c in fake2.calls if "context=merge-gate" in c]
+    assert statuses and any("mixes guardrail files" in part for part in statuses[-1])
 
 
 def test_top_answer_rejects_pr187_original_and_accepts_pr187_rewritten():
@@ -1254,3 +1257,42 @@ def test_gate_main_handles_actions_api_error_and_custom_job_display_name(monkeyp
     mg.main("o/r", 31)
     assert fake_err.deleted_label()
     assert any("context=merge-gate" in s and "state=pending" in s for s in statuses)
+
+
+# File lists replayed from the PRs the weekly retro flagged (#208).
+PR_184_FILES = [f"tests/invariants/{n}.py" for n in ("test_a", "test_b", "test_c", "test_d", "test_e", "test_f")]
+PR_181_FILES = ["scripts/run_allowlist.json", "tests/test_run_job.py"]
+PR_202_FILES = ["scripts/run_allowlist.json", "barstore/cross_asset_inventory.py", "tests/test_cross_asset_inventory.py"]
+
+
+def test_guardrail_pr_without_verification_change_label_is_refused():
+    from scripts.merge_gate import guardrail_reasons
+
+    for files in (PR_184_FILES, PR_181_FILES):
+        reasons = guardrail_reasons(files, ["agent-ticket"])
+        assert reasons and "verification-change" in reasons[0]
+        assert guardrail_reasons(files, ["verification-change"]) == []
+
+
+def test_guardrail_pr_mixed_with_product_code_is_refused_even_when_labelled():
+    from scripts.merge_gate import guardrail_reasons
+
+    reasons = guardrail_reasons(PR_202_FILES, ["verification-change"])
+    assert len(reasons) == 1 and "barstore/cross_asset_inventory.py" in reasons[0]
+
+
+def test_plain_product_pr_needs_no_label_and_gate_blocks_on_guardrail_reasons():
+    from scripts.merge_gate import guardrail_reasons
+
+    assert guardrail_reasons(["barstore/daily.py", "tests/test_daily.py"], []) == []
+    reasons = guardrail_reasons(PR_202_FILES, [])
+    assert gate(GREEN, CLEAN, guardrail_problems=reasons, answer="look") == reasons
+    assert gate(GREEN, CLEAN, guardrail_problems=[]) == []
+
+
+def test_gate_and_tests_read_one_guardrail_list():
+    from scripts import merge_gate as mg
+
+    for path in ("tests/invariants/x.py", ".github/workflows/a.yml", ".archon/a", "scripts/run_allowlist.json",
+                 "scripts/door_check.py", "scripts/merge_gate.py", "tests/test_safety.py", "AGENTS.md"):
+        assert mg.guardrail_reasons([path], []), path

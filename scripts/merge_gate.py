@@ -49,7 +49,8 @@ def ci_checks(checks, workflow_runs=None):
 
 
 def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(), result_proof=(),
-         workflow_runs=None, ci_errors=(), checks_verified=False, test_changes=(), answer_problems=()):
+         workflow_runs=None, ci_errors=(), checks_verified=False, test_changes=(), answer_problems=(),
+         guardrail_problems=()):
     """Pure decision: (check runs on the head commit, Codex verdict, GitHub's mergeable, the PR's risk flags,
     top answer kind, AC evidence reasons, result proof reasons, undeclared test assertion changes,
     top answer token problems) -> reasons it is not ready."""
@@ -72,7 +73,8 @@ def gate(checks, codex, mergeable=True, risk_class=None, answer=None, evidence=(
     if needs_owner_look and answer not in ("look", "decision"):
         reasons.append('changes guardrails/results/verdicts; the PR must answer "Look at this" or "A decision"')
     extra = list(result_proof) if "changes results" in flags else []
-    return list(dict.fromkeys(reasons + list(evidence) + extra + list(test_changes) + list(answer_problems)))
+    return list(dict.fromkeys(reasons + list(evidence) + extra + list(test_changes) + list(answer_problems)
+                               + list(guardrail_problems)))
 
 
 def _is_pending_reason(reason, codex):
@@ -210,6 +212,29 @@ def risk_flags(files):
     if any(fnmatch.fnmatch(f, p) for f in files for p in REPORTS):
         flags.add("verdict report")
     return flags or {"plumbing"}
+
+
+def _is_guardrail(f):
+    return any(fnmatch.fnmatch(f, g) for g in GUARDRAILS)
+
+
+def _is_product(f):
+    return (any(fnmatch.fnmatch(f, r) for r in RESULTS)
+            and not any(fnmatch.fnmatch(f, ex) for ex in RESULTS_EXCLUDE))
+
+
+def guardrail_reasons(files, labels):
+    """Reasons a PR touching guardrail paths breaks the rule: labelled `verification-change`, and never mixed with product code."""
+    guard = [f for f in files if _is_guardrail(f)]
+    if not guard:
+        return []
+    reasons = []
+    if "verification-change" not in set(labels):
+        reasons.append(f"changes guardrail files ({guard[0]}) without the `verification-change` label")
+    product = [f for f in files if not _is_guardrail(f) and _is_product(f)]
+    if product:
+        reasons.append(f"mixes guardrail files ({guard[0]}) with product code ({product[0]}); split into separate PRs")
+    return reasons
 
 
 def risk(files):
@@ -935,7 +960,8 @@ def main(repo, pr):
     reasons = gate(checks, codex, p["mergeable"], flags, answer_kind(p["body"]),
                    evidence(repo, p, head, files, checks), proof_reasons, ci_errors=ci_errors,
                    checks_verified=True, test_changes=undeclared_test_assertion_reasons(file_entries, p["body"]),
-                   answer_problems=top_answer_reasons(p["body"]))
+                   answer_problems=top_answer_reasons(p["body"]),
+                   guardrail_problems=guardrail_reasons(files, [l["name"] for l in p["labels"]]))
     state, desc = gate_status(checks, codex, p["mergeable"], reasons)
     gh("api", f"repos/{repo}/statuses/{head}", "-f", f"state={codex[0]}",
        "-f", "context=codex-review", "-f", f"description={codex[1][:140]}")
