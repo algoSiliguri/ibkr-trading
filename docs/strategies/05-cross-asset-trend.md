@@ -21,7 +21,7 @@ Each fund counts from its first bar. The exposures are the correlated groups for
 
 **Orders fixed at T's close** (actual bars): `stop = close − 3 × ATR(20)`; `shares = floor(100 / (3 × ATR(20)))`.
 
-**Entry** at T+1's open, whatever the open. An open at or below the stop fills and exits at that open, and is recorded as a trade. Skipped and reported only if T+1 is missing or sizing gives under 1 share.
+**Entry** at T+1's open, whatever the open. An open at or below the stop fills and exits at that open, and is recorded as a trade. Skipped and reported only if T+1 is missing or sizing gives under 1 share. Risk per share is actual entry open − stop, or the planned close − stop (3 × ATR(20)) when T+1 opens at or below the stop (the #197 convention); dollar risk is shares × risk per share.
 
 **Exits,** first to happen, stop checked first. No profit target, no time exit.
 - **Stop:** a day whose low reaches it; a day opening at or below it fills at its open.
