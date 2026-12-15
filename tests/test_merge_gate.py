@@ -1260,9 +1260,12 @@ def test_gate_main_handles_actions_api_error_and_custom_job_display_name(monkeyp
 
 
 # File lists replayed from the PRs the weekly retro flagged (#208).
-PR_184_FILES = [f"tests/invariants/{n}.py" for n in ("test_a", "test_b", "test_c", "test_d", "test_e", "test_f")]
+PR_184_FILES = ["tests/invariants/test_i1_no_lookahead.py", "tests/invariants/test_i3_conservation.py",
+                "tests/invariants/test_i4_monotonicity.py", "tests/invariants/test_i5_boundaries.py",
+                "tests/invariants/test_s4_invariants.py", "tests/invariants/test_strategies_covered.py"]
 PR_181_FILES = ["scripts/run_allowlist.json", "tests/test_run_job.py"]
-PR_202_FILES = ["scripts/run_allowlist.json", "barstore/cross_asset_inventory.py", "tests/test_cross_asset_inventory.py"]
+PR_202_FILES = ["barstore/cross_asset_inventory.py", "scripts/run_allowlist.json",
+                "tests/test_cross_asset_inventory.py", "tests/test_run_job.py"]
 
 
 def test_guardrail_pr_without_verification_change_label_is_refused():
@@ -1293,6 +1296,11 @@ def test_plain_product_pr_needs_no_label_and_gate_blocks_on_guardrail_reasons():
 def test_gate_and_tests_read_one_guardrail_list():
     from scripts import merge_gate as mg
 
-    for path in ("tests/invariants/x.py", ".github/workflows/a.yml", ".archon/a", "scripts/run_allowlist.json",
-                 "scripts/door_check.py", "scripts/merge_gate.py", "tests/test_safety.py", "AGENTS.md"):
-        assert mg.guardrail_reasons([path], []), path
+    # One representative path per pattern in the shared list, so a new pattern is covered automatically.
+    for pattern in mg.GUARDRAILS:
+        path = pattern.replace("*", "x.py") if pattern.endswith("*") else pattern
+        assert mg.guardrail_reasons([path], []), pattern
+
+
+def test_label_changes_rerun_the_gate():
+    assert "labeled" in WORKFLOW and "unlabeled" in WORKFLOW
