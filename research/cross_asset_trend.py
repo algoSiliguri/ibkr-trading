@@ -99,6 +99,8 @@ def find_signals(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[str, Seq
         ignored += [(sym, d, why) for d, why in s.ignored]
         for i in in_span:
             T = cal.days[i]
+            if i < s.first:  # a fund counts from its first bar
+                continue
             fund_days += 1
             if problem := s.window_problem(i, RETURN_SESSIONS + 1):  # T-252..T cover every window the signal reads
                 excluded.append(ExcludedDay(sym, T, problem))
@@ -151,6 +153,8 @@ def _trade(cal: Calendar, a: Mapping[date, list[Bar]], j: Mapping[date, list[Bar
         return TradeGap(s, d, why, day, last)
 
     if bar.open <= s.stop:
+        if why := _slot(j, day)[1]:
+            return gap(day, f"stop exit needs the adjusted bar of {day}: {why}", day)
         return done(e, cal.open(e), bar.open, "stop")
     k = e
     while True:
@@ -161,6 +165,8 @@ def _trade(cal: Calendar, a: Mapping[date, list[Bar]], j: Mapping[date, list[Bar
         if why:
             return gap(d, why, d)
         if b.low <= s.stop:  # the stop is checked before the close-based exit
+            if why := _slot(j, d)[1]:
+                return gap(d, f"stop exit needs the adjusted bar of {d}: {why}", d)
             return done(k, cal.open(k), b.open, "stop") if b.open <= s.stop else done(k, cal.close(k), s.stop, "stop")
         window = [_slot(j, cal.days[m]) for m in range(k - TRAIL_SESSIONS, k + 1)]
         if bad := next((w for w in window if w[1]), None):
@@ -171,6 +177,9 @@ def _trade(cal: Calendar, a: Mapping[date, list[Bar]], j: Mapping[date, list[Bar
             nxt = a.get(cal.days[k + 1], [])  # the exit fills at the open: only that price must be usable
             if len(nxt) != 1 or nxt[0].open is None or nxt[0].open <= 0:
                 return gap(cal.days[k + 1], "trailing exit at the next open: no single bar with an open", cal.days[k + 1])
+            if why := _slot(j, cal.days[k + 1])[1]:
+                return gap(cal.days[k + 1], f"trailing exit needs the adjusted bar of {cal.days[k + 1]}: {why}",
+                           cal.days[k + 1])
             return done(k + 1, cal.open(k + 1), nxt[0].open, "trailing")
         k += 1
 
@@ -237,7 +246,8 @@ def simulate_as_traded(actual: Mapping[str, Sequence[Bar]], adjusted: Mapping[st
         for c in sorted(cands, key=lambda c: (-c.signal.ret252, c.signal.symbol)):
             day = c.entry_session
             exposure = EXPOSURE[c.signal.symbol]
-            held = [x for _, x in taken if _holds(x, day) and EXPOSURE[x.signal.symbol] == exposure]
+            # entries admitted at this same open count even if they stop out at it: that was unknown when orders were fixed
+            held = [x for d, x in taken if (d == day or _holds(x, day)) and EXPOSURE[x.signal.symbol] == exposure]
             if len(held) >= max_per_exposure:
                 refused.append((c, f"as-traded: {max_per_exposure} positions already open in exposure {exposure}"))
             else:

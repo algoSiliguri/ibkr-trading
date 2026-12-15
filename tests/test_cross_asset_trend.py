@@ -271,3 +271,31 @@ def test_a_trade_with_a_gap_while_open_or_open_at_the_end_is_excluded_and_listed
         assert [(g.signal.symbol, g.missing, g.reason) for g in run.gaps] == [("SPY", day(3), "no bar")]
         assert [g.signal.symbol for g in run.open_at_end] == ["GLD"]
         assert "data ends" in run.open_at_end[0].reason
+
+
+# --- review follow-ups ---------------------------------------------------------------------------------------
+
+
+def test_same_open_entries_all_count_toward_the_exposure_limit_even_if_one_stops_out_at_that_open():
+    a, j = market(SPY=history(100), IWM=history(90), EEM=history(80))
+    sigs = list(signals_of(a, j).signals)
+    stop = next(s.stop for s in sigs if s.symbol == "EEM")
+    for book in (a, j):  # EEM, the top-ranked, opens below its stop at T+1
+        book["EEM"] = [bar(day(1), stop - 1, 106, stop - 2, 105, 100_000) if b.date == bar(day(1), 1, 1, 1, 1, 1).date
+                       else b for b in book["EEM"]]
+    run = simulate_as_traded(a, j, sigs, COSTS)
+    assert [c.signal.symbol for c, _ in run.refused] == ["SPY"]
+
+
+def test_fund_days_count_from_each_funds_first_bar():
+    a, j = market(SPY={}, GLD={})
+    a["GLD"], j["GLD"] = a["GLD"][291:], j["GLD"][291:]
+    scan = find_signals(a, j, COSTS, span=(day(-9), day(0)))
+    assert scan.fund_days == 20 and {x.symbol for x in scan.excluded} == {"GLD"}
+
+
+def test_a_stop_exit_on_a_day_without_an_adjusted_bar_is_a_gap_not_a_trade():
+    a, j = market(SPY=dict(rows={2: (105, 106, 90, 100)}))
+    j["SPY"] = [b for b in j["SPY"] if b.date != a["SPY"][302].date]
+    run = simulate_trades(a, j, list(signals_of(a, j).signals), COSTS)
+    assert run.trades == () and len(run.gaps) == 1 and run.gaps[0].missing == day(2)
