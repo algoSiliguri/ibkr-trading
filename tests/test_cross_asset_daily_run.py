@@ -77,18 +77,19 @@ def test_eligible_fund_day_gap_is_counted_separately():
     days = [date.fromordinal(date(2002, 1, 2).toordinal() + i) for i in range(25)]
     trades = {d: bar(d) for d in days}
     adj = {d: b for d, b in trades.items() if d != days[22]}
-    st = ca.fund_stats("AAA", days, stored=lambda s, w: trades if w == "TRADES" else adj)
+    st = ca.fund_stats("AAA", days, stored=lambda s, w: trades if w == "TRADES" else adj,
+                         raw=lambda s, w: trades if w == "TRADES" else adj)
     assert (st.days, len(st.missing["either"]), st.eligible_missing) == (25, 1, 1)
 
 
-def test_stored_fund_gets_only_missing_sessions_and_etf_files_are_untouched(tmp_path, monkeypatch):
+def test_stored_fund_is_extended_not_duplicated_and_etf_files_are_untouched(tmp_path, monkeypatch):
     for w in ("TRADES", "ADJUSTED_LAST"):
         daily.save_daily(daily_store("SPY", w), "SPY", w, [bar(d) for d in D], (date(1999, 1, 1), D[-1]), NOW)
     src = Src(D)
     _cli(monkeypatch, src)
     etf_files = {p.name: p.read_bytes() for p in (etf.REPORT.parent).glob("173-etf-daily-bars.*")}
     ca.main(["--end", "2002-01-07"])
-    assert "SPY" not in {c[0] for c in src.calls} and len(src.calls) == 15 * 2  # SPY fully covered: no request
+    assert len(src.calls) == 16 * 2  # SPY's stored start (1999) is earlier than its first bar need: extended in one request
     assert all(c[2] == date(1990, 1, 1) for c in src.calls)  # new funds start before launch
     assert etf_files == {p.name: p.read_bytes() for p in etf.REPORT.parent.glob("173-etf-daily-bars.*")}
     assert ca.REPORT.name == "r.md" and etf.REPORT != ca.REPORT
@@ -97,14 +98,14 @@ def test_stored_fund_gets_only_missing_sessions_and_etf_files_are_untouched(tmp_
     assert mod.REPORT.name == "215-cross-asset-daily-bars.md" and mod.REPORT != etf.REPORT and mod.MANIFEST != etf.MANIFEST
 
 
-def test_stored_fund_extends_from_its_stored_start(monkeypatch):
+def test_stored_fund_also_fetches_history_before_its_stored_start(monkeypatch):
     for w in ("TRADES", "ADJUSTED_LAST"):
         daily.save_daily(daily_store("SPY", w), "SPY", w, [bar(d) for d in D[:2]], (date(1999, 1, 1), D[1]), NOW)
     src = Src(D)
     _cli(monkeypatch, src)
     ca.main(["--end", "2002-01-07"])
     spy = [c for c in src.calls if c[0] == "SPY"]
-    assert spy and all(c[2] == date(1999, 1, 1) and c[3] == D[-1] for c in spy)
+    assert spy and min(c[2] for c in spy) == ca.HISTORY_START and max(c[3] for c in spy) == D[-1]
 
 
 def test_connects_on_the_paper_port_read_only(monkeypatch):
@@ -117,3 +118,25 @@ def test_connects_on_the_paper_port_read_only(monkeypatch):
     calls = [n for n in ast.walk(ast.parse(inspect.getsource(ib_source))) if isinstance(n, ast.Call)
              and getattr(n.func, "attr", "") == "connect"]
     assert calls and all(any(k.arg == "readonly" and k.value.value is True for k in c.keywords) for c in calls)
+
+
+def test_bar_missing_high_or_low_is_a_missing_bar_but_still_the_first_bar():
+    from barstore.daily import DailyBar
+    c = Decimal("10")
+    trades = {D[0]: DailyBar(D[0], c, None, c, c, Decimal(1)), D[1]: bar(D[1]), D[2]: DailyBar(D[2], c, c, None, c, Decimal(1)),
+              D[3]: bar(D[3])}
+    store = lambda s, w: trades
+    st = ca.fund_stats("AAA", D, stored=lambda s, w: {d: b for d, b in store(s, w).items() if ca._usable(b, w)}, raw=store)
+    assert st.first_bar == D[0] and st.days == 4
+    assert st.missing["either"] == [D[0], D[2]]
+
+
+def test_request_pacing_state_is_shared_across_funds(monkeypatch):
+    src = Src(D)
+    _cli(monkeypatch, src)
+    cells = []
+    real = daily.fetch_series
+    from barstore import daily_run
+    monkeypatch.setattr(daily_run, "fetch_series", lambda *a, **k: cells.append(id(k["last_start"])) or real(*a, **k))
+    ca.main(["--end", "2002-01-07"])
+    assert len(cells) == 32 and len(set(cells)) == 1  # one pacing cell for the whole run

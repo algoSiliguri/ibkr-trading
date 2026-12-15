@@ -4,7 +4,7 @@
     uv run python -m barstore.cross_asset_daily_run --end 2026-12-04 --report        # stored bars only; no Gateway
 
 Read-only (paper port and accounts only). Same store and rerun rules as `barstore.etf_daily_run`; a fund already
-stored for Strategy #4 keeps its stored start and only gets what is missing. It never writes Strategy #4's ETF
+stored for Strategy #4 only gets what is missing, including history before its stored start. It never writes Strategy #4's ETF
 report or manifest. Missing bars are counted per fund from that fund's first bar, overall and on $10M-eligible
 fund-days; nothing is filled or interpolated.
 """
@@ -35,15 +35,28 @@ ISSUE = 215
 REPORT = Path(__file__).resolve().parent.parent / "docs" / "reports" / f"{ISSUE}-cross-asset-daily-bars.md"
 MANIFEST = REPORT.with_suffix(".manifest.json")
 sessions = etf.sessions
-_stored = etf._stored
 
 
-def fund_stats(symbol: str, days: list[date], stored=_stored) -> etf.FundStats:
-    """`days`: every session up to the end date. Counting starts at the fund's first bar; earlier sessions are not missing."""
+def _usable(b, what: str) -> bool:
+    """Strategy #5 needs open, high, low and close (ATR(20), stops) and, for TRADES, volume (sizing)."""
+    return all(x is not None for x in (b.open, b.high, b.low, b.close)) and (what != "TRADES" or b.volume is not None)
+
+
+def _raw(symbol: str, what: str) -> dict:
+    p = daily_store(symbol, what)
+    return {b.session: b for b in load_daily(p)[0]} if p.exists() else {}
+
+
+def _stored(symbol: str, what: str) -> dict:
+    return {d: b for d, b in _raw(symbol, what).items() if _usable(b, what)}
+
+
+def fund_stats(symbol: str, days: list[date], stored=_stored, raw=_raw) -> etf.FundStats:
+    """`days`: every session up to the end date. Counting starts at the fund's first returned bar, usable or not."""
     trades, adj = stored(symbol, "TRADES"), stored(symbol, "ADJUSTED_LAST")
     st = etf.FundStats(symbol)
     in_period = set(days)
-    bars = sorted((set(trades) | set(adj)) & in_period)
+    bars = sorted((set(raw(symbol, "TRADES")) | set(raw(symbol, "ADJUSTED_LAST"))) & in_period)
     st.first_bar, st.last_bar = (bars[0], bars[-1]) if bars else (None, None)
     st.missing = {"TRADES": [], "ADJUSTED_LAST": [], "either": []}
     if st.first_bar is None:
@@ -66,12 +79,6 @@ def fund_stats(symbol: str, days: list[date], stored=_stored) -> etf.FundStats:
             st.missing["either"].append(d)
             st.eligible_missing += eligible
     return st
-
-
-def _start(symbol: str) -> date:
-    p = daily_store(symbol, "TRADES")
-    covered = load_daily(p)[1] if p.exists() else None
-    return covered[0] if covered else HISTORY_START
 
 
 def manifest(stats, runs, end: date, requests: int, elapsed: float | None) -> dict:
@@ -146,8 +153,9 @@ def main(argv: list[str] | None = None) -> None:
         t0 = time.monotonic()
         src = ib_source.IBSource(a.port, a.client_id)
         try:
-            for s in FUNDS:
-                runs += fetch_all(src, [(s, None, None)], {s: {"status": "servable"}}, a.end, now, start=_start(s))
+            # one call: request pacing carries across funds; a stored fund only has its missing sessions fetched
+            runs = fetch_all(src, [(s, None, None) for s in FUNDS], {s: {"status": "servable"} for s in FUNDS},
+                             a.end, now, start=HISTORY_START)
         finally:
             src.close()
         elapsed = time.monotonic() - t0
