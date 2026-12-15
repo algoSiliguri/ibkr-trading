@@ -121,10 +121,11 @@ def test_connects_on_the_paper_port_read_only(monkeypatch):
 
 
 def test_bar_missing_high_or_low_is_a_missing_bar_but_still_the_first_bar():
-    from barstore.daily import DailyBar
+    from types import SimpleNamespace as Row  # a stored row with a hole, which the bar builder refuses to make
     c = Decimal("10")
-    trades = {D[0]: DailyBar(D[0], c, None, c, c, Decimal(1)), D[1]: bar(D[1]), D[2]: DailyBar(D[2], c, c, None, c, Decimal(1)),
-              D[3]: bar(D[3])}
+    row = lambda **k: Row(**{"open": c, "high": c, "low": c, "close": c, "volume": Decimal(1000000), **k})
+    trades = {D[0]: row(high=None), D[1]: row(), D[2]: row(low=None),
+              D[3]: row()}
     store = lambda s, w: trades
     st = ca.fund_stats("AAA", D, stored=lambda s, w: {d: b for d, b in store(s, w).items() if ca._usable(b, w)}, raw=store)
     assert st.first_bar == D[0] and st.days == 4
