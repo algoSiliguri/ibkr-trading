@@ -3,9 +3,11 @@ position limits (docs/strategies/05-cross-asset-trend.md). I2 (long/short mirror
 only.
 
 Markets: five funds (four Equities, so the 2-per-exposure limit binds, and GLD) flat at 100 for about 300 sessions,
-then a random walk with a drawn drift from a drawn start, so new 100-session closing highs, trailing exits, stops and
-gaps through the stop all happen. With `defects`, recent bars go missing, doubled or lose their open, and adjusted bars
-before a drawn session are scaled down (a distribution step). Times come from the NYSE calendar, not from the code
+then a random walk with a drawn drift from a drawn start (the Equities sometimes share one walk, so they break out
+together); after a new closing high an open sometimes falls a quarter. New 100-session closing highs, trailing exits,
+stops and gaps through the stop at an open that fills or frees a full exposure all happen. With `defects`, recent bars
+go missing, doubled or lose their open, and adjusted bars before a drawn session are scaled down (a distribution
+step). Times come from the NYSE calendar, not from the code
 under test.
 """
 
@@ -32,6 +34,8 @@ SESSIONS = tuple(d.date() for d in CAL.sessions_in_range("2024-01-01", "2025-12-
 T = date(2025, 6, 11)
 AFTER = 40
 FUNDS = ("EEM", "EFA", "IWM", "SPY", "GLD")
+# The generated funds' exposures, restated from the strategy file rather than read from the simulator
+GROUP = {"EEM": "Equities", "EFA": "Equities", "IWM": "Equities", "SPY": "Equities", "GLD": "Gold"}
 VOLUME = D(300_000)  # $10M a session down to a price of about $33
 
 
@@ -52,22 +56,36 @@ def daily(session, o, h, low, c):
 
 
 @st.composite
+def walk(draw):
+    """(o, h, low, c) in cents for sessions -300..AFTER: flat at 100, then a drifting random walk from a drawn start."""
+    start = draw(st.integers(-40, 10))
+    drift = draw(st.integers(-40, 120))  # cents a session
+    price, rows = 10_000, []
+    for r in range(-300, AFTER + 1):
+        if r < start:
+            rows.append((10_000, 10_100, 9_900, 10_000))
+            continue
+        o = max(price + draw(st.integers(-300, 300)), 500)
+        c = max(o + drift + draw(st.integers(-500, 500)), 500)
+        rows.append((o, max(o, c) + draw(st.integers(0, 300)), max(min(o, c) - draw(st.integers(0, 300)), 1), c))
+        price = c
+    return rows
+
+
+@st.composite
 def markets(draw, defects=True):
     actual, adjusted = {}, {}
+    shared = draw(walk()) if draw(st.booleans()) else None  # the Equities break out together: same-open entries
     for sym in FUNDS:
-        start = draw(st.integers(-40, 10))  # the walk starts here; flat at 100 before it
-        drift = draw(st.integers(-40, 120))  # cents a session
-        price, a = 10_000, []
-        for r in range(-300, AFTER + 1):
-            if r < start:
-                a.append(daily(day(r), 10_000, 10_100, 9_900, 10_000))
-                continue
-            o = max(price + draw(st.integers(-300, 300)), 500)
-            c = max(o + drift + draw(st.integers(-500, 500)), 500)
-            hi = max(o, c) + draw(st.integers(0, 300))
-            lo = max(min(o, c) - draw(st.integers(0, 300)), 1)
-            a.append(daily(day(r), o, hi, lo, c))
-            price = c
+        rows = list(shared if shared and GROUP[sym] == "Equities" else draw(walk()))
+        top = rows[0][3]
+        for i in range(1, len(rows)):  # after a new closing high, sometimes an open a quarter down: a gap through the stop
+            if rows[i - 1][3] > top and draw(st.integers(0, 3)) == 0:
+                o, h, low, c = rows[i]
+                o = max(rows[i - 1][3] * 3 // 4, 1)
+                rows[i] = (o, max(h, o), min(low, o), c)
+            top = max(top, rows[i - 1][3])
+        a = [daily(day(r), *row) for r, row in zip(range(-300, AFTER + 1), rows)]
         j = list(a)
         if defects and draw(st.booleans()):  # a distribution step: adjusted bars before it scaled down
             k = draw(st.integers(len(j) - 60, len(j) - 1))
@@ -202,9 +220,25 @@ def _open_at(positions, t):
     return [x for x in positions if _span(x)[0] <= t < _span(x)[1]]
 
 
+def _holds_slot_at_admission(y, d):
+    """Whether `y` uses a slot when orders for `d`'s open are fixed at the prior close: entries at that same open
+    count, and so does anything open at the prior close except a trailing exit at `d`'s open, scheduled at that close.
+    A stop gap at `d`'s open was not known then, so it still counts."""
+    if y.entry_session == d:
+        return True
+    if y.entry_session > d:
+        return False
+    if isinstance(y, TradeGap):
+        return y.last_exit_session >= d
+    prior_close = CAL.session_close(SESSIONS[SESSIONS.index(d) - 1]).tz_convert(NEW_YORK).to_pydatetime()
+    trailing_at_open = y.exit_reason == "trailing" and y.exit_time == CAL.session_open(d).tz_convert(NEW_YORK).to_pydatetime()
+    return y.exit_time > prior_close and not trailing_at_open
+
+
 @FEW
 @given(mk=markets())
 def test_limits_one_open_trade_per_fund_in_both_runs_and_at_most_2_per_exposure_as_traded(variant, mk):
+    assert {sym: EXPOSURE[sym] for sym in FUNDS} == GROUP and MAX_PER_EXPOSURE == 2
     _, every, capped = runs(mk, variant)
     for r in (every, capped):
         held = [*r.trades, *r.gaps, *r.open_at_end]
@@ -212,8 +246,8 @@ def test_limits_one_open_trade_per_fund_in_both_runs_and_at_most_2_per_exposure_
             now = _open_at(held, t)
             assert len({x.signal.symbol for x in now}) == len(now), f"a fund has two open trades at {t}"
     held = [*capped.trades, *capped.gaps, *capped.open_at_end]
-    for t in {_span(x)[0] for x in held}:
-        now = _open_at(held, t)
-        for e in {EXPOSURE[x.signal.symbol] for x in now}:
-            assert sum(EXPOSURE[x.signal.symbol] == e for x in now) <= MAX_PER_EXPOSURE == 2, f"{e} at {t}"
+    for x in held:
+        d, e = x.entry_session, GROUP[x.signal.symbol]
+        using = [y for y in held if GROUP[y.signal.symbol] == e and _holds_slot_at_admission(y, d)]
+        assert len(using) <= 2, f"{e} has {len(using)} positions when orders for {d} were fixed"
     event(f"as-traded positions: {min(len(held), 5)}")
