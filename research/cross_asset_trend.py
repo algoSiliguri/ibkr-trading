@@ -190,10 +190,12 @@ def _still_open(x: Trade | TradeGap, session: date, cal: Calendar) -> bool:
 
 
 def _holds(x: Trade | TradeGap, day: date) -> bool:
-    """Whether a position still uses a slot at `day`'s open: an exit at that open frees it."""
+    """Whether a position still uses a slot when orders for `day`'s open are fixed (the prior close). Only a
+    trailing exit at that open frees it: it was scheduled at that close. A stop gap at that open was not yet known."""
     if isinstance(x, TradeGap):
         return x.last_exit_session >= day
-    return x.exit_session > day or (x.exit_session == day and x.exit_time.astimezone(ET).time() > time(9, 30))
+    return x.exit_session > day or (x.exit_session == day and (
+        x.exit_reason != "trailing" or x.exit_time.astimezone(ET).time() > time(9, 30)))
 
 
 def _finish(actual, adjusted, taken: Sequence[Trade | TradeGap], skipped, repeats, refused=()) -> Run:

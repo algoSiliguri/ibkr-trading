@@ -299,3 +299,26 @@ def test_a_stop_exit_on_a_day_without_an_adjusted_bar_is_a_gap_not_a_trade():
     j["SPY"] = [b for b in j["SPY"] if b.date != a["SPY"][302].date]
     run = simulate_trades(a, j, list(signals_of(a, j).signals), COSTS)
     assert run.trades == () and len(run.gaps) == 1 and run.gaps[0].missing == day(2)
+
+
+def _equities_full_then_efa_signals_at_day_5(spy_rows):
+    """SPY and IWM fill Equities from T+1; EFA signals at day 5, entering at day 6's open."""
+    efa = {r: (100, 101, 99, 100) for r in range(0, 5)} | {5: (100, 106, 100, 105)}
+    a, j = market(SPY=dict(rows=spy_rows), IWM={}, EFA=dict(rows=efa))
+    sigs = list(signals_of(a, j, span=(T, day(5))).signals)
+    assert sorted((s.symbol, s.session) for s in sigs) == [("EFA", day(5)), ("IWM", T), ("SPY", T)]
+    return simulate_as_traded(a, j, sigs, COSTS)
+
+
+def test_a_stop_gap_at_the_entry_open_does_not_free_an_exposure_slot():
+    run = _equities_full_then_efa_signals_at_day_5({6: (90, 91, 89, 90)})  # SPY opens below its 98.4 stop at day 6
+    spy = next(x for x in run.trades if x.signal.symbol == "SPY")
+    assert (spy.exit_session, spy.exit_reason) == (day(6), "stop")
+    assert [c.signal.symbol for c, _ in run.refused] == ["EFA"]  # the gap was unknown at day 5's close
+
+
+def test_a_trailing_exit_scheduled_at_the_signal_close_frees_its_slot_at_the_next_open():
+    run = _equities_full_then_efa_signals_at_day_5({5: (99, "99.5", "98.9", 99)})  # closes below the 50-session low
+    spy = next(x for x in run.trades if x.signal.symbol == "SPY")
+    assert (spy.exit_session, spy.exit_reason) == (day(6), "trailing")
+    assert run.refused == () and "EFA" in {x.signal.symbol for x in run.open_at_end}
