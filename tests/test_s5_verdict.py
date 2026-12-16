@@ -183,20 +183,24 @@ def test_concentration_share_is_not_a_number_when_the_total_is_not_positive():
 
 def test_peak_open_risk_and_capital_per_day():
     """Mon 6 Jan to Fri 10 Jan 2025. A: Mon-Wed, 10 sh x $10 risk at $100 (1R, $1,000). B: Tue-Thu, 20 sh x $5 risk at
-    $50 (1R, $1,000). C: Wed, 5 sh x $10 at $200 (0.5R, $1,000). D exits at Wed's open: out that day.
-    Mon: A = 1R, $1,000. Tue: A+B+D = 3R, $3,000. Wed: A+B+C = 2.5R, $3,000. Thu: B = 1R, $1,000."""
+    $50 (1R, $1,000). C: Wed, 5 sh x $10 at $200 (0.5R, $1,000). D exits at Wed's open: out that day. E enters and
+    stops out at Fri's open: bought that day, so it counts (1R, $1,000).
+    Mon: A = 1R, $1,000. Tue: A+B+D = 3R, $3,000. Wed: A+B+C = 2.5R, $3,000. Thu: B = 1R, $1,000. Fri: E."""
     mon, tue, wed, thu = date(2025, 1, 6), date(2025, 1, 7), date(2025, 1, 8), date(2025, 1, 9)
     trades = [fake(0, mon, exit_=wed), fake(0, tue, exit_=thu, shares=20, risk=D(5), price=D(50)),
-              fake(0, wed, shares=5, price=D(200)), fake(0, tue, exit_=wed, exit_hour=9)]
+              fake(0, wed, shares=5, price=D(200)), fake(0, tue, exit_=wed, exit_hour=9),
+              fake(0, date(2025, 1, 10), exit_hour=9)]
     o = v.overlap(trades, [mon, tue, wed, thu, date(2025, 1, 10)], risk_per_trade=D(100))
     assert (o["peak_open_risk_r"], o["peak_open_risk_day"]) == (3.0, str(tue))
     assert (o["peak_capital"], o["peak_capital_day"]) == (3000.0, str(tue))
-    assert o["days_with_positions"] == 4 and o["average_capital_on_those_days"] == 2000.0  # 8000 / 4
+    assert o["days_with_positions"] == 5 and o["average_capital_on_those_days"] == 1800.0  # 9000 / 5
     assert o["peak_positions"] == 3
     assert o["daily"] == [[str(mon), 1.0, 1000.0, 1], [str(tue), 3.0, 3000.0, 3], [str(wed), 2.5, 3000.0, 3],
-                          [str(thu), 1.0, 1000.0, 1], ["2025-01-10", 0.0, 0.0, 0]]  # every session, idle ones at 0
+                          [str(thu), 1.0, 1000.0, 1], ["2025-01-10", 1.0, 1000.0, 1]]
     assert o["by_year"] == {"2025": {"sessions": 5, "peak_open_risk_r": 3.0, "peak_capital": 3000.0,
-                                     "average_capital": 1600.0}}  # 8000 over 5 sessions
+                                     "average_capital": 1800.0}}  # 9000 over 5 sessions
+    idle = v.overlap(trades[:1], [mon, date(2025, 1, 10)], risk_per_trade=D(100))["daily"]
+    assert idle[-1] == ["2025-01-10", 0.0, 0.0, 0]  # every session is listed, idle ones at 0
 
 
 def test_distributions_are_reported_as_their_share_of_net_r_and_the_results_without_them():
@@ -254,6 +258,13 @@ def test_the_verdict_reads_the_every_signal_population_not_the_as_traded_one():
 def test_the_sensitivity_leg_reads_the_0_02_trades():
     _, _, d = v.judge(population(0.2, 100), population(0, 100), [], [], OK_DATA, resamples=100)
     assert d["edge_rule_failures"] == ["average net R at $0.02/share 0.000 is not above 0"]
+
+
+def test_an_exactly_zero_sensitivity_average_is_not_above_0():
+    """+0.1, +0.2, -0.3 and 97 zeros sum to exactly 0 in decimals; in floats the sum is a hair above 0."""
+    sens = [fake(r, DAYS[k]) for k, r in enumerate([0.1, 0.2, -0.3] + [0] * 97)]
+    _, _, d = v.judge(population(0.2, 100), sens, [], [], OK_DATA, resamples=100)
+    assert d["verdict"] == "No edge" and d["edge_rule_failures"] == ["average net R at $0.02/share 0.000 is not above 0"]
 
 
 def test_equity_only_runs_the_same_rules_on_the_four_equity_funds_alone():

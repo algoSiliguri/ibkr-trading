@@ -175,10 +175,11 @@ def distributions(trades, resamples: int = RESAMPLES) -> dict:
 
 
 def _held_on(t, d: date) -> bool:
-    """Open at some point of session `d`: entered on or before it and not gone by its open."""
+    """Held at some point of session `d`: bought at its open (even if stopped out at that open), or carried into it
+    and not sold at its open."""
     if t.entry_session > d or t.exit_session < d:
         return False
-    return t.exit_session > d or t.exit_time.astimezone(ET).time() > time(9, 30)
+    return t.entry_session == d or t.exit_session > d or t.exit_time.astimezone(ET).time() > time(9, 30)
 
 
 def overlap(trades, sessions, risk_per_trade: Decimal) -> dict:
@@ -236,10 +237,20 @@ def _key(t):
 def judge(base, base_sens, taken, taken_sens, data, resamples: int = RESAMPLES):
     """Statistics of both runs and the verdict. `base`/`base_sens`: every-signal trades at $0.01 and $0.02 (same
     order), the verdict population; `taken`/`taken_sens`: the as-traded run, reported only."""
-    main = stats(list(base), list(base_sens), resamples)
+    main = {**stats(list(base), list(base_sens), resamples), **_exact_averages(base, base_sens)}
     at = {**as_traded_stats(taken),
-          **{k: v for k, v in stats(list(taken), list(taken_sens), resamples).items() if k not in ("trades", "entry_days")}}
+          **{k: v for k, v in stats(list(taken), list(taken_sens), resamples).items() if k not in ("trades", "entry_days")},
+          **_exact_averages(taken, taken_sens)}
     return main, at, decide(main, at, data)
+
+
+def _exact_averages(base, sens) -> dict:
+    """The averages the edge test reads, summed in decimals and only then turned into floats, so a total of exactly
+    0 is 0 and never a rounding hair above it."""
+    if not base:
+        return {}
+    avg = lambda ts: float(sum((t.net_r for t in ts), Decimal(0)) / len(ts))
+    return {"average_r": avg(base), "average_r_at_0_02": avg(sens)}
 
 
 def _runs(actual, adjusted, span, costs, resamples, data=None):
