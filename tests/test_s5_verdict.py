@@ -1,7 +1,7 @@
 """Strategy #5 verdict run (PRODUCT.md "Daily verdict rules v3"): rules and diagnostics on small fixtures, expected
 values worked out by hand."""
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal as D
 from types import SimpleNamespace as NS
 
@@ -193,6 +193,10 @@ def test_peak_open_risk_and_capital_per_day():
     assert (o["peak_capital"], o["peak_capital_day"]) == (3000.0, str(tue))
     assert o["days_with_positions"] == 4 and o["average_capital_on_those_days"] == 2000.0  # 8000 / 4
     assert o["peak_positions"] == 3
+    assert o["daily"] == [[str(mon), 1.0, 1000.0, 1], [str(tue), 3.0, 3000.0, 3], [str(wed), 2.5, 3000.0, 3],
+                          [str(thu), 1.0, 1000.0, 1], ["2025-01-10", 0.0, 0.0, 0]]  # every session, idle ones at 0
+    assert o["by_year"] == {"2025": {"sessions": 5, "peak_open_risk_r": 3.0, "peak_capital": 3000.0,
+                                     "average_capital": 1600.0}}  # 8000 over 5 sessions
 
 
 def test_distributions_are_reported_as_their_share_of_net_r_and_the_results_without_them():
@@ -216,12 +220,63 @@ def test_variants_tried_across_the_product_and_in_the_momentum_family(tmp_path):
     assert v.variants_counted(reg) == (5, 3)  # strategies 3 and 5 are the momentum family
 
 
+# --- the statistics-to-verdict path on constructed trade populations ------------------------------------------------
+
+
+DAYS = [date(2024, 1, 2) + timedelta(days=k) for k in range(200)]
+
+
+def population(r, n, days=None, symbol="SPY"):
+    days = days or DAYS[:n]
+    return [fake(r, days[k % len(days)], symbol) for k in range(n)]
+
+
+def test_100_trades_on_100_days_at_plus_0_2_is_an_edge():
+    base = population(0.2, 100)
+    _, _, d = v.judge(base, population(0.1, 100), [], [], OK_DATA, resamples=100)
+    assert d["verdict"] == "Edge"
+
+
+def test_100_trades_on_99_distinct_days_is_no_verdict_the_gate_counts_days_not_trades():
+    base = population(0.2, 100, days=DAYS[:99])
+    main, _, d = v.judge(base, base, [], [], OK_DATA, resamples=100)
+    assert (main["trades"], main["entry_days"]) == (100, 99)
+    assert d["rule"] == "insufficient sample: 99 of 100 distinct entry days"
+
+
+def test_the_verdict_reads_the_every_signal_population_not_the_as_traded_one():
+    good, bad = population(0.2, 100), population(-1, 100)
+    assert v.judge(good, good, bad, bad, OK_DATA, resamples=100)[2]["verdict"] == "Edge"  # as-traded loses: reported
+    main, at, d = v.judge(bad, bad, good, good, OK_DATA, resamples=100)
+    assert d["verdict"] == "No edge" and at["average_r"] == pytest.approx(0.2) and at["max_drawdown_r"] == 0.0
+
+
+def test_the_sensitivity_leg_reads_the_0_02_trades():
+    _, _, d = v.judge(population(0.2, 100), population(0, 100), [], [], OK_DATA, resamples=100)
+    assert d["edge_rule_failures"] == ["average net R at $0.02/share 0.000 is not above 0"]
+
+
+def test_equity_only_runs_the_same_rules_on_the_four_equity_funds_alone():
+    """SPY and TLT both signal at T (stop 98.4, 15 shares, risk 6.6/share = $99), enter at 105.01.
+    SPY's low reaches the stop on day 2: exit 98.39, P&L -6.62 x 15 - $0.70 = -$100.00, net R -100/99.
+    TLT opens at 95 on day 3: exit 94.99, P&L -10.02 x 15 - $0.70 = -$151.00, net R -151/99."""
+    a, j = market(SPY=dict(rows={2: (105, 106, 90, 100)}), TLT=dict(rows={3: (95, 96, 90, 95)}))
+    rep = v.analyze(dev(a), dev(j), {}, (day(-300), day(11)), day(12), COSTS, (5, 2), resamples=50)
+    assert rep["every_signal"]["average_r"] == pytest.approx((-100 - 151) / 99 / 2)
+    eq = rep["diagnostics"]["equity_only"]
+    for run in ("every_signal", "as_traded"):
+        assert eq[run]["trades"] == 1 and eq[run]["average_r"] == pytest.approx(-100 / 99)
+
+
 # --- the whole report on a small market --------------------------------------------------------------------------------
+
+
+def dev(bars):
+    return {s: [b for b in bs if b.date.astimezone(ET).date() < day(12)] for s, bs in bars.items()}
 
 
 def test_the_report_carries_every_diagnostic_and_the_equity_only_comparison():
     a, j = market(SPY={}, IWM={}, TLT={}, GLD={})
-    dev = lambda bars: {s: [b for b in bs if b.date.astimezone(ET).date() < day(12)] for s, bs in bars.items()}
     rep = v.analyze(dev(a), dev(j), {"USO": "no stored bars"}, (day(-300), day(11)), day(12), COSTS, (5, 2),
                     resamples=50)
     assert rep["strategy"] == 5 and rep["verdict"]["verdict"] == "No verdict"  # 4 trades: under the sample gate
@@ -231,6 +286,9 @@ def test_the_report_carries_every_diagnostic_and_the_equity_only_comparison():
     assert rep["diagnostics"]["equity_only"]["symbols"] == ["EEM", "EFA", "IWM", "SPY"]
     assert rep["diagnostics"]["equity_only"]["every_signal"]["trades"] == 0  # SPY and IWM are open at the window's end
     assert len(rep["skips"]["open_at_window_end"]) == 4
+    ov = rep["diagnostics"]["overlap"]["as_traded"]  # the four open positions count while held: 15 sh x 6.6 = 0.99R
+    assert ov["peak_positions"] == 4 and ov["peak_open_risk_r"] == pytest.approx(4 * 0.99)
+    assert ov["peak_capital"] == pytest.approx(4 * 15 * 105.01)
     md, html = v.render_markdown(rep), v.render_html(rep)
     for text in ("month blocks", "week blocks", "Equity-only", "10 largest winners", "open risk", "Left out",
                  "Distributions"):

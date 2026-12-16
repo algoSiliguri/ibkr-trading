@@ -19,6 +19,7 @@ from collections import defaultdict
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pyarrow.parquet as pq
 
@@ -26,7 +27,7 @@ from barstore.daily import daily_store, load_daily
 from barstore.report import ET
 from research import cross_asset_trend as X
 from research.pool_verdict import session_bootstrap
-from research.pullback import with_slippage
+from research.pullback import _by_day, with_slippage
 from research.report import RESAMPLES, SENSITIVITY_SLIPPAGE
 from research.s2_verdict import EDGE_AVG_R, MISSING_BAR_LIMIT, _f, edge_failures, to_bars
 from research.s2_verdict import render_html as _render_html, render_markdown as _render_markdown
@@ -182,20 +183,47 @@ def _held_on(t, d: date) -> bool:
 
 def overlap(trades, sessions, risk_per_trade: Decimal) -> dict:
     """Per session: open risk in R (shares x risk per share / risk per trade) and capital (shares x entry price)."""
-    risk, capital, count = {}, {}, {}
+    daily, risk, capital, count = [], {}, {}, {}
     for d in sessions:
         on = [t for t in trades if _held_on(t, d)]
+        r = float(sum(t.shares * t.risk for t in on) / risk_per_trade) if on else 0.0
+        c = float(sum(t.shares * t.entry_price for t in on)) if on else 0.0
+        daily.append([str(d), r, c, len(on)])
         if on:
-            risk[d] = float(sum(t.shares * t.risk for t in on) / risk_per_trade)
-            capital[d] = float(sum(t.shares * t.entry_price for t in on))
-            count[d] = len(on)
+            risk[d], capital[d], count[d] = r, c, len(on)
+    years = defaultdict(list)
+    for d, r, c, n in daily:
+        years[d[:4]].append((r, c))
+    by_year = {y: {"sessions": len(v), "peak_open_risk_r": max(r for r, _ in v), "peak_capital": max(c for _, c in v),
+                   "average_capital": sum(c for _, c in v) / len(v)} for y, v in sorted(years.items())}
     if not risk:
         return {"peak_open_risk_r": None, "peak_open_risk_day": None, "peak_capital": None, "peak_capital_day": None,
-                "days_with_positions": 0, "average_capital_on_those_days": None, "peak_positions": 0}
+                "days_with_positions": 0, "average_capital_on_those_days": None, "peak_positions": 0,
+                "by_year": by_year, "daily": daily}
     pr, pc = max(risk, key=lambda d: (risk[d], -d.toordinal())), max(capital, key=lambda d: (capital[d], -d.toordinal()))
     return {"peak_open_risk_r": risk[pr], "peak_open_risk_day": str(pr), "peak_capital": capital[pc],
             "peak_capital_day": str(pc), "days_with_positions": len(risk),
-            "average_capital_on_those_days": sum(capital.values()) / len(capital), "peak_positions": max(count.values())}
+            "average_capital_on_those_days": sum(capital.values()) / len(capital), "peak_positions": max(count.values()),
+            "by_year": by_year, "daily": daily}
+
+
+def held_positions(run, actual, costs: Costs) -> list:
+    """Every position a run held, for overlap: its closed trades, plus trades a data gap or the window's end cut off,
+    held from their entry open through their last session's close (never counted in returns). Their risk per share
+    and entry price follow the entry rule: the actual entry open plus slippage; risk is open minus stop, or the planned
+    close minus stop when the open is at or below the stop."""
+    out = list(run.trades)
+    by = {s: _by_day(bars) for s, bars in actual.items()}
+    for g in (*run.gaps, *run.open_at_end):
+        bars = by.get(g.signal.symbol, {}).get(g.entry_session, [])
+        if len(bars) != 1 or bars[0].open is None:
+            continue  # no usable entry open: nothing was held
+        o, s = bars[0].open, g.signal
+        last = g.last_exit_session
+        out.append(NS(signal=s, entry_session=g.entry_session, exit_session=last, shares=s.shares,
+                      exit_time=datetime(last.year, last.month, last.day, 16, tzinfo=ET),
+                      risk=o - s.stop if o > s.stop else s.close - s.stop, entry_price=o + costs.slippage_per_share))
+    return out
 
 
 # --- the run -------------------------------------------------------------------------------------------------------
@@ -205,8 +233,17 @@ def _key(t):
     return (t.signal.symbol, t.signal.session)
 
 
-def _runs(actual, adjusted, span, costs, resamples):
-    """Scan, both runs at $0.01 and $0.02, and their statistics."""
+def judge(base, base_sens, taken, taken_sens, data, resamples: int = RESAMPLES):
+    """Statistics of both runs and the verdict. `base`/`base_sens`: every-signal trades at $0.01 and $0.02 (same
+    order), the verdict population; `taken`/`taken_sens`: the as-traded run, reported only."""
+    main = stats(list(base), list(base_sens), resamples)
+    at = {**as_traded_stats(taken),
+          **{k: v for k, v in stats(list(taken), list(taken_sens), resamples).items() if k not in ("trades", "entry_days")}}
+    return main, at, decide(main, at, data)
+
+
+def _runs(actual, adjusted, span, costs, resamples, data=None):
+    """Scan, both runs at $0.01 and $0.02, their statistics and (with `data`) the verdict."""
     scan = X.find_signals(actual, adjusted, costs, span=span)
     sens_costs = with_slippage(costs, SENSITIVITY_SLIPPAGE)
     run = X.simulate_trades(actual, adjusted, scan.signals, costs)
@@ -214,11 +251,9 @@ def _runs(actual, adjusted, span, costs, resamples):
     taken = X.simulate_as_traded(actual, adjusted, scan.signals, costs)
     taken_sens = {_key(t): t for t in X.simulate_as_traded(actual, adjusted, scan.signals, sens_costs).trades}
     base, base_sens = list(run.trades), [sens[_key(t)] for t in run.trades]
-    main = stats(base, base_sens, resamples)
-    at = {**as_traded_stats(taken.trades),
-          **{k: v for k, v in stats(list(taken.trades), [taken_sens[_key(t)] for t in taken.trades], resamples).items()
-             if k not in ("trades", "entry_days")}}
-    return scan, run, taken, base, base_sens, main, at
+    main, at, verdict = judge(base, base_sens, list(taken.trades), [taken_sens[_key(t)] for t in taken.trades],
+                              data or {"missing_bar_share": 0.0}, resamples)
+    return scan, run, taken, base, base_sens, main, at, verdict
 
 
 def _gaps(gaps):
@@ -245,8 +280,6 @@ def analyze(actual: dict, adjusted: dict, not_servable: dict[str, str], span: tu
         raise ValueError(f"bars on or after the held-out start {heldout} were passed in: {late[:3]}")
     actual = {s: [b for b in bs if b.date.astimezone(ET).date() <= span[1]] for s, bs in actual.items()}
     adjusted = {s: [b for b in bs if b.date.astimezone(ET).date() <= span[1]] for s, bs in adjusted.items()}
-    scan, run, taken, base, base_sens, main, at = _runs(actual, adjusted, span, costs, resamples)
-
     cal = X._calendar(actual, adjusted, extra=span)
     days = [d for d in cal.days if span[0] <= d <= span[1]]
     miss = missing_bar_stats(actual, adjusted, days)
@@ -256,19 +289,20 @@ def analyze(actual: dict, adjusted: dict, not_servable: dict[str, str], span: tu
             "eligible_missing_share": miss["eligible_missing_share"],
             "per_fund": {s: {k: r[k] for k in ("first_bar", "days", "missing_count", "rate", "eligible_days",
                                                "eligible_missing")} for s, r in miss["funds"].items()},
-            "bars_not_used": len(scan.ignored)}
-    verdict = decide(main, at, data)
+            "bars_not_used": None}
+    scan, run, taken, base, base_sens, main, at, verdict = _runs(actual, adjusted, span, costs, resamples, data)
+    data["bars_not_used"] = len(scan.ignored)
 
     eq = lambda bars: {s: b for s, b in bars.items() if s in EQUITIES}
-    _, eq_run, eq_taken, eq_base, eq_sens, eq_main, eq_at = _runs(eq(actual), eq(adjusted), span, costs, resamples)
+    _, eq_run, _, _, _, eq_main, eq_at, _ = _runs(eq(actual), eq(adjusted), span, costs, resamples)
     diagnostics = {
         "blocks": {"trading_day": {"blocks": main["entry_days"], "ci_low": main["ci_low"], "ci_high": main["ci_high"]},
                    **block_intervals(base, resamples)},
         "exposures": by_exposure(base, base_sens, resamples),
         "periods": by_period(base, base_sens, resamples),
         "concentration": concentration(base),
-        "overlap": {"as_traded": overlap(list(taken.trades), days, costs.risk_per_trade),
-                    "every_signal": overlap(base, days, costs.risk_per_trade)},
+        "overlap": {"as_traded": overlap(held_positions(taken, actual, costs), days, costs.risk_per_trade),
+                    "every_signal": overlap(held_positions(run, actual, costs), days, costs.risk_per_trade)},
         "distributions": distributions(base, resamples),
         "equity_only": {"symbols": list(EQUITIES), "every_signal": eq_main, "as_traded": eq_at,
                         "open_at_window_end": len(eq_run.open_at_end), "trade_gaps": len(eq_run.gaps)},
@@ -387,6 +421,12 @@ def blocks(rep: dict) -> list:
            ("table", ["run", "peak open risk (R)", "on", "peak positions", "peak capital", "on",
                       "average capital, days with positions", "days with positions"],
             [ov_row("as-traded", ov["as_traded"]), ov_row("every-signal", ov["every_signal"])]),
+           ("p", "Positions cut off by a data gap or by the end of the window count here while held, though not in "
+                 "returns. Capital needed per session for each run is in the JSON report (diagnostics.overlap.*.daily: "
+                 "session, open risk R, capital, positions). By year, as-traded:"),
+           ("table", ["year", "sessions", "peak open risk (R)", "peak capital", "average capital per session"],
+            [[y, r["sessions"], _f(r["peak_open_risk_r"]), f"${r['peak_capital']:,.0f}", f"${r['average_capital']:,.0f}"]
+             for y, r in ov["as_traded"]["by_year"].items()] or [["none", 0, "n/a", "n/a", "n/a"]]),
            ("h2", "Equity-only comparison (same rules on SPY, IWM, EFA and EEM alone)"),
            ("table", ["run", "trades", "entry days", "average net R [95% CI]", "average at $0.02", "max drawdown (R)",
                       "longest losing streak"],
