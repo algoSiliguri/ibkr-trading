@@ -55,6 +55,8 @@ Every PR opens with `## What do you need from me?`, answered in plain words (no 
 - **A decision.** (one question, 2–3 options, a recommendation)
 - **Look at this.** (what to look at and what "good" looks like; required for a spec's whole-outcome demo and any PR touching guardrails, results, or verdict reports)
 
+Fill every section of `.github/pull_request_template.md`. Besides the top answer, the merge gate checks the body for one `ACn | met | evidence` row per criterion of the closing issue, citing passing tests or changed docs and reports, and for a `Tests changed:` line giving a reason for every existing test assertion the PR changes or removes.
+
 ## Escalate to the owner
 
 Do setup, installs, configuration, and diagnostics yourself. Escalate product decisions, spending, consequential architecture changes, safety boundaries, permissions, and unresolved ambiguity (`needs-owner`, assigned to `algoSiliguri`, with `Decision:` / `Options:` / `Recommendation:` / `Blocked until answered:` lines, or via Archon's `owner-decision` attention wait).
