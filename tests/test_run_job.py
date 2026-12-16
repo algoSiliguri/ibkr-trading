@@ -887,7 +887,7 @@ def test_committed_allowlist_keeps_daily_bars_unchanged_beside_etf_daily_bars():
     from pathlib import Path
 
     allow = json.loads((Path(__file__).resolve().parent.parent / "scripts" / "run_allowlist.json").read_text())
-    assert set(allow) == {"daily-bars", "etf-daily-bars", "cross-asset-inventory"}
+    assert set(allow) == {"daily-bars", "etf-daily-bars", "cross-asset-inventory", "cross-asset-daily-bars"}
     assert allow["daily-bars"] == {
         "command": ["uv", "run", "python", "-m", "barstore.daily_run"],
         "args": ["--port", "4002"],
@@ -898,3 +898,22 @@ def test_committed_allowlist_keeps_daily_bars_unchanged_beside_etf_daily_bars():
         "args": ["--port", "4002"],
         "end_date_flag": "--end",
     }
+
+
+def test_committed_allowlist_resolves_cross_asset_daily_bars_with_pinned_end_date(tmp_path):
+    from scripts import run_job
+
+    state, started = run_job.start_job(
+        issue=216,
+        target="cross-asset-daily-bars",
+        cwd=tmp_path,
+        state_dir=tmp_path / "state",
+        end_date="2026-12-04",
+        now=NOW,
+        spawn_supervisor=False,
+    )
+    assert started is True
+    assert state["argv"] == [
+        "uv", "run", "python", "-m", "barstore.cross_asset_daily_run",
+        "--port", "4002", "--end", "2026-12-04",
+    ]
