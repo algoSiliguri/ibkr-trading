@@ -131013,13 +131013,19 @@
     "note": "report only: an unservable fund is listed, never filled in"
   },
   "data": {
-    "fund_days": 71987,
+    "gate_from": "2002-01-01",
+    "fund_days": 69249,
     "missing_bar_fund_days": 85,
-    "missing_bar_share": 0.0011807687499131789,
+    "missing_bar_share": 0.0012274545480801167,
     "missing_bar_limit": 0.01,
-    "eligible_fund_days": 67195,
+    "eligible_fund_days": 64730,
     "eligible_missing": 0,
     "eligible_missing_share": 0.0,
+    "whole_window": {
+      "fund_days": 71987,
+      "missing": 85,
+      "missing_bar_share": 0.0011807687499131789
+    },
     "per_fund": {
       "AGG": {
         "first_bar": "2003-09-26",
@@ -131047,10 +131053,10 @@
       },
       "EFA": {
         "first_bar": "2001-08-17",
-        "days": 5617,
+        "days": 5527,
         "missing_count": 1,
-        "rate": 0.00017803097739006588,
-        "eligible_days": 5577,
+        "rate": 0.0001809299800977022,
+        "eligible_days": 5506,
         "eligible_missing": 0
       },
       "FXE": {
@@ -131087,10 +131093,10 @@
       },
       "IWM": {
         "first_bar": "2000-05-26",
-        "days": 5926,
+        "days": 5527,
         "missing_count": 2,
-        "rate": 0.0003374957813027337,
-        "eligible_days": 5799,
+        "rate": 0.0003618599601954044,
+        "eligible_days": 5487,
         "eligible_missing": 0
       },
       "LQD": {
@@ -131111,10 +131117,10 @@
       },
       "SPY": {
         "first_bar": "1993-01-29",
-        "days": 7776,
+        "days": 5527,
         "missing_count": 2,
-        "rate": 0.000257201646090535,
-        "eligible_days": 7569,
+        "rate": 0.0003618599601954044,
+        "eligible_days": 5487,
         "eligible_missing": 0
       },
       "TIP": {

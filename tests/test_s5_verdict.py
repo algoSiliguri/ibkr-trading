@@ -75,6 +75,22 @@ def test_a_blocked_run_still_reports_the_edge_test_on_the_data_as_is():
     assert d["edge_rule_failures"] == ["average net R 0.000 is below +0.10"]
 
 
+def test_the_missing_bar_gate_counts_post_2002_fund_days_and_reports_the_whole_window():
+    """SPY from 2001-12-03: 20 December 2001 sessions with 5 missing, then January 2002 complete (21 sessions)."""
+    import exchange_calendars as xc
+    from tests.invariants.bar_builder import rebuild
+    from tests.invariants.bars import NEW_YORK, bar
+    days = [d.date() for d in xc.get_calendar("XNYS", start="2001-01-01").sessions_in_range("2001-12-03", "2002-01-31")]
+    gone = set(days[3:8])
+    bars = [rebuild(bar(datetime.combine(d, time(), NEW_YORK), *(D(100),) * 4), volume=D(1_000_000))
+            for d in days if d not in gone]
+    data, _ = v.missing_data({"SPY": bars}, {"SPY": list(bars)}, days)
+    jan = [d for d in days if d.year == 2002]
+    assert (data["fund_days"], data["missing_bar_fund_days"], data["missing_bar_share"]) == (len(jan), 0, 0.0)
+    assert data["whole_window"] == {"fund_days": len(days), "missing": 5, "missing_bar_share": 5 / len(days)}
+    assert v.decide(GOOD, {}, data)["verdict"] == "Edge"  # 5 / 41 = 12% before 2002 does not block
+
+
 # --- AC2: the held-out period is never read ----------------------------------------------------------------------------
 
 

@@ -213,22 +213,22 @@ Distributions that could not be derived: 0; steps within price rounding, credite
 
 ## Data
 
-Missing bars (either series), pooled over development fund-days counted from each fund's first bar: 85 of 71,987 = 0.118% (limit 1%). On $10M-eligible fund-days: 0 of 67,195 = 0.000%.
+Missing bars (either series), pooled over post-2002 development fund-days (the gate's population), each fund counted from its first bar: 85 of 69,249 = 0.123% (limit 1%). On $10M-eligible fund-days: 0 of 64,730 = 0.000%. Whole development window: 85 of 71,987 = 0.118%.
 
 | fund | first bar | days | missing | rate | eligible days | eligible missing |
 |---|---|---|---|---|---|---|
 | AGG | 2003-09-26 | 5,090 | 34 | 0.668% | 4,690 | 0 |
 | DBC | 2006-02-03 | 4,497 | 1 | 0.022% | 4,079 | 0 |
 | EEM | 2003-04-11 | 5,206 | 1 | 0.019% | 5,099 | 0 |
-| EFA | 2001-08-17 | 5,617 | 1 | 0.018% | 5,577 | 0 |
+| EFA | 2001-08-17 | 5,527 | 1 | 0.018% | 5,506 | 0 |
 | FXE | 2005-12-12 | 4,533 | 2 | 0.044% | 3,792 | 0 |
 | FXY | 2007-02-13 | 4,240 | 1 | 0.024% | 2,522 | 0 |
 | GLD | 2004-11-18 | 4,801 | 2 | 0.042% | 4,742 | 0 |
 | IEF | 2017-08-03 | 1,603 | 0 | 0.000% | 1,584 | 0 |
-| IWM | 2000-05-26 | 5,926 | 2 | 0.034% | 5,799 | 0 |
+| IWM | 2000-05-26 | 5,527 | 2 | 0.036% | 5,487 | 0 |
 | LQD | 2002-07-26 | 5,385 | 34 | 0.631% | 5,109 | 0 |
 | SHY | 2017-08-03 | 1,603 | 0 | 0.000% | 1,584 | 0 |
-| SPY | 1993-01-29 | 7,776 | 2 | 0.026% | 7,569 | 0 |
+| SPY | 1993-01-29 | 5,527 | 2 | 0.036% | 5,487 | 0 |
 | TIP | 2003-12-05 | 5,041 | 2 | 0.040% | 4,859 | 0 |
 | TLT | 2016-02-03 | 1,981 | 0 | 0.000% | 1,962 | 0 |
 | USO | 2006-04-10 | 4,452 | 1 | 0.022% | 4,413 | 0 |

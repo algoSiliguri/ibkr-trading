@@ -40,6 +40,7 @@ HELDOUT_MONTHS = 36
 MIN_TRADES = 100
 MIN_ENTRY_DAYS = 100
 SEED = 20251205
+GATE_FROM = date(2002, 1, 1)  # v2's missing-bar gate counts post-2002 fund-days; v3 keeps that gate
 MOMENTUM_FAMILY = (3, 5)  # #211: Strategies #3 and #5
 EQUITIES = tuple(sorted(X.EXPOSURES["Equities"]))
 EPISODES = {"2008": lambda d: d.year == 2008, "March 2020": lambda d: (d.year, d.month) == (2020, 3),
@@ -277,6 +278,22 @@ def _open(gaps):
             for o in sorted(gaps, key=lambda o: (o.signal.session, o.signal.symbol))]
 
 
+def missing_data(actual, adjusted, days):
+    """The 1% missing-bar gate over post-2002 fund-days (v2's population, kept by v3), each fund counted from its
+    first bar; the whole development window's share is reported beside it."""
+    miss = missing_bar_stats(actual, adjusted, [d for d in days if d >= GATE_FROM])
+    whole = missing_bar_stats(actual, adjusted, days)
+    return {"gate_from": str(GATE_FROM), "fund_days": miss["fund_days"], "missing_bar_fund_days": miss["missing"],
+            "missing_bar_share": miss["missing_bar_share"], "missing_bar_limit": MISSING_BAR_LIMIT,
+            "eligible_fund_days": miss["eligible_days"], "eligible_missing": miss["eligible_missing"],
+            "eligible_missing_share": miss["eligible_missing_share"],
+            "whole_window": {"fund_days": whole["fund_days"], "missing": whole["missing"],
+                             "missing_bar_share": whole["missing_bar_share"]},
+            "per_fund": {s: {k: r[k] for k in ("first_bar", "days", "missing_count", "rate", "eligible_days",
+                                               "eligible_missing")} for s, r in miss["funds"].items()},
+            "bars_not_used": None}, whole
+
+
 def _excluded_reason(reason: str) -> str:
     return "warm-up: fewer than 253 sessions since the fund's first bar" if reason.startswith("insufficient history") \
         else reason
@@ -293,14 +310,7 @@ def analyze(actual: dict, adjusted: dict, not_servable: dict[str, str], span: tu
     adjusted = {s: [b for b in bs if b.date.astimezone(ET).date() <= span[1]] for s, bs in adjusted.items()}
     cal = X._calendar(actual, adjusted, extra=span)
     days = [d for d in cal.days if span[0] <= d <= span[1]]
-    miss = missing_bar_stats(actual, adjusted, days)
-    data = {"fund_days": miss["fund_days"], "missing_bar_fund_days": miss["missing"],
-            "missing_bar_share": miss["missing_bar_share"], "missing_bar_limit": MISSING_BAR_LIMIT,
-            "eligible_fund_days": miss["eligible_days"], "eligible_missing": miss["eligible_missing"],
-            "eligible_missing_share": miss["eligible_missing_share"],
-            "per_fund": {s: {k: r[k] for k in ("first_bar", "days", "missing_count", "rate", "eligible_days",
-                                               "eligible_missing")} for s, r in miss["funds"].items()},
-            "bars_not_used": None}
+    data, miss = missing_data(actual, adjusted, days)
     scan, run, taken, base, base_sens, main, at, verdict = _runs(actual, adjusted, span, costs, resamples, data)
     data["bars_not_used"] = len(scan.ignored)
 
@@ -470,10 +480,12 @@ def blocks(rep: dict) -> list:
            ("p", f"{sv['funds_with_bars']} of {sv['funds_expected']} funds have stored bars. Unservable: "
                  f"{', '.join(f'{s} ({r})' for s, r in sv['unservable'].items()) or 'none'}."),
            ("h2", "Data"),
-           ("p", f"Missing bars (either series), pooled over development fund-days counted from each fund's first "
-                 f"bar: {da['missing_bar_fund_days']:,} of {da['fund_days']:,} = {da['missing_bar_share']:.3%} "
-                 f"(limit {da['missing_bar_limit']:.0%}). On $10M-eligible fund-days: {da['eligible_missing']:,} of "
-                 f"{da['eligible_fund_days']:,} = {da['eligible_missing_share']:.3%}."),
+           ("p", f"Missing bars (either series), pooled over post-2002 development fund-days (the gate's population), "
+                 f"each fund counted from its first bar: {da['missing_bar_fund_days']:,} of {da['fund_days']:,} = "
+                 f"{da['missing_bar_share']:.3%} (limit {da['missing_bar_limit']:.0%}). On $10M-eligible fund-days: "
+                 f"{da['eligible_missing']:,} of {da['eligible_fund_days']:,} = {da['eligible_missing_share']:.3%}. "
+                 f"Whole development window: {da['whole_window']['missing']:,} of {da['whole_window']['fund_days']:,} = "
+                 f"{da['whole_window']['missing_bar_share']:.3%}."),
            ("table", ["fund", "first bar", "days", "missing", "rate", "eligible days", "eligible missing"],
             [[s, r["first_bar"], f"{r['days']:,}", r["missing_count"], f"{r['rate']:.3%}", f"{r['eligible_days']:,}",
               r["eligible_missing"]] for s, r in da["per_fund"].items()]),
