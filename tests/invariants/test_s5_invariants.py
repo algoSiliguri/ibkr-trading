@@ -220,6 +220,20 @@ def _open_at(positions, t):
     return [x for x in positions if _span(x)[0] <= t < _span(x)[1]]
 
 
+def _prior_close(d):
+    return CAL.session_close(SESSIONS[SESSIONS.index(d) - 1]).tz_convert(NEW_YORK).to_pydatetime()
+
+
+def _holds_fund_at_admission(y, d):
+    """Whether `y` holds its fund when the order for `d`'s open is fixed: it enters at that open, or is still open at
+    the prior close (a signal then is a repeat), whatever happens at `d`'s open."""
+    if y.entry_session >= d:
+        return y.entry_session == d
+    if isinstance(y, TradeGap):
+        return y.last_exit_session >= SESSIONS[SESSIONS.index(d) - 1]
+    return y.exit_time > _prior_close(d)
+
+
 def _holds_slot_at_admission(y, d):
     """Whether `y` uses a slot when orders for `d`'s open are fixed at the prior close: entries at that same open
     count, and so does anything open at the prior close except a trailing exit at `d`'s open, scheduled at that close.
@@ -230,9 +244,9 @@ def _holds_slot_at_admission(y, d):
         return False
     if isinstance(y, TradeGap):
         return y.last_exit_session >= d
-    prior_close = CAL.session_close(SESSIONS[SESSIONS.index(d) - 1]).tz_convert(NEW_YORK).to_pydatetime()
-    trailing_at_open = y.exit_reason == "trailing" and y.exit_time == CAL.session_open(d).tz_convert(NEW_YORK).to_pydatetime()
-    return y.exit_time > prior_close and not trailing_at_open
+    trailing_at_open = y.exit_reason == "trailing" and \
+        y.exit_time == CAL.session_open(d).tz_convert(NEW_YORK).to_pydatetime()
+    return y.exit_time > _prior_close(d) and not trailing_at_open
 
 
 @FEW
@@ -245,6 +259,10 @@ def test_limits_one_open_trade_per_fund_in_both_runs_and_at_most_2_per_exposure_
         for t in {_span(x)[0] for x in held}:
             now = _open_at(held, t)
             assert len({x.signal.symbol for x in now}) == len(now), f"a fund has two open trades at {t}"
+        for x in held:  # also when orders are fixed, so a second entry that stops out at its own open is caught
+            twice = [y for y in held if y is not x and y.signal.symbol == x.signal.symbol
+                     and _holds_fund_at_admission(y, x.entry_session)]
+            assert not twice, f"{x.signal.symbol} entered at {x.entry_session} while already held"
     held = [*capped.trades, *capped.gaps, *capped.open_at_end]
     for x in held:
         d, e = x.entry_session, GROUP[x.signal.symbol]
