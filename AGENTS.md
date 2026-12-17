@@ -6,6 +6,13 @@ Read the strategy file your ticket names; keep strategy terms there (and shared 
 
 Restore pinned upstream skills from `skills-lock.json` via `npx --yes skills install --frozen-lockfile -a claude-code` (populates `.agents/skills/` and `.claude/skills/`); never commit vendored skills.
 
+## Working model
+
+- Discovery (questions, open prompts): challenge assumptions and consider stopping. A positive result alone doesn't justify more work.
+- Execution (tickets): follow settled decisions and finish authorised work.
+- Evaluation (reviews, retros, summaries): check claims against the original files; recheck counts and denominators. Agent summaries and traces are secondary evidence.
+Background: #196 (comment 7798062842).
+
 ## Where project state lives
 
 GitHub is the only source of truth for project state. Don't create status, summary, or handoff files.
